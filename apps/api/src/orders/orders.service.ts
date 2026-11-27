@@ -393,6 +393,8 @@ export class OrdersService {
       await client.query('SELECT id FROM picking_sessions WHERE order_id=$1 FOR UPDATE',[id]);
       const packed=await client.query('SELECT pk.id FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=$1 AND pk.packed_at IS NOT NULL LIMIT 1',[id]);
       if(packed.rowCount) throw new ConflictException('Paketlenmiş sipariş için iade işlemi gerekli');
+      const committedInvoice=await client.query("SELECT order_id FROM order_invoices WHERE order_id=$1 AND provider_status IN ('PENDING_PROVIDER','ISSUED') FOR UPDATE",[id]);
+      if(committedInvoice.rowCount) throw new ConflictException('Faturası gönderilmiş veya fatura sonucu beklenen sipariş normal iptal edilemez. Önce fatura ve iade sürecini kontrol edin.');
       const reservations=(await client.query<{id:string;product_id:string;warehouse_id:string;quantity:number}>(
         "SELECT id,product_id,warehouse_id,quantity FROM stock_reservations WHERE reference_type='checkout' AND reference_id=$1 AND status='ACTIVE' ORDER BY product_id,warehouse_id,id FOR UPDATE",[order.checkout_id])).rows;
       let releasedQuantity=0;

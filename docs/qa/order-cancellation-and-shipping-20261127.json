@@ -1,0 +1,26 @@
+{
+  "scope": "Local follow-up to the order workflow review; no deployment requested",
+  "defect": "Normal order cancellation did not protect invoices already submitted to the provider or awaiting a provider outcome.",
+  "changes": [
+    "Cancellation checks invoice commitments while holding the order transaction lock, before releasing stock or changing payments",
+    "Shared can_cancel predicate excludes ISSUED and PENDING_PROVIDER invoices for all order lists and dealer views",
+    "DRAFT and FAILED invoices do not block an otherwise eligible cancellation",
+    "Shipping list now exposes single-order carrier synchronization to authorized managers, consistent with order detail",
+    "Shipping list handler and rendered button both require shipping update permission; bulk synchronization remains unchanged"
+  ],
+  "validation": {
+    "cancellation_returns_unit": "3 suites, 17 tests passed",
+    "dealer_wallet_sql": "passed, including committed invoice cancellation rejection, unchanged stock/order and draft/failed eligibility",
+    "shipping_handlers": "passed, including manager acceptance and unauthorized-role/grant denial",
+    "shipping_markup": "passed, including visible manager button and hidden button without approval permission",
+    "dealer_sales_report_sql": "passed: report totals, returns, ownership and archived dealer isolation",
+    "api_build": "passed",
+    "admin_typecheck": "passed: tsc --project apps/admin/tsconfig.json --noEmit --incremental false",
+    "full_admin_build": "not repeated: previous workflow turn documented Windows EPERM in both ordinary and isolated output folders"
+  },
+  "live_orders_modified": false,
+  "carrier_shipments_created": false,
+  "financial_transfers_performed": false,
+  "deployed": false,
+  "browser_visual_check": false
+}

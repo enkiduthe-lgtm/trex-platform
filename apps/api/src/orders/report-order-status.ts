@@ -73,4 +73,5 @@ export const canCancelOrder = `(
   ))
   AND NOT ${hasApprovedCollection}
   AND NOT ${hasPackedOrder}
+  AND NOT ${hasCommittedInvoice}
 )`;

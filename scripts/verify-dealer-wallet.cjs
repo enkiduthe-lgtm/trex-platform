@@ -271,6 +271,19 @@ async function main(){
  const openOrder=await adminOrders.create({...validBody,paymentMethod:'TRANSFER'},uuid(69),actor,dealer);
  const orderFlags=async()=>new Map((await dealerPortal.listOrders({user:{id:user}})).map(row=>[row.id,row.can_cancel]));
  assert.equal((await orderFlags()).get(openOrder.id),true);
+ for(const invoiceStatus of ['PENDING_PROVIDER','ISSUED']){
+   await db.query('INSERT INTO order_invoices VALUES($1,$2) ON CONFLICT(order_id) DO UPDATE SET provider_status=EXCLUDED.provider_status',[openOrder.id,invoiceStatus]);
+   const stockBefore=await db.query('SELECT product_id,warehouse_id,physical_quantity,reserved_quantity FROM inventory ORDER BY product_id,warehouse_id');
+   assert.equal((await orderFlags()).get(openOrder.id),false,'Committed invoices must hide cancellation');
+   await assert.rejects(()=>orderService.cancel(openOrder.id,actor),/Faturası gönderilmiş/);
+   assert.deepEqual((await db.query('SELECT product_id,warehouse_id,physical_quantity,reserved_quantity FROM inventory ORDER BY product_id,warehouse_id')).rows,stockBefore.rows);
+   assert.equal((await db.query('SELECT status FROM orders WHERE id=$1',[openOrder.id])).rows[0].status,'PENDING_PAYMENT');
+ }
+ for(const invoiceStatus of ['DRAFT','FAILED']){
+   await db.query('UPDATE order_invoices SET provider_status=$2 WHERE order_id=$1',[openOrder.id,invoiceStatus]);
+   assert.equal((await orderFlags()).get(openOrder.id),true,'An uncommitted invoice must not prevent an otherwise eligible cancellation');
+ }
+ await db.query('DELETE FROM order_invoices WHERE order_id=$1',[openOrder.id]);
  assert.equal((await orderFlags()).get(sale2.id),false);
  await db.query("UPDATE orders SET status='PROCESSING' WHERE id=$1",[openOrder.id]);
  const packedPick=(await db.query("INSERT INTO picking_sessions(order_id,status) VALUES($1,'COMPLETED') RETURNING id",[openOrder.id])).rows[0].id;

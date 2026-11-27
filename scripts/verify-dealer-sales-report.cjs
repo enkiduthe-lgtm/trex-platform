@@ -98,6 +98,7 @@ async function main(){
    CREATE TABLE packing_sessions(picking_session_id uuid,packed_at timestamptz);
    CREATE TABLE picking_sessions(id uuid,order_id uuid);
    CREATE TABLE finance_transactions(order_id uuid,approved_at timestamptz);
+   CREATE TABLE order_invoices(order_id uuid PRIMARY KEY,provider_status text);
    INSERT INTO dealer_user_accounts VALUES('${id(10)}','${id(700)}'),('${id(11)}','${id(701)}');
    UPDATE audit_logs SET actor_user_id='${id(799)}' WHERE entity_id='${id(20)}';
    UPDATE audit_logs SET actor_user_id='${id(700)}' WHERE entity_id='${id(23)}';
