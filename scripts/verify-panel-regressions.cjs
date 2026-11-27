@@ -24,6 +24,7 @@ const checks=[
  ['shipment-export','verify-shipment-reconciliation-export.cjs'],
  ['order-detail-refresh','verify-order-detail-refresh.cjs'],
  ['order-detail-permissions','verify-order-detail-permission-loading.cjs'],
+ ['navigation-access-recovery','verify-navigation-read-failure.cjs'],
  ['audit-workspace','verify-audit-workspace.cjs'],
  ['audit-view','verify-audit-view.cjs'],
 ];

@@ -2,6 +2,22 @@ import { ConflictException } from '@nestjs/common';
 import { WarehouseService } from './warehouse.service';
 
 describe('WarehouseService', () => {
+  it.each(['manual', 'queue', 'quantity', 'scan', 'complete'])('blocks the %s picking action before writes during an approved return', async action => {
+    const row={id:'pick',checkout_id:'checkout',status:'IN_PROGRESS',expected_quantity:2,picked_quantity:0,fulfillment_hold:true};
+    const query=jest.fn().mockResolvedValue({rowCount:1,rows:[row]});
+    const service=new WarehouseService({transaction:async(work:any)=>work({query})} as never);
+    const actions:Record<string,()=>Promise<unknown>>={manual:()=>service.createPick('order','warehouse','user'),queue:()=>service.startQueuedPick('order','user'),quantity:()=>service.updatePickedQuantity('pick','item',1,'user'),scan:()=>service.scanPickBarcode('pick','BARCODE','user'),complete:()=>service.completePick('pick','user')};
+    await expect(actions[action]()).rejects.toThrow('Onaylı iade');
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+  it.each(['manual', 'queue', 'quantity', 'scan', 'complete'])('blocks the %s picking action before writes for a completed full return', async action => {
+    const row={id:'pick',checkout_id:'checkout',status:'IN_PROGRESS',expected_quantity:2,picked_quantity:0,sales_status:'REFUNDED'};
+    const query=jest.fn().mockResolvedValue({rowCount:1,rows:[row]});
+    const service=new WarehouseService({transaction:async(work:any)=>work({query})} as never);
+    const actions:Record<string,()=>Promise<unknown>>={manual:()=>service.createPick('order','warehouse','user'),queue:()=>service.startQueuedPick('order','user'),quantity:()=>service.updatePickedQuantity('pick','item',1,'user'),scan:()=>service.scanPickBarcode('pick','BARCODE','user'),complete:()=>service.completePick('pick','user')};
+    await expect(actions[action]()).rejects.toThrow('Tamamen iade');
+    expect(query).toHaveBeenCalledTimes(1);
+  });
   it('creates pick items from a paid order', async () => {
     const client={query:jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{checkout_id:'checkout'}]}).mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rowCount:1}).mockResolvedValueOnce({rows:[{id:'pick'}]}).mockResolvedValueOnce({rows:[{id:'item',quantity:2}]}).mockResolvedValue({rows:[]})};
     const db={transaction:jest.fn((work) => work(client))};
@@ -68,7 +84,7 @@ describe('WarehouseService', () => {
   });
 
   it('records who completed a fully picked list', async () => {
-    const client={query:jest.fn().mockResolvedValueOnce({rowCount:1}).mockResolvedValueOnce({rowCount:0}).mockResolvedValue({rows:[]})};
+    const client={query:jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{id:'pick'}]}).mockResolvedValueOnce({rowCount:0}).mockResolvedValue({rows:[]})};
     const db={transaction:jest.fn((work) => work(client))};
     await expect(new WarehouseService(db as never).completePick('pick','user')).resolves.toEqual({id:'pick',status:'COMPLETED'});
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO audit_logs'),['user','warehouse.pick.completed','picking_session','pick']);

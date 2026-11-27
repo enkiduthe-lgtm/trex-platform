@@ -7,7 +7,7 @@ import styles from './portal.module.css';
 
 export type DealerOrderDetail = {
   id:string;order_number:string;status:string;total_amount:string;currency:string;created_at:string;
-  cod_service_fee?:string;refunded_amount?:string;net_amount?:string;has_shipment?:boolean;
+  cod_service_fee?:string;refunded_amount?:string;net_amount?:string;has_shipment?:boolean;fulfillment_hold?:boolean;
   payment_method?:string|null;payment_status?:string|null;payment_amount?:string|null;
   payment_currency?:string|null;payment_verified_at?:string|null;
   items:{id:string;product_name:string;sku:string;quantity:number;unit_amount:string;line_total:string}[];
@@ -48,6 +48,7 @@ export function OrderDetails({order,onClose,onTrack,onOpenCommissions,onUseDeliv
     </div>
     {refreshedAt&&<p className={styles.refreshInfo}>Son ekran yenilemesi {financeDateTime(refreshedAt)} · Panel kayıtları açık ekranda 30 saniyede bir yenilenir.</p>}
     {refreshError&&<p className="notice" role="alert">{refreshError} Son yüklenen sipariş bilgileri gösteriliyor.</p>}
+    {order.fulfillment_hold&&<p className="notice" role="status">Onaylı iade süreci nedeniyle hazırlama ve yeni kargo işlemleri bekletiliyor. Mevcut gönderinin takibi devam eder. İade hareketlerini aşağıdan inceleyebilirsiniz.</p>}
     <div className={styles.table}><table><thead><tr><th>Sipariş toplamı</th><th>Hizmet bedeli</th><th>İade edilen tutar</th><th>İade sonrası tutar</th></tr></thead><tbody><tr>
       <td>{money(order.total_amount,order.currency)}</td><td>{money(order.cod_service_fee??'0',order.currency)}</td>
       <td>{money(order.refunded_amount??'0',order.currency)}</td><td>{money(order.net_amount??order.total_amount,order.currency)}</td>

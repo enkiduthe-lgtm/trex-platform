@@ -110,6 +110,22 @@ async function main() {
     assert.equal((await db.query('SELECT status FROM returns WHERE id=100')).rows[0].status,'RECEIVED','Failed inspection must roll back the return transition');
     await returnsService.inspect(100,{warehouseId:1,disposition:'SELLABLE'},1);
     assert.deepEqual((await db.query('SELECT physical_quantity,reserved_quantity FROM inventory')).rows,[{physical_quantity:6,reserved_quantity:1}]);
+    await db.exec(`
+      CREATE TABLE picking_items(id int,picking_session_id int,order_item_id int,expected_quantity int,picked_quantity int);
+      ALTER TABLE order_items ADD COLUMN product_name text;
+      CREATE TABLE products(id int,barcode text);
+      INSERT INTO products VALUES(1,'TEST-BARCODE');
+      INSERT INTO orders(id,order_number,checkout_id,status) VALUES(8,'HELD-PICK',8,'PAID');
+      INSERT INTO order_items(order_id,quantity,product_id) VALUES(8,1,1);
+      INSERT INTO picking_sessions(id,order_id,status,warehouse_id) VALUES(8,8,'IN_PROGRESS',1);
+      INSERT INTO picking_items SELECT 8,8,id,1,0 FROM order_items WHERE order_id=8;
+      INSERT INTO returns(id,order_id,status) VALUES(108,8,'APPROVED');`);
+    const attempts=[()=>warehouse.createPick(8,1,1),()=>warehouse.startQueuedPick(8,1),()=>warehouse.updatePickedQuantity(8,8,1,1),()=>warehouse.scanPickBarcode(8,'TEST-BARCODE',1),()=>warehouse.completePick(8,1)];
+    for(const attempt of attempts)await assert.rejects(attempt,/Onaylı iade/);
+    await db.exec("UPDATE returns SET status='REFUNDED' WHERE id=108; INSERT INTO return_items(return_id,order_item_id,quantity) SELECT 108,id,1 FROM order_items WHERE order_id=8");
+    for(const attempt of attempts)await assert.rejects(attempt,/Tamamen iade/);
+    assert.equal((await db.query('SELECT picked_quantity FROM picking_items WHERE id=8')).rows[0].picked_quantity,0);
+    assert.equal((await db.query('SELECT status FROM picking_sessions WHERE id=8')).rows[0].status,'IN_PROGRESS');
     assert.equal(Number((await db.query('SELECT SUM(available_quantity) AS n FROM inventory_lots')).rows[0].n),6);
     await assert.rejects(()=>returnsService.inspect(100,{warehouseId:1,disposition:'SELLABLE'},1),/gönderim ve depoya teslim/);
     assert.equal((await db.query('SELECT physical_quantity FROM inventory')).rows[0].physical_quantity,6,'Repeated inspection must never restock twice');

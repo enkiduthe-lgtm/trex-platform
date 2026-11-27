@@ -1,0 +1,26 @@
+{
+  "scope": "Director and manager picking safeguards, manager menu recovery and dealer return-hold visibility",
+  "findings_and_changes": [
+    "Legacy manual/queued picking, quantity updates, barcode scans and picking completion lacked the approved-return/full-refund guards already present in one-click preparation and packing",
+    "All five legacy picking paths now recheck return state under the existing order lock before any writes or replay",
+    "Dealer-owned order lists and details expose the same fulfillment-hold flag as the management screens, with an explanation while preserving tracking access",
+    "Manager navigation previously fell back to default links when the access-profile request failed; pending or failed access now hides protected menus/notifications and offers a read-only retry",
+    "Director navigation remains unrestricted, and successfully loaded custom manager grants still filter destination links"
+  ],
+  "validation": {
+    "api_unit": "3 suites, 55 tests passed",
+    "api_build": "passed",
+    "panel_types": "passed",
+    "warehouse_sql": "passed: all five legacy picking paths reject approved/full returns without changing picked quantities or session state; normal packing and stock checks retained",
+    "dealer_wallet_sql": "passed, including owning-dealer hold visibility for APPROVED/RECEIVED/INSPECTED and release for REQUESTED/REJECTED/CANCELLED",
+    "navigation_markup": "passed: pending access, failed access with retry, scoped manager permissions and unrestricted director",
+    "navigation_permission_helpers": "2 passed",
+    "dealer_detail_refresh": "passed"
+  },
+  "limitations": [
+    "This is a focused regression pass, not certification of every screen or live carrier behavior",
+    "Browser layout review and full production panel build remain pending"
+  ],
+  "live_environment_modified": false,
+  "deployed": false
+}

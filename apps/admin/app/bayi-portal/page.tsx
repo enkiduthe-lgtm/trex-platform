@@ -25,7 +25,7 @@ import { deliveryFieldNames, deliveryFieldRules, dealerDeliveryErrors, normalize
 type Summary = { company_name: string; code: string; level_name?:string|null; has_primary_iban?:boolean; dealer_balance: string; order_count: string; agreement_accepted_at: string | null };
 type Product = PortalProduct;
 type Options = { exchangeRate?:number; products: Product[]; warehouses: { id: string; name: string }[] };
-type Order = DealerOrderHistory & { id: string; can_cancel?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
+type Order = DealerOrderHistory & { id: string; can_cancel?: boolean; fulfillment_hold?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
 type CreatedOrder = Pick<Order,'id'|'order_number'|'status'|'total_amount'|'currency'> & {replayed?:boolean};
 type OrderDetail = DealerOrderDetail;
 type Ledger = { id: string; direction: string; amount: string; currency: string; description: string; reference_type: string; created_at: string };
@@ -511,7 +511,7 @@ export default function DealerPortal() {
             {row.items?.length?<ul className={styles.orderProducts}>{dealerOrderProductLines(row).map(item=><li key={item.key}><span>{item.product_name}</span><b>{item.quantity} adet</b></li>)}</ul>:<small>Ürün bilgileri için detayı açın.</small>}
           </td>
           <td>{money(row.total_amount,row.currency)}{refundSummary(row)}</td>
-          <td><span className={styles.statusBadge}>{statuses[row.status]??row.status}</span>{row.tracking_number&&<small>Takip: {row.tracking_number}</small>}</td>
+          <td><span className={styles.statusBadge}>{statuses[row.status]??row.status}</span>{row.fulfillment_hold&&<small>Onaylı iade nedeniyle bekletiliyor</small>}{row.tracking_number&&<small>Takip: {row.tracking_number}</small>}</td>
           <td><div className={styles.orderActions}>
             {['REGISTERED','SHIPPED','DELIVERED','CARRIER_RETURN'].includes(row.status)&&<button type="button" className="secondary" onClick={()=>openTracking(row.id)}>Kargo Hareketleri</button>}
             {row.can_cancel&&<button type="button" disabled={busy} onClick={()=>{setDeliveryCandidate(null);setCurrencyChange(null);setCancelCandidate(row);requestAnimationFrame(()=>document.getElementById('bayi-iptal-onayi')?.focus());}}>Siparişi İptal Et</button>}

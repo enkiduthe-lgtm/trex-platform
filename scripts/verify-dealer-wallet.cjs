@@ -243,6 +243,17 @@ async function main(){
  const dealerCod=await adminOrders.create({...validBody,paymentMethod:'COD_CARD'},uuid(73),actor,dealer);
  await db.query("INSERT INTO shipments(order_id,status,provider,tracking_number) VALUES($1,'CREATED','aras',$2)",[dealerCod.id,dealerCod.order_number]);
  const dealerOrders=()=>dealerPortal.listOrders({user:{id:user}});
+ const heldReturn=uuid(775);
+ await db.query("INSERT INTO returns(id,order_id,status) VALUES($1,$2,'APPROVED')",[heldReturn,dealerCod.id]);
+ for(const status of ['APPROVED','RECEIVED','INSPECTED']) {
+   await db.query('UPDATE returns SET status=$2 WHERE id=$1',[heldReturn,status]);
+   assert.equal((await dealerOrders()).find(row=>row.id===dealerCod.id).fulfillment_hold,true,`${status} return must be visible as a fulfillment hold to the owning dealer`);
+ }
+ for(const status of ['REQUESTED','REJECTED','CANCELLED']) {
+   await db.query('UPDATE returns SET status=$2 WHERE id=$1',[heldReturn,status]);
+   assert.equal((await dealerOrders()).find(row=>row.id===dealerCod.id).fulfillment_hold,false);
+ }
+ await db.query('DELETE FROM returns WHERE id=$1',[heldReturn]);
  const dealerShipments=()=>dealerPortal.shipments({user:{id:user}});
  assert.equal((await dealerOrders()).find(row=>row.id===dealerCod.id).status,'REGISTERED');
  assert.equal((await dealerShipments()).find(row=>row.order_number===dealerCod.order_number).tracking_number,null);

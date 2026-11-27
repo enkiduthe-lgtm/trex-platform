@@ -6,7 +6,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import { RequireRoles } from '../auth/roles.decorator';
 import { Roles } from '../auth/roles';
 import { RequestUser } from '../auth/auth.types';
-import { canCancelOrder, completedRefundAmount, netOrderAmount, orderQueueStatusSql } from '../orders/report-order-status';
+import { canCancelOrder, completedRefundAmount, hasOpenFulfillmentReturn, netOrderAmount, orderQueueStatusSql } from '../orders/report-order-status';
 import { OrdersService } from '../orders/orders.service';
 import { AdminOrderService } from '../orders/admin-order.service';
 import { CreateAdminOrderDto } from '../orders/dto/create-admin-order.dto';
@@ -58,7 +58,7 @@ export class DealerPortalController {
 
   @Get('orders')
   async listOrders(@Req() req: UserRequest) {
-    const result = await this.db.query(`SELECT o.id,o.order_number,${orderQueueStatusSql} AS status,o.total_amount,
+    const result = await this.db.query(`SELECT o.id,o.order_number,${orderQueueStatusSql} AS status,${hasOpenFulfillmentReturn} AS fulfillment_hold,o.total_amount,
       (${canCancelOrder} AND EXISTS (SELECT 1 FROM audit_logs a WHERE a.entity_id=o.id::text AND a.entity_type='order'
         AND a.actor_user_id=$1 AND a.action='order.dealer.created')) AS can_cancel,
       ${completedRefundAmount}::text AS refunded_amount,${netOrderAmount}::text AS net_amount,o.cod_service_fee,o.currency,o.created_at,
@@ -81,7 +81,7 @@ export class DealerPortalController {
 
   @Get('orders/:id')
   async orderDetail(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: UserRequest) {
-    const order = await this.db.query(`SELECT o.id,o.order_number,${orderQueueStatusSql} AS status,o.total_amount,
+    const order = await this.db.query(`SELECT o.id,o.order_number,${orderQueueStatusSql} AS status,${hasOpenFulfillmentReturn} AS fulfillment_hold,o.total_amount,
       ${completedRefundAmount}::text AS refunded_amount,${netOrderAmount}::text AS net_amount,o.cod_service_fee,o.currency,o.created_at,
       payment.provider AS payment_method,payment.status AS payment_status,payment.amount AS payment_amount,
       payment.currency AS payment_currency,payment.verified_at AS payment_verified_at,s.id IS NOT NULL AS has_shipment

@@ -9,6 +9,11 @@ import { CreateInventoryTransferDto } from './dto/create-inventory-transfer.dto'
 import { reportOrderStatus, hasOpenFulfillmentReturn } from '../orders/report-order-status';
 
 type ProductQuantity = { product_id: string; quantity: number };
+type FulfillmentState = { sales_status?: string; fulfillment_hold?: boolean };
+function assertPickingAvailable(order: FulfillmentState) {
+  if (order.sales_status === 'REFUNDED') throw new ConflictException('Tamamen iade edilmiş siparişin depo işlemleri ilerletilemez.');
+  if (order.fulfillment_hold) throw new ConflictException('Onaylı iade süreci tamamlanmadan siparişin depo işlemleri ilerletilemez.');
+}
 
 function quantitiesMatch(items: ProductQuantity[], reservations: ProductQuantity[]) {
   const remaining = new Map<string, number>();
@@ -250,7 +255,7 @@ export class WarehouseService {
     LEFT JOIN inventory_reorder_levels rl ON rl.product_id=i.product_id AND rl.warehouse_id=i.warehouse_id
     WHERE i.physical_quantity-i.reserved_quantity <= COALESCE(rl.minimum_quantity,5)
     ORDER BY available_quantity ASC,p.name,w.id LIMIT 100`)).rows; }
-  async createPick(orderId:string,warehouseId:string,userId:string) { return this.db.transaction(async client=>{ const order=await client.query<{id:string;checkout_id:string}>("SELECT id,checkout_id FROM orders WHERE id=$1 AND archived_at IS NULL AND status='PAID' FOR UPDATE",[orderId]); if(!order.rowCount) throw new NotFoundException('Paid order not found'); const existing=await client.query<{id:string}>('SELECT id FROM picking_sessions WHERE order_id=$1 LIMIT 1',[orderId]); if(existing.rows[0]) return {...existing.rows[0],replayed:true}; const reservation=await client.query('SELECT 1 FROM stock_reservations WHERE reference_type=\'checkout\' AND reference_id=$1 AND warehouse_id=$2 AND status=\'ACTIVE\' LIMIT 1',[order.rows[0].checkout_id,warehouseId]); if(!reservation.rowCount) throw new ConflictException('Siparişin aktif stok rezervasyonu seçilen depoda bulunmuyor'); const pick=await client.query<{id:string}>('INSERT INTO picking_sessions (order_id,warehouse_id,assigned_to,status) VALUES ($1,$2,$3,$4) RETURNING id',[orderId,warehouseId,userId,'IN_PROGRESS']); const items=await client.query<{id:string;quantity:number}>('SELECT id,quantity FROM order_items WHERE order_id=$1',[orderId]); for(const item of items.rows) await client.query('INSERT INTO picking_items (picking_session_id,order_item_id,expected_quantity) VALUES ($1,$2,$3)',[pick.rows[0].id,item.id,item.quantity]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[userId,'warehouse.pick.started','picking_session',pick.rows[0].id,JSON.stringify({orderId,warehouseId,source:'manual'})]); return {...pick.rows[0],replayed:false}; }); }
+  async createPick(orderId:string,warehouseId:string,userId:string) { return this.db.transaction(async client=>{ const order=await client.query<{id:string;checkout_id:string}&FulfillmentState>(`SELECT o.id,o.checkout_id,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PAID' FOR UPDATE OF o`,[orderId]); if(!order.rowCount) throw new NotFoundException('Hazırlanacak onaylı sipariş bulunamadı'); assertPickingAvailable(order.rows[0]); const existing=await client.query<{id:string}>('SELECT id FROM picking_sessions WHERE order_id=$1 LIMIT 1',[orderId]); if(existing.rows[0]) return {...existing.rows[0],replayed:true}; const reservation=await client.query('SELECT 1 FROM stock_reservations WHERE reference_type=\'checkout\' AND reference_id=$1 AND warehouse_id=$2 AND status=\'ACTIVE\' LIMIT 1',[order.rows[0].checkout_id,warehouseId]); if(!reservation.rowCount) throw new ConflictException('Siparişin aktif stok rezervasyonu seçilen depoda bulunmuyor'); const pick=await client.query<{id:string}>('INSERT INTO picking_sessions (order_id,warehouse_id,assigned_to,status) VALUES ($1,$2,$3,$4) RETURNING id',[orderId,warehouseId,userId,'IN_PROGRESS']); const items=await client.query<{id:string;quantity:number}>('SELECT id,quantity FROM order_items WHERE order_id=$1',[orderId]); for(const item of items.rows) await client.query('INSERT INTO picking_items (picking_session_id,order_item_id,expected_quantity) VALUES ($1,$2,$3)',[pick.rows[0].id,item.id,item.quantity]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[userId,'warehouse.pick.started','picking_session',pick.rows[0].id,JSON.stringify({orderId,warehouseId,source:'manual'})]); return {...pick.rows[0],replayed:false}; }); }
   async prepareOrder(orderId: string, userId: string) {
     return this.db.transaction(async client => {
       const order = (await client.query<{ checkout_id: string; status: string; sales_status?:string;fulfillment_hold?:boolean; preparation_allowed?:boolean }>(`SELECT o.checkout_id,o.status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,EXISTS(SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id AND (p.status='SUCCEEDED' OR (p.status='PENDING' AND p.provider IN ('cash_on_delivery_cash','cash_on_delivery_card')))) AS preparation_allowed FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE OF o`, [orderId])).rows[0];
@@ -280,8 +285,9 @@ export class WarehouseService {
     });
   }
   async startQueuedPick(orderId:string,userId:string) { return this.db.transaction(async client=>{
-    const order=await client.query<{id:string;checkout_id:string}>('SELECT id,checkout_id FROM orders WHERE id=$1 AND archived_at IS NULL AND status=\'PAID\' FOR UPDATE',[orderId]);
+    const order=await client.query<{id:string;checkout_id:string}&FulfillmentState>(`SELECT o.id,o.checkout_id,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PAID' FOR UPDATE OF o`,[orderId]);
     if(!order.rowCount) throw new NotFoundException('Hazırlanacak onaylı sipariş bulunamadı');
+    assertPickingAvailable(order.rows[0]);
     const existing=await client.query<{id:string}>('SELECT id FROM picking_sessions WHERE order_id=$1',[orderId]);
     if(existing.rows[0]) return {id:existing.rows[0].id,replayed:true};
     const reservations=await client.query<{warehouse_id:string}>('SELECT warehouse_id FROM stock_reservations WHERE reference_type=\'checkout\' AND reference_id=$1 AND status=\'ACTIVE\' FOR UPDATE',[order.rows[0].checkout_id]);
@@ -294,9 +300,10 @@ export class WarehouseService {
     return {id:pick.rows[0].id,replayed:false};
   }); }
   async updatePickedQuantity(pickId:string,itemId:string,pickedQuantity:number,userId:string) { return this.db.transaction(async client=>{
-    const item=await client.query<{id:string;expected_quantity:number;status:string}>(`SELECT pi.id,pi.expected_quantity,ps.status FROM picking_items pi JOIN picking_sessions ps ON ps.id=pi.picking_session_id JOIN orders o ON o.id=ps.order_id WHERE pi.id=$1 AND pi.picking_session_id=$2 AND o.archived_at IS NULL AND o.status IN ('PAID','PROCESSING') FOR UPDATE OF o,ps,pi`,[itemId,pickId]);
+    const item=await client.query<{id:string;expected_quantity:number;status:string}&FulfillmentState>(`SELECT pi.id,pi.expected_quantity,ps.status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM picking_items pi JOIN picking_sessions ps ON ps.id=pi.picking_session_id JOIN orders o ON o.id=ps.order_id WHERE pi.id=$1 AND pi.picking_session_id=$2 AND o.archived_at IS NULL AND o.status IN ('PAID','PROCESSING') FOR UPDATE OF o,ps,pi`,[itemId,pickId]);
     const row=item.rows[0];
     if(!row) throw new NotFoundException('Toplama kalemi bulunamadı');
+    assertPickingAvailable(row);
     if(!['OPEN','IN_PROGRESS'].includes(row.status)) throw new ConflictException('Bu toplama listesi artık düzenlenemez');
     if(pickedQuantity>row.expected_quantity) throw new ConflictException('Toplanan adet, sipariş adedini geçemez');
     await client.query('UPDATE picking_items SET picked_quantity=$1 WHERE id=$2',[pickedQuantity,itemId]);
@@ -305,7 +312,7 @@ export class WarehouseService {
   }); }
   async scanPickBarcode(pickId:string,barcode:string,userId:string) { return this.db.transaction(async client=>{
     const normalizedBarcode=barcode.trim();
-    const item=await client.query<{id:string;expected_quantity:number;picked_quantity:number;status:string;product_name:string}>(`SELECT pi.id,pi.expected_quantity,pi.picked_quantity,ps.status,oi.product_name
+    const item=await client.query<{id:string;expected_quantity:number;picked_quantity:number;status:string;product_name:string}&FulfillmentState>(`SELECT pi.id,pi.expected_quantity,pi.picked_quantity,ps.status,oi.product_name,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold
       FROM picking_sessions ps
       JOIN picking_items pi ON pi.picking_session_id=ps.id
       JOIN order_items oi ON oi.id=pi.order_item_id
@@ -314,6 +321,7 @@ export class WarehouseService {
       WHERE ps.id=$1 AND p.barcode=$2 AND o.archived_at IS NULL AND o.status IN ('PAID','PROCESSING') ORDER BY pi.id FOR UPDATE OF o,ps,pi`,[pickId,normalizedBarcode]);
     if(!item.rows.length) throw new NotFoundException('Bu barkod toplama listesindeki bir ürüne ait değil');
     const row=item.rows.find(line=>line.picked_quantity<line.expected_quantity)??item.rows[0];
+    assertPickingAvailable(row);
     if(!['OPEN','IN_PROGRESS'].includes(row.status)) throw new ConflictException('Bu toplama listesi artık taranamaz');
     if(row.picked_quantity>=row.expected_quantity) throw new ConflictException('Bu ürünün sipariş adedi zaten tamamlandı');
     const pickedQuantity=row.picked_quantity+1;
@@ -322,7 +330,7 @@ export class WarehouseService {
     await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)',[userId,'warehouse.pick_item.scanned','picking_item',row.id,JSON.stringify({pickId,barcode:normalizedBarcode,pickedQuantity})]);
     return {id:row.id,pickId,productName:row.product_name,pickedQuantity,expectedQuantity:row.expected_quantity};
   }); }
-  async completePick(id:string,userId:string) { return this.db.transaction(async client=>{ const pick=await client.query<{id:string}>('SELECT ps.id FROM picking_sessions ps JOIN orders o ON o.id=ps.order_id WHERE ps.id=$1 AND o.archived_at IS NULL AND o.status IN (\'PAID\',\'PROCESSING\') AND ps.status IN (\'OPEN\',\'IN_PROGRESS\') FOR UPDATE',[id]); if(!pick.rowCount) throw new NotFoundException('Aktif toplama listesi bulunamadı'); const missing=await client.query('SELECT 1 FROM picking_items WHERE picking_session_id=$1 AND picked_quantity<expected_quantity LIMIT 1',[id]); if(missing.rowCount) throw new Error('Tüm ürünler toplanmadan liste tamamlanamaz'); await client.query('UPDATE picking_sessions SET status=\'COMPLETED\',completed_at=now() WHERE id=$1',[id]); await client.query('INSERT INTO packing_sessions(picking_session_id,packed_by) VALUES ($1,$2)',[id,userId]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4)',[userId,'warehouse.pick.completed','picking_session',id]); return {id,status:'COMPLETED'}; }); }
+  async completePick(id:string,userId:string) { return this.db.transaction(async client=>{ const pick=await client.query<{id:string}&FulfillmentState>(`SELECT ps.id,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM picking_sessions ps JOIN orders o ON o.id=ps.order_id WHERE ps.id=$1 AND o.archived_at IS NULL AND o.status IN ('PAID','PROCESSING') AND ps.status IN ('OPEN','IN_PROGRESS') FOR UPDATE OF o,ps`,[id]); if(!pick.rowCount) throw new NotFoundException('Aktif toplama listesi bulunamadı'); assertPickingAvailable(pick.rows[0]); const missing=await client.query('SELECT 1 FROM picking_items WHERE picking_session_id=$1 AND picked_quantity<expected_quantity LIMIT 1',[id]); if(missing.rowCount) throw new ConflictException('Tüm ürünler toplanmadan liste tamamlanamaz'); await client.query('UPDATE picking_sessions SET status=\'COMPLETED\',completed_at=now() WHERE id=$1',[id]); await client.query('INSERT INTO packing_sessions(picking_session_id,packed_by) VALUES ($1,$2)',[id,userId]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4)',[userId,'warehouse.pick.completed','picking_session',id]); return {id,status:'COMPLETED'}; }); }
   async completePacking(pickId: string, userId: string) {
     return this.db.transaction(async client => {
       const packing = (await client.query<{ id: string; order_id: string; sales_status?:string;fulfillment_hold?:boolean; checkout_id: string; warehouse_id: string; package_barcode: string | null; packed_at: string | null }>(
