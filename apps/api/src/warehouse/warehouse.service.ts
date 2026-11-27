@@ -6,6 +6,7 @@ import { ReceiveStockDto } from './dto/receive-stock.dto';
 import { UpdateReorderLevelDto } from './dto/update-reorder-level.dto';
 import { CreateInventoryCountDto } from './dto/create-inventory-count.dto';
 import { CreateInventoryTransferDto } from './dto/create-inventory-transfer.dto';
+import { reportOrderStatus } from '../orders/report-order-status';
 
 type ProductQuantity = { product_id: string; quantity: number };
 
@@ -252,8 +253,9 @@ export class WarehouseService {
   async createPick(orderId:string,warehouseId:string,userId:string) { return this.db.transaction(async client=>{ const order=await client.query<{id:string;checkout_id:string}>("SELECT id,checkout_id FROM orders WHERE id=$1 AND archived_at IS NULL AND status='PAID' FOR UPDATE",[orderId]); if(!order.rowCount) throw new NotFoundException('Paid order not found'); const existing=await client.query<{id:string}>('SELECT id FROM picking_sessions WHERE order_id=$1 LIMIT 1',[orderId]); if(existing.rows[0]) return {...existing.rows[0],replayed:true}; const reservation=await client.query('SELECT 1 FROM stock_reservations WHERE reference_type=\'checkout\' AND reference_id=$1 AND warehouse_id=$2 AND status=\'ACTIVE\' LIMIT 1',[order.rows[0].checkout_id,warehouseId]); if(!reservation.rowCount) throw new ConflictException('Siparişin aktif stok rezervasyonu seçilen depoda bulunmuyor'); const pick=await client.query<{id:string}>('INSERT INTO picking_sessions (order_id,warehouse_id,assigned_to,status) VALUES ($1,$2,$3,$4) RETURNING id',[orderId,warehouseId,userId,'IN_PROGRESS']); const items=await client.query<{id:string;quantity:number}>('SELECT id,quantity FROM order_items WHERE order_id=$1',[orderId]); for(const item of items.rows) await client.query('INSERT INTO picking_items (picking_session_id,order_item_id,expected_quantity) VALUES ($1,$2,$3)',[pick.rows[0].id,item.id,item.quantity]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[userId,'warehouse.pick.started','picking_session',pick.rows[0].id,JSON.stringify({orderId,warehouseId,source:'manual'})]); return {...pick.rows[0],replayed:false}; }); }
   async prepareOrder(orderId: string, userId: string) {
     return this.db.transaction(async client => {
-      const order = (await client.query<{ checkout_id: string; status: string; preparation_allowed?:boolean }>("SELECT checkout_id,status,EXISTS(SELECT 1 FROM payments p WHERE p.checkout_id=orders.checkout_id AND (p.status='SUCCEEDED' OR (p.status='PENDING' AND p.provider IN ('cash_on_delivery_cash','cash_on_delivery_card')))) AS preparation_allowed FROM orders WHERE id=$1 AND archived_at IS NULL FOR UPDATE", [orderId])).rows[0];
+      const order = (await client.query<{ checkout_id: string; status: string; sales_status?:string; preparation_allowed?:boolean }>(`SELECT o.checkout_id,o.status,${reportOrderStatus} AS sales_status,EXISTS(SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id AND (p.status='SUCCEEDED' OR (p.status='PENDING' AND p.provider IN ('cash_on_delivery_cash','cash_on_delivery_card')))) AS preparation_allowed FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE OF o`, [orderId])).rows[0];
       if (!order) throw new NotFoundException('Sipariş Bulunamadı');
+      if(order.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş hazırlanamaz.');
       if (!['PAID', 'PROCESSING'].includes(order.status)) throw new ConflictException('Yalnızca Ödemesi Onaylanan Sipariş Hazırlanabilir');
       const existing = (await client.query<{ id: string; status: string; warehouse_id: string }>('SELECT id,status,warehouse_id FROM picking_sessions WHERE order_id=$1 FOR UPDATE', [orderId])).rows[0];
       if (existing?.status === 'COMPLETED') return { id: existing.id, status: 'COMPLETED', replayed: true };
@@ -322,14 +324,15 @@ export class WarehouseService {
   async completePick(id:string,userId:string) { return this.db.transaction(async client=>{ const pick=await client.query<{id:string}>('SELECT ps.id FROM picking_sessions ps JOIN orders o ON o.id=ps.order_id WHERE ps.id=$1 AND o.archived_at IS NULL AND o.status IN (\'PAID\',\'PROCESSING\') AND ps.status IN (\'OPEN\',\'IN_PROGRESS\') FOR UPDATE',[id]); if(!pick.rowCount) throw new NotFoundException('Aktif toplama listesi bulunamadı'); const missing=await client.query('SELECT 1 FROM picking_items WHERE picking_session_id=$1 AND picked_quantity<expected_quantity LIMIT 1',[id]); if(missing.rowCount) throw new Error('Tüm ürünler toplanmadan liste tamamlanamaz'); await client.query('UPDATE picking_sessions SET status=\'COMPLETED\',completed_at=now() WHERE id=$1',[id]); await client.query('INSERT INTO packing_sessions(picking_session_id,packed_by) VALUES ($1,$2)',[id,userId]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4)',[userId,'warehouse.pick.completed','picking_session',id]); return {id,status:'COMPLETED'}; }); }
   async completePacking(pickId: string, userId: string) {
     return this.db.transaction(async client => {
-      const packing = (await client.query<{ id: string; order_id: string; checkout_id: string; warehouse_id: string; package_barcode: string | null; packed_at: string | null }>(
-        `SELECT pk.id,ps.order_id,o.checkout_id,ps.warehouse_id,pk.package_barcode,pk.packed_at
+      const packing = (await client.query<{ id: string; order_id: string; sales_status?:string; checkout_id: string; warehouse_id: string; package_barcode: string | null; packed_at: string | null }>(
+        `SELECT pk.id,ps.order_id,o.checkout_id,ps.warehouse_id,pk.package_barcode,pk.packed_at,${reportOrderStatus} AS sales_status
          FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id JOIN orders o ON o.id=ps.order_id
          WHERE pk.picking_session_id=$1 AND o.archived_at IS NULL AND ps.status='COMPLETED'
            AND (o.status IN ('PAID','PROCESSING') OR (o.status IN ('SHIPPED','DELIVERED') AND pk.packed_at IS NOT NULL))
          FOR UPDATE OF o,ps,pk`, [pickId],
       )).rows[0];
       if (!packing) throw new NotFoundException('Açık paketleme kaydı bulunamadı');
+      if(packing.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş paketlenemez.');
       if (packing.packed_at && packing.package_barcode) {
         return { pickId, status: 'READY_FOR_SHIPMENT', packageBarcode: packing.package_barcode };
       }

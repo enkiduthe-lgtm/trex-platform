@@ -1,7 +1,7 @@
 // Actual tracker and shipping transactions, fresh synthetic carrier observations and isolated SQL.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'..'),ts=require(path.join(root,'node_modules/typescript')),{PGlite}=require(path.join(process.argv[2],'node_modules/@electric-sql/pglite'));
-function load(file){const box={exports:{},Date,Promise,process:{env:{}},setInterval,clearInterval,require(name){if(name==='@nestjs/common')return {Injectable:()=>type=>type,Logger:class{warn(){}},ForbiddenException:Error,ConflictException:Error,NotFoundException:Error};if(name==='node:crypto')return require(name);return {};}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText,box);return box.exports;}
+function load(file){const box={exports:{},Date,Promise,process:{env:{}},setInterval,clearInterval,require(name){if(name==='@nestjs/common')return {Injectable:()=>type=>type,Logger:class{warn(){}},ForbiddenException:Error,ConflictException:Error,NotFoundException:Error};if(name==='node:crypto')return require(name);if(name==='../orders/report-order-status')return load('apps/api/src/orders/report-order-status.ts');return {};}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText,box);return box.exports;}
 const {ShippingService}=load('apps/api/src/shipping/shipping.service.ts'),{ArasTrackingService}=load('apps/api/src/shipping/aras-tracking.service.ts');
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,oldDeliveredAt='2026-10-31T12:00:00.000Z';
 async function main(){
@@ -12,6 +12,9 @@ async function main(){
  try{
   await pg.exec(`CREATE TYPE shipment_status AS ENUM('CREATED','IN_TRANSIT','DELIVERED','FAILED','CANCELLED');
   CREATE TABLE checkout_sessions(id uuid PRIMARY KEY,contact_email text);
+ CREATE TABLE order_items(id uuid,order_id uuid,quantity int);
+ CREATE TABLE returns(id uuid,order_id uuid,status text);
+ CREATE TABLE return_items(return_id uuid,order_item_id uuid,quantity int);
   CREATE TABLE orders(id uuid PRIMARY KEY,status text,archived_at timestamptz,checkout_id uuid,order_number text);
   CREATE TABLE shipments(id uuid PRIMARY KEY,order_id uuid REFERENCES orders,provider text,provider_reference text,status shipment_status,tracking_number text,tracking_checked_at timestamptz,tracking_error text,tracking_status_code text,tracking_direction_code text,failure_reason text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),dispatched_at timestamptz,delivered_at timestamptz);
   CREATE TABLE order_status_history(order_id uuid,status text,actor_user_id uuid);
@@ -36,7 +39,9 @@ async function main(){
   await seed();await shipping.updateStatus(id(1),{status:'DELIVERED'},null,{...observation('REF-1'),eventId:'synthetic-no-lease'});assert.equal(await state(),'SHIPPED','Terminal repair requires a current tracking lease');
   await db.query("INSERT INTO background_job_leases VALUES('trex.aras.tracking',$1,clock_timestamp()-interval '1 second')",[id(9)]);await assert.rejects(shipping.updateStatus(id(1),{status:'DELIVERED'},null,{...observation('REF-1'),eventId:'synthetic-expired',leaseToken:id(9)}),/süresi doldu/);assert.equal(await state(),'SHIPPED');
   await seed();auditFailure=true;assert.equal((await tracker.sync()).failed,1);assert.equal(await state(),'SHIPPED');assert.equal((await db.query('SELECT * FROM order_status_history')).rows.length,0);assert.equal((await db.query('SELECT * FROM audit_logs')).rows.length,0);auditFailure=false;assert.equal((await tracker.sync(id(1),{id:id(8),role:'SUPER_ADMIN'})).updated,1);assert.equal((await db.query('SELECT * FROM order_status_history')).rows.length,1);assert.equal(awardCalls,0);assert.equal(noticeCalls,0);
-  console.log('Delivery reconciliation SQL passed: fresh positive carrier confirmation, terminal-order catch-up, one audit/history, unchanged historical delivery/commission data, no duplicate messages, lease enforcement, false/null observation backoff, terminal exclusions and audit rollback. No real Aras query or financial write.');
+  await seed();await db.query('INSERT INTO order_items VALUES($1,$2,1)',[id(20),id(1)]);await db.query("INSERT INTO returns VALUES($1,$2,'REFUNDED')",[id(21),id(1)]);await db.query('INSERT INTO return_items VALUES($1,$2,1)',[id(21),id(20)]);
+  const refundedLedger=await ledger();assert.equal((await tracker.sync()).checked,0);assert.equal(carrierCalls.length,0);assert.equal(awardCalls,0);assert.equal(await ledger(),refundedLedger);
+  console.log('Delivery reconciliation SQL passed: fresh positive carrier confirmation, terminal-order catch-up, unchanged historical commissions, no duplicate messages, lease protection, full-refund exclusion and rollback. No real Aras query or financial write.');
  }finally{await pg.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

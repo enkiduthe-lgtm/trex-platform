@@ -1,7 +1,7 @@
 // Real tracker, shipping transitions and migration, using a single isolated SQL connection.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'..'),ts=require(path.join(root,'node_modules/typescript')),{PGlite}=require(path.join(process.argv[2],'node_modules/@electric-sql/pglite'));
-function load(file){const box={exports:{},process:{env:{}},Date,Promise,setInterval,clearInterval,require(name){if(name==='@nestjs/common')return {Injectable:()=>type=>type,Logger:class{warn(){}},ForbiddenException:Error,ConflictException:Error,NotFoundException:Error};if(name==='node:crypto')return require(name);if(name.includes('mock-integration-policy'))return {assertMockIntegrationAllowed(){throw Error('No provider write allowed');}};return {};}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText,box);return box.exports;}
+function load(file){const box={exports:{},process:{env:{}},Date,Promise,setInterval,clearInterval,require(name){if(name==='@nestjs/common')return {Injectable:()=>type=>type,Logger:class{warn(){}},ForbiddenException:Error,ConflictException:Error,NotFoundException:Error};if(name==='node:crypto')return require(name);if(name==='../orders/report-order-status')return load('apps/api/src/orders/report-order-status.ts');if(name.includes('mock-integration-policy'))return {assertMockIntegrationAllowed(){throw Error('No provider write allowed');}};return {};}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,experimentalDecorators:true}}).outputText,box);return box.exports;}
 const {ArasTrackingService}=load('apps/api/src/shipping/aras-tracking.service.ts'),{ShippingService}=load('apps/api/src/shipping/shipping.service.ts');
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,job='trex.aras.tracking';
 const delivered=reference=>({reference,code:'6',direction:'1',status:'DELIVERED',description:'Aras: Teslim Edildi',trackingNumber:'123456789'});
@@ -12,6 +12,9 @@ async function main(){
  const db={query:(...args)=>connection(()=>client.query(...args)),transaction:work=>connection(async()=>{await pg.exec('BEGIN');inTransaction++;try{const result=await work(client);await pg.exec('COMMIT');return result;}catch(error){await pg.exec('ROLLBACK');throw error;}finally{inTransaction--;}})};
  await pg.exec(`CREATE TYPE shipment_status AS ENUM('CREATED','IN_TRANSIT','DELIVERED','FAILED','CANCELLED');
  CREATE TABLE checkout_sessions(id uuid PRIMARY KEY,contact_email text);
+ CREATE TABLE order_items(id uuid,order_id uuid,quantity int);
+ CREATE TABLE returns(id uuid,order_id uuid,status text);
+ CREATE TABLE return_items(return_id uuid,order_item_id uuid,quantity int);
  CREATE TABLE orders(id uuid PRIMARY KEY,status text,archived_at timestamptz,checkout_id uuid,order_number text);
  CREATE TABLE shipments(id uuid PRIMARY KEY,order_id uuid REFERENCES orders,provider text,provider_reference text,status shipment_status,tracking_number text,tracking_checked_at timestamptz,tracking_error text,tracking_status_code text,tracking_direction_code text,failure_reason text,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),dispatched_at timestamptz,delivered_at timestamptz);
  CREATE TABLE order_status_history(order_id uuid,status text,actor_user_id uuid);

@@ -64,8 +64,15 @@ async function main() {
       INSERT INTO inventory_lots VALUES (1,1,1,8,NULL,now());
     `);
     await db.exec(fs.readFileSync(path.join(__dirname,'../apps/api/migrations/079_packing_barcode_sequence.sql'),'utf8'));
+    await db.exec(`ALTER TABLE order_items ADD COLUMN id serial;
+      ALTER TABLE returns ADD COLUMN id int;
+      CREATE TABLE return_items(return_id int,order_item_id int,quantity int);
+      CREATE TABLE payments(checkout_id int,status text,provider text);`);
+    const report = {exports:{}};
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../apps/api/src/orders/report-order-status.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,report);
     const box = { exports:{}, require(name) {
       if (name === '@nestjs/common') return {Injectable:()=>type=>type,ConflictException:Error,NotFoundException:Error};
+      if (name === '../orders/report-order-status') return report.exports;
       return {};
     }};
     vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,experimentalDecorators:true}}).outputText,box);
@@ -85,6 +92,10 @@ async function main() {
     await assert.rejects(()=>warehouse.completePacking(7,1),/sipariş ürünleriyle eşleşmiyor/);
     assert.deepEqual((await db.query('SELECT physical_quantity,reserved_quantity FROM inventory')).rows,[{physical_quantity:4,reserved_quantity:1}]);
     assert.deepEqual((await db.query('SELECT count(*)::int AS packages FROM packing_sessions WHERE packed_at IS NOT NULL AND package_barcode=verification_code')).rows,[{packages:2}]);
+    await db.exec("INSERT INTO returns(id,order_id,status) VALUES (99,5,'REFUNDED'); INSERT INTO return_items SELECT 99,id,quantity FROM order_items WHERE order_id=5");
+    await assert.rejects(()=>warehouse.prepareOrder(5,1),/Tamamen iade/);
+    await assert.rejects(()=>warehouse.completePacking(5,1),/Tamamen iade/);
+    assert.deepEqual((await db.query('SELECT physical_quantity,reserved_quantity FROM inventory')).rows,[{physical_quantity:4,reserved_quantity:1}]);
     console.log('Packing passed: existing barcode preserved, unique new barcodes, correct stock deductions, safe retry and partial reservation rejected.');
   } finally {
     await db.close();

@@ -4,6 +4,8 @@ const root=path.resolve(__dirname,'..');
 const checks=[
  ['management-sql','verify-management-report.cjs','root','dependencies'],
  ['delivery-reconciliation','verify-delivery-reconciliation.cjs','dependencies'],
+ ['carrier-transactions','verify-aras-transactions.cjs','root','dependencies'],
+ ['warehouse-packing','verify-warehouse-queue.cjs','dependencies'],
  ['tracking-leases','verify-tracking-leases.cjs','dependencies'],
  ['selected-commission-reversal','verify-selected-commission-reversal.cjs','dependencies'],
  ['staff-pools','verify-staff-pools.cjs','root','dependencies'],

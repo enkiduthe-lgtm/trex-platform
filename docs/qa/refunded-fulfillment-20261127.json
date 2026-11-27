@@ -1,0 +1,23 @@
+{
+  "scope": "Prevent a financially completed full return from re-entering fulfillment when the stored order status is older",
+  "changes": [
+    "Reuse the shared full-return status calculation in one-click preparation and packing",
+    "Reject full-refund shipment creation and replay before contacting the provider",
+    "Remove full-refund orders from the ready-to-ship queue and scheduled carrier tracking",
+    "Recheck the return state under the shipment/order transaction lock before applying a carrier result or awarding commissions"
+  ],
+  "validation": {
+    "api_unit": "5 suites, 80 tests passed",
+    "carrier_transactions_sql": "passed: full-refund registration/replay and status transition denied, no additional provider calls; full-return queue exclusion; partial-return distinction",
+    "warehouse_queue_and_packing_sql": "passed: normal packing stock deductions and barcode retries retained; full-return prepare/pack replay rejected without inventory change",
+    "delivery_reconciliation_sql": "passed: full refunds excluded before carrier query; historical commission data unchanged; replay/lease/rollback checks retained",
+    "tracking_lease_sql": "passed",
+    "api_build": "passed"
+  },
+  "follow_up_review": [
+    "Review reservation release and packed-unit restocking for returns completed before physical dispatch; this fulfillment guard does not change return stock accounting"
+  ],
+  "live_environment_modified": false,
+  "real_carrier_requests": false,
+  "deployed": false
+}

@@ -2,14 +2,17 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),ts=require(path.join(process.argv[2],'node_modules/typescript')),{PGlite}=require(path.join(process.argv[3],'node_modules/@electric-sql/pglite'));
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
-function load(file){file=path.resolve(file);const box={exports:{},Intl,Date,Map,Set,BigInt,process:{env:{SHIPPING_PROVIDER:'aras'}},require(name){if(name==='@nestjs/common')return {Injectable:()=>t=>t,BadRequestException:Error,ConflictException:Error,NotFoundException:Error};if(name==='../orders/report-period'||name==='./report-totals'||name==='./finance-report')return load(path.resolve(path.dirname(file),name+'.ts'));return {};}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,experimentalDecorators:true}}).outputText,box);return box.exports;}
+function load(file){file=path.resolve(file);const box={exports:{},Intl,Date,Map,Set,BigInt,process:{env:{SHIPPING_PROVIDER:'aras'}},require(name){if(name==='@nestjs/common')return {Injectable:()=>t=>t,BadRequestException:Error,ConflictException:Error,NotFoundException:Error};if(name==='../orders/report-period'||name==='../orders/report-order-status'||name==='./report-totals'||name==='./finance-report')return load(path.resolve(path.dirname(file),name+'.ts'));return {};}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,experimentalDecorators:true}}).outputText,box);return box.exports;}
 
 async function main(){
  const pg=new PGlite();const query=async(sql,args=[])=>{const r=await pg.query(sql,args);return {rows:r.rows,rowCount:r.affectedRows??r.rows.length};};
  const db={query,async transaction(work){await pg.exec('BEGIN');try{const r=await work({query});await pg.exec('COMMIT');return r;}catch(e){await pg.exec('ROLLBACK');throw e;}}};
  await pg.exec(`CREATE TABLE users(id uuid PRIMARY KEY);
- CREATE TABLE orders(id uuid PRIMARY KEY,checkout_id uuid,status text,order_number text,archived_at timestamptz);
+ CREATE TABLE orders(id uuid PRIMARY KEY,checkout_id uuid,status text,order_number text,archived_at timestamptz,created_at timestamptz DEFAULT now());
  CREATE TABLE checkout_sessions(id uuid PRIMARY KEY,contact_email text);
+ CREATE TABLE order_items(id uuid,order_id uuid,quantity int);
+ CREATE TABLE returns(id uuid,order_id uuid,status text);
+ CREATE TABLE return_items(return_id uuid,order_item_id uuid,quantity int);
  CREATE TABLE order_status_history(order_id uuid,status text,actor_user_id uuid);
  CREATE TABLE audit_logs(id uuid DEFAULT gen_random_uuid(),actor_user_id uuid,action text,entity_type text,entity_id text,metadata jsonb,created_at timestamptz DEFAULT now());
  CREATE TABLE dealer_user_accounts(user_id uuid,dealer_id uuid);
@@ -67,6 +70,24 @@ async function main(){
  assert.equal(created.replayed,false);
  assert.equal((await registration.create(id(6))).replayed,true);
  assert.equal(submissions,2);
+ await query('INSERT INTO order_items VALUES($1,$2,2)',[id(301),id(6)]);
+ await query("INSERT INTO returns VALUES($1,$2,'REFUNDED')",[id(401),id(6)]);
+ await query('INSERT INTO return_items VALUES($1,$2,2)',[id(401),id(301)]);
+ await assert.rejects(()=>registration.create(id(6)),/Tamamen iade/);
+ await assert.rejects(()=>registration.updateStatus(id(6),{status:'DELIVERED'},null,{...observation,reference:'REF-6'}),/Tamamen iade/);
+ assert.equal(submissions,2,'A completed full return must not contact the carrier again');
+ assert.equal((await query('SELECT status FROM orders WHERE id=$1',[id(6)])).rows[0].status,'PROCESSING');
+ await query("INSERT INTO orders(id,checkout_id,status,order_number) VALUES($1,$1,'PROCESSING','ORDER-7')",[id(7)]);
+ await query('INSERT INTO picking_sessions VALUES($1,$2)',[id(201),id(7)]);
+ await query("INSERT INTO packing_sessions VALUES($1,now(),'PACK-7')",[id(201)]);
+ await query('INSERT INTO order_items VALUES($1,$2,2)',[id(302),id(7)]);
+ await query("INSERT INTO returns VALUES($1,$2,'REFUNDED')",[id(402),id(7)]);
+ await query('INSERT INTO return_items VALUES($1,$2,2)',[id(402),id(302)]);
+ assert(!(await registration.readyToShip()).some(row=>row.order_id===id(7)));
+ await assert.rejects(()=>registration.create(id(7)),/Tamamen iade/);
+ assert.equal(submissions,2);
+ await query('UPDATE return_items SET quantity=1 WHERE return_id=$1',[id(402)]);
+ assert((await registration.readyToShip()).some(row=>row.order_id===id(7)),'A partial refund must not be classified as a completed full return');
  assert.equal((await query("SELECT count(*)::int n FROM shipment_events WHERE shipment_id=$1 AND status='CREATED'",[created.shipmentId])).rows[0].n,1);
  await pg.close();console.log('Aras transaction checks passed: real migration, delivery/commission atomicity, repeat delivery, return safety, stale reference and cancellation protection, rollback after commission failure.');
 }
