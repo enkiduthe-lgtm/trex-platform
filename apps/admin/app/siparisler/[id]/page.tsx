@@ -196,7 +196,7 @@ export default function OrderDetail() {
   }, [permissions.viewShipping]);
   const { id } = useParams<{ id: string }>();
   const [data, setData] = useState<Detail | null>(null);
-  const displayStatus = data ? orderQueueStatus({status:data.status,sales_status:data.sales_status, shipment_status:data.fulfillment?.shipment_status,tracking_direction_code:data.fulfillment?.tracking_direction_code}) : '';
+  const displayStatus = data ? orderQueueStatus({status:data.status,sales_status:data.sales_status, shipment_status:data.fulfillment?.shipment_status ?? data.shipments[0]?.status,tracking_direction_code:data.fulfillment?.tracking_direction_code}) : '';
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const autoPrinted = useRef(false);
@@ -222,6 +222,17 @@ export default function OrderDetail() {
   const [invoiceSaving, setInvoiceSaving] = useState(false);
   const [operationBusy, setOperationBusy] = useState(false);
   const actionLock = useRef(createActionLock());
+  const readVersion = useRef(0);
+  const readInFlight = useRef(false);
+  const alive = useRef(true);
+  const orderRef = useRef(id);
+  const dataRef = useRef(data);
+  orderRef.current = id;
+  dataRef.current = data;
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState('');
+  const [lastReadAt, setLastReadAt] = useState<string | null>(null);
+  const flowBusy = operationBusy || refreshing || Boolean(refreshError);
   const [operationMessage, setOperationMessage] = useState("");
   const [arasCheck,setArasCheck]=useState<{orderNumber:string;integrationCode:string;packageBarcode:string;found:boolean;checkedAt:string}|null>(null);
   async function verifyArasOnly() {
@@ -232,14 +243,46 @@ export default function OrderDetail() {
     finally{actionLock.current.release();setOperationBusy(false);}
   }
   async function refreshOrder() {
+    const version = ++readVersion.current;
     try {
-      setData(await api<Detail>(`/admin/orders/${id}`));
+      const value = await api<Detail>(`/admin/orders/${id}`);
+      if (!alive.current || version !== readVersion.current || orderRef.current !== id) return;
+      setData(value); setRefreshError(''); setLastReadAt(new Date().toISOString());
     } catch {
+      if (!alive.current || version !== readVersion.current || orderRef.current !== id) return;
       // The mutation has already returned successfully. Hide stale actions;
       // retrying this screen must only read the updated order, never resend it.
       setData(null);
       throw new Error('İşlem kaydedildi ancak güncel sipariş bilgileri yüklenemedi. Tekrar Dene düğmesi yalnız bilgileri yeniler; işlemi yeniden göndermez.');
+    } finally {
+      if (version === readVersion.current) { readInFlight.current = false; setRefreshing(false); }
     }
+  }
+  async function refreshDetails() {
+    if (readInFlight.current || actionLock.current.isLocked() || !dataRef.current || dataRef.current.archived_at) return;
+    const version = ++readVersion.current;
+    readInFlight.current = true; setRefreshing(true);
+    try {
+      const value = await api<Detail>(`/admin/orders/${id}`);
+      if (!alive.current || version !== readVersion.current || orderRef.current !== id || actionLock.current.isLocked()) return;
+      setData(value); setRefreshError(''); setLastReadAt(new Date().toISOString());
+    } catch {
+      if (alive.current && version === readVersion.current && orderRef.current === id && !actionLock.current.isLocked()) {
+        setRefreshError('Güncel sipariş bilgileri alınamadı. Son görülen bilgiler korunuyor; işleme devam etmek için bilgileri yenileyin.');
+      }
+    } finally {
+      if (alive.current && version === readVersion.current) { readInFlight.current = false; setRefreshing(false); }
+    }
+  }
+  async function syncOrderTracking() {
+    if (!['SUPER_ADMIN','ADMIN'].includes(role) || !canUpdateShipment || !data || data.archived_at || !['PROCESSING','SHIPPED'].includes(data.status) || !data.shipments.some(shipment=>shipment.provider==='aras') || !actionLock.current.acquire()) return;
+    setOperationBusy(true); setError('');
+    try {
+      const result = await api<{configured?:boolean;busy?:boolean;checked:number;updated:number;failed:number}>(`/admin/orders/${id}/shipment/sync`, {method:'POST'});
+      setOperationMessage(result.busy ? 'Aras takip kontrolü sürüyor. Tamamlanan sonuçlar ekranda otomatik yenilenir.' : result.configured === false ? 'Aras takip sorgulama ayarları eksik. Kargo ayarlarını kontrol edin.' : `${result.checked} gönderi sorgulandı; ${result.updated} takip kaydı güncellendi; ${result.failed} sorgu tamamlanamadı. Yeni gönderi oluşturulmadı.`);
+      await refreshOrder();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Kargo takibi güncellenemedi.'); }
+    finally { actionLock.current.release(); setOperationBusy(false); }
   }
   async function startPreparation() {
     if (!actionLock.current.acquire()) return;
@@ -397,6 +440,10 @@ export default function OrderDetail() {
   }
   useEffect(() => {
     let active = true;
+    alive.current = true;
+    const version = ++readVersion.current;
+    readInFlight.current = false;
+    setRefreshing(false); setRefreshError(''); setLastReadAt(null);
     setData(null);
     setLoading(true);
     setInvoice(null);
@@ -405,7 +452,7 @@ export default function OrderDetail() {
     setError("");
     api<Detail>(`/admin/orders/${id}`)
       .then((value) => {
-        if (active) setData(value);
+        if (active && version === readVersion.current) { setData(value); setLastReadAt(new Date().toISOString()); }
       })
       .catch((e) => {
         if (active)
@@ -413,8 +460,21 @@ export default function OrderDetail() {
       }).finally(() => { if (active) setLoading(false); });
     return () => {
       active = false;
+      alive.current = false;
+      readVersion.current++;
     };
   }, [id, loadAttempt]);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void refreshDetails(); };
+    const timer = window.setInterval(refresh, 30_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [id]);
   useEffect(()=>{
     let active=true;setInvoice(null);
     if(role==='SUPER_ADMIN')void api<Invoice|null>(`/admin/orders/${id}/invoice`).then(value=>{if(active)setInvoice(value);}).catch(()=>{if(active)setInvoice(null);});
@@ -450,6 +510,11 @@ export default function OrderDetail() {
             <div className={styles.detailLayout}>
             {!data.archived_at && <section className={`${styles.detailCard} ${styles.detailWide}`}>
               <div className={styles.cardHeader}><h2>Sipariş Akışı</h2><span>Hazırla → Paketle → Aras Kaydı ve Parça Barkodu → Kargo Takibi</span></div>
+              <div className={styles.cardActions}>
+                <button type="button" className={styles.secondaryAction} disabled={operationBusy || refreshing} onClick={()=>void refreshDetails()}>{refreshing ? 'Bilgiler Yenileniyor…' : 'Sipariş Bilgilerini Yenile'}</button>
+                <span>{lastReadAt ? `Son yenileme: ${financeDateTime(lastReadAt)} · Açık ekranda 30 saniyede bir yenilenir.` : 'Güncel bilgiler bekleniyor.'}</span>
+              </div>
+              {refreshError && <p className={styles.notice} role="alert">{refreshError}</p>}
               {displayStatus === 'PENDING_PAYMENT' && <p className={styles.notice}>
                 Hazırlamaya geçmek için ödeme onayı bekleniyor.{' '}
                 {canViewTransfers && needsTransferMatching({status:displayStatus, payment_method:data.payments[0]?.provider, payment_status:data.payments[0]?.status}) &&
@@ -461,27 +526,28 @@ export default function OrderDetail() {
                   <span className={styles.flowNumber}>1</span>
                   <strong>Hazırla</strong>
                   <p>{data.fulfillment ? (data.fulfillment.picking_status === "COMPLETED" ? "Ürünler hazırlandı." : "Hazırlama devam ediyor.") : "Siparişi depo hazırlamasına gönderin."}</p>
-                  {canPrepare && preparationAction(data) === 'prepare' && <button type="button" disabled={operationBusy} onClick={() => void startPreparation()}>{operationBusy ? "Hazırlanıyor…" : "Hazırla"}</button>}
+                  {canPrepare && preparationAction(data) === 'prepare' && <button type="button" disabled={flowBusy} onClick={() => void startPreparation()}>{operationBusy ? "Hazırlanıyor…" : "Hazırla"}</button>}
                 </li>
                 <li id="barkod" className={data.fulfillment?.packed_at ? styles.flowDone : styles.flowCard}>
                   <span className={styles.flowNumber}>2</span>
                   <strong>Paketle Ve Barkod Oluştur</strong>
                   <p>{data.fulfillment?.package_barcode ? `Paket barkodu: ${data.fulfillment.package_barcode}` : data.fulfillment?.packed_at ? "Paket kaydında barkod eksik. Kargo kaydı açılmadan önce paket kaydını kontrol edin." : "Paket kapanınca barkod oluşur."}</p>
-                  {canPrepare && preparationAction(data) === 'pack' && <button type="button" disabled={operationBusy} onClick={() => void startPreparation()}>{operationBusy ? "Paket Hazırlanıyor…" : "Paketle Ve Barkod Oluştur"}</button>}
+                  {canPrepare && preparationAction(data) === 'pack' && <button type="button" disabled={flowBusy} onClick={() => void startPreparation()}>{operationBusy ? "Paket Hazırlanıyor…" : "Paketle Ve Barkod Oluştur"}</button>}
                   {!data.fulfillment?.packed_at && data.fulfillment?.picking_status!=='COMPLETED' && <button type="button" disabled>Önce Ürünleri Hazırlayın</button>}
                   {data.fulfillment?.package_barcode && <details><summary>Paket İç Etiketi</summary><button type="button" className={styles.secondaryAction} onClick={() => printPackageBarcode(data.fulfillment!.package_barcode!)}>Paket İç Etiketini Yazdır</button></details>}
                 </li>
                 <li className={data.status === "SHIPPED" || data.status === "DELIVERED" ? styles.flowDone : styles.flowCard}>
                   <span className={styles.flowNumber}>3</span>
                   <strong>Aras Kaydı Ve Kargo Takibi</strong>
+                  {['SUPER_ADMIN','ADMIN'].includes(role) && canUpdateShipment && ['PROCESSING','SHIPPED'].includes(data.status) && data.shipments.some(s=>s.provider==='aras') && <button type="button" className={styles.secondaryAction} disabled={flowBusy} onClick={()=>void syncOrderTracking()}>{operationBusy ? 'Kargo Takibi Sorgulanıyor…' : 'Kargo Takibini Güncelle'}</button>}
                   {automaticTracking&&data.shipments.some(s=>s.provider==='aras')&&<p>Gönderi Durumu Aras Kargo Üzerinden Otomatik Güncellenir.</p>}
                   <p>{data.fulfillment?.tracking_direction_code === '3' ? 'Aras Kargo gönderiyi iade olarak bildirdi.' : data.fulfillment?.shipment_status === 'FAILED' ? 'Kargo kaydında sorun var. Gönderi durumunu kontrol edin.' : data.fulfillment?.tracking_number ? `Takip Kodu: ${data.fulfillment.tracking_number}` : data.fulfillment?.shipment_status ? 'Kargo Kaydı Mevcut. Şube Kabulü Ve Takip Numarası Bekleniyor.' : "Paket Hazırlandıktan Sonra Kargo Kaydını Oluşturun."}</p>
-                  {canVerify && data.shipments.some(s=>s.provider==='aras') && <button type="button" className={styles.secondaryAction} disabled={operationBusy} onClick={()=>void verifyArasOnly()}>{operationBusy?'Aras Sorgulanıyor…':'Yalnız Aras Kaydını Sorgula'}</button>}
-                  {canShip && preparationAction(data) === 'ship' && <button type="button" disabled={operationBusy} onClick={() => void createShipment()}>{operationBusy ? "Kargo Kaydı Açılıyor…" : "Kargo Kaydını Hazırla"}</button>}
-                  {canShip && data.status === "PROCESSING" && data.fulfillment?.shipment_status === "CREATED" && arasCheck?.found === false && <button type="button" disabled={operationBusy} onClick={()=>void createShipment()}>{operationBusy?'Aras Kaydı Kontrol Ediliyor…':'Aras Kaydını Yeniden Gönder'}</button>}
+                  {canVerify && data.shipments.some(s=>s.provider==='aras') && <button type="button" className={styles.secondaryAction} disabled={flowBusy} onClick={()=>void verifyArasOnly()}>{operationBusy?'Aras Sorgulanıyor…':'Yalnız Aras Kaydını Sorgula'}</button>}
+                  {canShip && preparationAction(data) === 'ship' && <button type="button" disabled={flowBusy} onClick={() => void createShipment()}>{operationBusy ? "Kargo Kaydı Açılıyor…" : "Kargo Kaydını Hazırla"}</button>}
+                  {canShip && data.status === "PROCESSING" && data.fulfillment?.shipment_status === "CREATED" && arasCheck?.found === false && <button type="button" disabled={flowBusy} onClick={()=>void createShipment()}>{operationBusy?'Aras Kaydı Kontrol Ediliyor…':'Aras Kaydını Yeniden Gönder'}</button>}
                   {arasCheck?.found && arasCheck.orderNumber===data.order_number && <div className={styles.cardActions}><button type="button" className={styles.secondaryAction} onClick={()=>printPackageBarcode(arasCheck.packageBarcode,true)}>Aras Parça Barkodunu Yazdır</button><span>Şubede bu etiketi okutun. Yazdırırken gerçek boyutu seçin.</span></div>}
-                  {automaticTracking === false && canUpdateShipment && data.status === "PROCESSING" && data.fulfillment?.shipment_status === "CREATED" && <button type="button" disabled={operationBusy} onClick={() => void moveShipment("IN_TRANSIT", "SHIPPED")}>{operationBusy ? "Kaydediliyor…" : "Kargoya verildi olarak işaretle"}</button>}
-                  {automaticTracking === false && canUpdateShipment && data.status === "SHIPPED" && data.fulfillment?.shipment_status === "IN_TRANSIT" && <button type="button" disabled={operationBusy} onClick={() => void moveShipment("DELIVERED", "DELIVERED")}>{operationBusy ? "Kaydediliyor…" : "Teslim edildi olarak işaretle"}</button>}
+                  {automaticTracking === false && canUpdateShipment && data.status === "PROCESSING" && data.fulfillment?.shipment_status === "CREATED" && <button type="button" disabled={flowBusy} onClick={() => void moveShipment("IN_TRANSIT", "SHIPPED")}>{operationBusy ? "Kaydediliyor…" : "Kargoya verildi olarak işaretle"}</button>}
+                  {automaticTracking === false && canUpdateShipment && data.status === "SHIPPED" && data.fulfillment?.shipment_status === "IN_TRANSIT" && <button type="button" disabled={flowBusy} onClick={() => void moveShipment("DELIVERED", "DELIVERED")}>{operationBusy ? "Kaydediliyor…" : "Teslim edildi olarak işaretle"}</button>}
                 </li>
               </ol>
 
@@ -498,7 +564,7 @@ export default function OrderDetail() {
               </div>
               <div className={styles.cardActions}>
                 {!data.archived_at && canEdit && editableAdminChannels.includes(data.sales_channel) && !["CANCELLED", "REFUNDED", "CARRIER_RETURN"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/duzenle`}>Siparişi düzenle</Link>}
-                {canEdit && data.can_cancel && <button type="button" disabled={operationBusy || cancelling} onClick={() => void cancelOrder()}>{cancelling ? "İptal ediliyor…" : "Siparişi iptal et"}</button>}
+                {canEdit && data.can_cancel && <button type="button" disabled={flowBusy || cancelling} onClick={() => void cancelOrder()}>{cancelling ? "İptal ediliyor…" : "Siparişi iptal et"}</button>}
                 {canEdit && role === "SUPER_ADMIN" && data.price_editable && ["PENDING_PAYMENT", "PROCESSING"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/fiyatlar`}>Sipariş fiyatlarını değiştir</Link>}
               </div>
             </section>

@@ -1,12 +1,13 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'..'),ts=require(path.join(root,'node_modules/typescript'));
 const source=fs.readFileSync(path.join(root,'apps/admin/app/siparisler/[id]/page.tsx'),'utf8').replace(/\r\n/g,'\n');
-const start=source.indexOf('  useEffect(() => {\n    let active = true;\n    setData(null);'),end=source.indexOf('\n  return (',start);assert(start>0&&end>start);
+const start=source.indexOf('  useEffect(() => {\n    let active = true;\n    alive.current = true;'),end=source.indexOf('\n  return (',start);assert(start>0&&end>start);
 const code=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 async function main(){
  const effects=[],requests=[],state={data:null,invoice:null};let effectIndex=0;
- const box=vm.createContext({Error,id:'first',role:'ADMIN',loadAttempt:0,
+ const box=vm.createContext({Error,Date,id:'first',role:'ADMIN',loadAttempt:0,alive:{current:true},readVersion:{current:0},readInFlight:{current:false},
+  setRefreshing(){},setRefreshError(){},setLastReadAt(){},refreshDetails(){},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},window:{setInterval(){return 1;},clearInterval(){},addEventListener(){},removeEventListener(){}},
   useEffect(fn,deps){const i=effectIndex++;const previous=effects[i];if(previous&&deps.every((value,n)=>value===previous.deps[n]))return;previous?.cleanup?.();effects[i]={deps,cleanup:fn()};},
   api:route=>new Promise((resolve,reject)=>requests.push({route,resolve,reject})),setData:value=>state.data=value,setInvoice:value=>state.invoice=value,setLoading(){},setArasCheck(){},setOperationMessage(){},setError(){},
  });

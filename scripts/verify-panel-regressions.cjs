@@ -20,6 +20,8 @@ const checks=[
  ['shipment-sync','verify-manager-shipment-sync.cjs'],
  ['shipment-view','verify-manager-shipment-view.cjs'],
  ['shipment-export','verify-shipment-reconciliation-export.cjs'],
+ ['order-detail-refresh','verify-order-detail-refresh.cjs'],
+ ['order-detail-permissions','verify-order-detail-permission-loading.cjs'],
  ['audit-workspace','verify-audit-workspace.cjs'],
  ['audit-view','verify-audit-view.cjs'],
 ];

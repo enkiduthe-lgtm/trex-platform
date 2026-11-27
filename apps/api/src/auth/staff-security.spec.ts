@@ -11,6 +11,14 @@ import { RolesGuard } from './roles.guard';
 
 const request = { user: { id: 'owner' } } as never;
 describe('Staff security', () => {
+  it('requires shipping approval for a single-order carrier synchronization',async()=>{
+    const context={getHandler:()=>undefined,getClass:()=>undefined,switchToHttp:()=>({getRequest:()=>({user:{id:'staff',role:'ADMIN'},method:'POST',path:'/V1/ADMIN/ORDERS/selected/SHIPMENT/SYNC/'})})} as never;
+    const query=jest.fn().mockResolvedValue({rowCount:1,rows:[{grants:['SHIPPING.VIEW','SHIPPING.CREATE']}]});
+    const guard=new RolesGuard({getAllAndOverride:()=>[Roles.SUPER_ADMIN,Roles.ADMIN]} as never,{query} as never);
+    await expect(guard.canActivate(context)).rejects.toThrow('Yetki Verilmemiş');
+    query.mockResolvedValue({rowCount:1,rows:[{grants:['SHIPPING.VIEW','SHIPPING.APPROVE']}]});
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+  });
   it.each(['/v1/admin/finance/transfers/','/V1/ADMIN/FINANCE/TRANSFERS/','/v1/admin/finance/transfers/IDEMPOTENT/'])('retains finance approval for normalized route %s',async path=>{
     const context={getHandler:()=>undefined,getClass:()=>undefined,switchToHttp:()=>({getRequest:()=>({user:{id:'staff',role:'ADMIN'},method:'POST',path})})} as never;
     const query=jest.fn().mockResolvedValue({rowCount:1,rows:[{grants:['FINANCE.VIEW','FINANCE.CREATE']}]});const guard=new RolesGuard({getAllAndOverride:()=>[Roles.SUPER_ADMIN]} as never,{query} as never);

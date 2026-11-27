@@ -1,0 +1,33 @@
+{
+  "scope": "Order preparation, packing, shipment and delivery workflow review; manager tracking control",
+  "changes": [
+    "Order detail refreshes every 30 seconds while visible and on returning to the tab",
+    "Manual read-only refresh displays the last successful read time",
+    "Refresh events coalesce; stale route, closed-page and pre-mutation responses cannot replace newer data",
+    "A failed background read preserves the last snapshot and blocks workflow actions until a successful refresh",
+    "Director and authorized manager can query the selected order through the existing shipment/sync endpoint",
+    "Single-order tracking requires SHIPPING.VIEW and SHIPPING.APPROVE for a configured manager",
+    "Bulk carrier synchronization remains director-only",
+    "Order status display falls back to the shipment when fulfillment metadata is missing"
+  ],
+  "validation": {
+    "preparation_packing_shipping_tracking_status": "5 API suites, 75 tests passed",
+    "manager_authorization_and_http_contracts": "3 API suites, 177 tests passed",
+    "queue_and_order_permissions": "25 helper tests passed",
+    "detail_refresh_handlers": "passed: automatic and manual reads, coalescing, failed read recovery, route/unmount/mutation isolation, manager/director controls, no duplicate writes",
+    "detail_permission_loading": "passed",
+    "order_list_recovery": "passed",
+    "multi_pack_order_sql": "passed: single order, exact 2/3/5 totals, actual quantities, stock and margin calculations, rollback cases",
+    "delivery_reconciliation_sql": "passed: fresh carrier confirmation, order catch-up, no duplicate commissions/messages, lease protection and transaction rollback",
+    "api_build": "passed",
+    "admin_typecheck": "passed: tsc --project apps/admin/tsconfig.json --noEmit --incremental false",
+    "admin_build": "Final build blocked by Windows EPERM mkdir in both .next and isolated .next-order-flow-20261127; an earlier build in this turn passed before the final manager-button changes. Final full build must be completed in the user PowerShell session."
+  },
+  "constraints": {
+    "live_orders_modified": false,
+    "carrier_shipments_created": false,
+    "deployed": false,
+    "browser_visual_acceptance": "not performed; browser control is unavailable in this session",
+    "manual_tracking_test": "controlled provider responses only; does not claim live carrier acceptance"
+  }
+}

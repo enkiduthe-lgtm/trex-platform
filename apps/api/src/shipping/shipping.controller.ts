@@ -12,7 +12,7 @@ type UserRequest = Request & { user: RequestUser };
 @Controller('admin/orders') @UseGuards(JwtAuthGuard, RolesGuard)
 export class ShippingController { constructor(private readonly shipping: ShippingService,private readonly tracking:ArasTrackingService) {}
   @Post('shipping/sync') @RequireRoles(Roles.SUPER_ADMIN) sync(@Req() req:UserRequest) {return this.tracking.sync(undefined,req.user);}
-  @Post(':id/shipment/sync') @RequireRoles(Roles.SUPER_ADMIN) syncOrder(@Param('id',new ParseUUIDPipe()) id:string,@Req() req:UserRequest) {return this.tracking.sync(id,req.user);}
+  @Post(':id/shipment/sync') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN) syncOrder(@Param('id',new ParseUUIDPipe()) id:string,@Req() req:UserRequest) {return this.tracking.sync(id,req.user);}
   @Get('shipping') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN, Roles.WAREHOUSE) list() { return this.shipping.list(); }
   @Get('shipping/queue') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN, Roles.WAREHOUSE) queue() { return this.shipping.readyToShip(); }
   @Get('shipping/status') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN, Roles.WAREHOUSE) status() { return this.shipping.status(); }

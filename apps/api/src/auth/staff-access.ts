@@ -21,6 +21,7 @@ export function requestAccess(path:string,method:string):string|null {
   resource=({orders:'ORDERS',products:'PRODUCTS',assets:'PRODUCTS',catalog:'PRODUCTS',prices:'PRICES','product-costs':'PRICES','product-profitability':'REPORTS',warehouse:'STOCK',finance:'FINANCE',dealers:'DEALERS',customers:'CUSTOMERS','current-accounts':'CURRENT',commissions:'COMMISSIONS','dealer-payouts':'COMMISSIONS',campaigns:'CAMPAIGNS',marketplace:'MARKETPLACE',content:'CONTENT',contents:'CONTENT',pages:'CONTENT','legal-documents':'CONTENT',notifications:'NOTIFICATIONS','support-tickets':'SUPPORT'} as Record<string,string>)[section];
  }
  if(!resource)return null;
+ if(method==='POST'&&/^\/admin\/orders\/[^/]+\/shipment\/sync$/.test(p))return 'SHIPPING.APPROVE';
  if(method==='GET'&&/^\/returns\/admin\/(refund-accounts|inspection-warehouses)$/.test(p))return 'RETURNS.APPROVE';
  if(method==='GET'&&p==='/admin/dealer-payouts/payment-accounts')return 'COMMISSIONS.APPROVE';
  if(method==='GET'&&p==='/admin/warehouse/receipt-products')return 'STOCK.CREATE';

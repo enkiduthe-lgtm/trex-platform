@@ -1,6 +1,13 @@
+import 'reflect-metadata';
 import { ArasTrackingService } from './aras-tracking.service';
+import { ShippingController } from './shipping.controller';
+import { REQUIRED_ROLES } from '../auth/roles.decorator';
 
 describe('Aras tracking orchestration',()=>{
+  it('opens only single-order tracking to managers while bulk sync stays director-only',()=>{
+    expect(Reflect.getMetadata(REQUIRED_ROLES,ShippingController.prototype.syncOrder)).toEqual(['SUPER_ADMIN','ADMIN']);
+    expect(Reflect.getMetadata(REQUIRED_ROLES,ShippingController.prototype.sync)).toEqual(['SUPER_ADMIN']);
+  });
   const observation={reference:'REF',code:'6',direction:'1',status:'DELIVERED',description:'Aras: Teslim Edildi',trackingNumber:'123'};
   const flush=()=>new Promise(resolve=>setImmediate(resolve));
   function setup(result:unknown=observation){
@@ -59,6 +66,26 @@ describe('Aras tracking orchestration',()=>{
   it('retains the director actor and explicit order selection',async()=>{
     const s=setup();await s.service.sync('selected-order',{id:'director',role:'SUPER_ADMIN'} as never);
     expect(s.db.query).toHaveBeenCalledWith(expect.stringContaining('s.order_id=$1'),['selected-order']);expect(s.shipping.updateStatus.mock.calls[0][2]).toBe('director');
+  });
+  it('allows a manager to sync only the selected order with shipping approval',async()=>{
+    const s=setup();const original=s.db.query.getMockImplementation()!;
+    s.db.query.mockImplementation(async(sql,args)=>sql.startsWith('SELECT grants')?{rows:[{grants:['SHIPPING.VIEW','SHIPPING.APPROVE']}],rowCount:1} as never:original(sql,args));
+    await expect(s.service.sync('selected-order',{id:'manager',role:'ADMIN'} as never)).resolves.toMatchObject({checked:1,updated:1});
+    expect(s.db.query).toHaveBeenCalledWith(expect.stringContaining('s.order_id=$1'),['selected-order']);
+    expect(s.shipping.updateStatus.mock.calls[0][2]).toBe('manager');
+  });
+  it('preserves default shipping access for a manager without a custom profile',async()=>{
+    const s=setup();const original=s.db.query.getMockImplementation()!;
+    s.db.query.mockImplementation(async(sql,args)=>sql.startsWith('SELECT grants')?{rows:[],rowCount:0}:original(sql,args));
+    await expect(s.service.sync('selected-order',{id:'manager',role:'ADMIN'} as never)).resolves.toMatchObject({checked:1,updated:1});
+  });
+  it.each([[],['SHIPPING.VIEW'],['SHIPPING.VIEW','SHIPPING.CREATE'],['SHIPPING.APPROVE']])('denies a manager with incomplete shipping grants %j',async(...grants)=>{
+    const s=setup();s.db.query.mockResolvedValue({rows:[{grants}],rowCount:1} as never);
+    await expect(s.service.sync('selected-order',{id:'manager',role:'ADMIN'} as never)).rejects.toThrow('Yetki Verilmemiş');
+    expect(s.query.query).not.toHaveBeenCalled();expect(s.shipping.updateStatus).not.toHaveBeenCalled();
+  });
+  it.each(['DEALER','CUSTOMER','FINANCE','WAREHOUSE'])('does not query data for a %s caller',async role=>{
+    const s=setup();await expect(s.service.sync('selected-order',{id:'actor',role} as never)).rejects.toThrow();expect(s.db.query).not.toHaveBeenCalled();
   });
   it('starts and stops the existing free in-process schedule',async()=>{
     const prior=process.env.ARAS_TRACKING_ENABLED;process.env.ARAS_TRACKING_ENABLED='true';jest.useFakeTimers();

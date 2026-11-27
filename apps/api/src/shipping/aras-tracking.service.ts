@@ -22,7 +22,11 @@ export class ArasTrackingService implements OnModuleInit,OnModuleDestroy {
   }
   onModuleDestroy(){this.stopped=true;if(this.timer)clearInterval(this.timer);}
   async sync(orderId?:string,actor?:RequestUser){
-    if(actor&&actor.role!=='SUPER_ADMIN')throw new ForbiddenException('Aras Kontrolünü Yalnız Müdür Başlatabilir');
+    if(actor&&actor.role!=='SUPER_ADMIN'){
+      if(actor.role!=='ADMIN'||!orderId)throw new ForbiddenException('Toplu Aras Kontrolünü Yalnız Müdür Başlatabilir');
+      const profile=await this.db.query<{grants:string[]}>('SELECT grants FROM staff_access_profiles WHERE user_id=$1',[actor.id]);
+      if(profile.rowCount&&(!profile.rows[0].grants.includes('SHIPPING.VIEW')||!profile.rows[0].grants.includes('SHIPPING.APPROVE')))throw new ForbiddenException('Kargo Takibini Güncellemek İçin Müdür Tarafından Yetki Verilmemiş');
+    }
     if(!this.query.configured())return {configured:false,checked:0,updated:0,failed:0};
     if(this.running||this.stopped)return {busy:true,checked:0,updated:0,failed:0};
     this.running=true;const token=randomUUID();let acquired=false,checked=0,updated=0,failed=0;
