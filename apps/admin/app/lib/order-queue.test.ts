@@ -65,3 +65,9 @@ test('preparation reflects payment status and shipment requires a package barcod
   assert.equal(nextPreparationAction({status:'PROCESSING', packed_at:'2026-11-06', package_barcode:null}), null);
   assert.equal(nextPreparationAction({status:'PROCESSING', packed_at:'2026-11-06', package_barcode:'TRX-PKG-1'}), 'ship');
 });
+test('an approved return pauses new fulfillment but preserves carrier visibility',()=>{
+  for(const order of [{status:'PAID'},{status:'PROCESSING',preparation_status:'COMPLETED'},{status:'PROCESSING',packed_at:'now',package_barcode:'PACK'}]){
+    assert.equal(nextPreparationAction({...order,fulfillment_hold:true}),null);
+  }
+  assert.equal(orderQueueStatus({status:'SHIPPED',shipment_status:'DELIVERED',fulfillment_hold:true}),'DELIVERED');
+});

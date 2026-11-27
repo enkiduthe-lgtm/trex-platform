@@ -13,7 +13,7 @@ import { needsTransferMatching, nextPreparationAction, orderQueueStatus } from "
 import styles from "../orders.module.css";
 
 const preparationAction = (order:Detail) => nextPreparationAction({
-  status:order.status, sales_status:order.sales_status,
+  status:order.status, sales_status:order.sales_status, fulfillment_hold:order.fulfillment_hold,
   shipment_status:order.fulfillment?.shipment_status ?? order.shipments[0]?.status,
   tracking_direction_code:order.fulfillment?.tracking_direction_code,
   preparation_status:order.fulfillment?.picking_status, packed_at:order.fulfillment?.packed_at,
@@ -29,6 +29,7 @@ type Detail = {
   sales_channel: string;
   status: string;
   sales_status?: string;
+  fulfillment_hold?: boolean;
   can_cancel?: boolean;
   price_editable?: boolean;
   archived_at?: string | null;
@@ -77,6 +78,8 @@ type Detail = {
     tracking_number: string | null;
     provider: string;
     created_at: string;
+    provider_reference?: string | null;
+    failure_reason?: string | null;
     package_barcode: string | null;
     last_event_description: string | null;
     last_event_at: string | null;
@@ -515,6 +518,7 @@ export default function OrderDetail() {
                 <span>{lastReadAt ? `Son yenileme: ${financeDateTime(lastReadAt)} · Açık ekranda 30 saniyede bir yenilenir.` : 'Güncel bilgiler bekleniyor.'}</span>
               </div>
               {refreshError && <p className={styles.notice} role="alert">{refreshError}</p>}
+              {data.fulfillment_hold && <p className={styles.notice} role="status">Bu siparişte onaylı bir iade süreci var. Hazırlama, paketleme ve yeni kargo kaydı işlemleri iade sonuçlanana kadar bekletiliyor. Mevcut kargonun takibi devam eder.</p>}
               {displayStatus === 'PENDING_PAYMENT' && <p className={styles.notice}>
                 Hazırlamaya geçmek için ödeme onayı bekleniyor.{' '}
                 {canViewTransfers && needsTransferMatching({status:displayStatus, payment_method:data.payments[0]?.provider, payment_status:data.payments[0]?.status}) &&
@@ -680,6 +684,7 @@ export default function OrderDetail() {
                       <th>Firma</th>
                       <th>Durum</th>
                       <th>Takip no</th>
+                      <th>Entegrasyon kodu / MÖK</th>
                       <th>Paket barkodu</th>
                       <th>Son hareket</th>
                     </tr>
@@ -688,8 +693,11 @@ export default function OrderDetail() {
                     {data.shipments.map((shipment) => (
                       <tr key={shipment.id}>
                         <td>{shipment.provider}</td>
-                        <td>{{CREATED:'Kargo Kaydı Hazır',IN_TRANSIT:'Kargoda',DELIVERED:'Teslim Edildi',FAILED:'Kontrol Gerekiyor',CANCELLED:'İptal Edildi'}[shipment.status]??shipment.status}</td>
+                        <td>{{CREATED:'Kargo Kaydı Hazır',IN_TRANSIT:'Kargoda',DELIVERED:'Teslim Edildi',FAILED:'Kontrol Gerekiyor',CANCELLED:'İptal Edildi'}[shipment.status]??shipment.status}
+                          {shipment.failure_reason && <p role="status">Son kayıt hatası: {shipment.failure_reason}</p>}
+                        </td>
                         <td>{shipment.tracking_number ?? "Henüz yok"}</td>
+                        <td>{shipment.provider==='aras' ? shipment.provider_reference?.trim() || 'Kaydedilmedi — Aras kaydı doğrulanmalı' : '—'}</td>
                         <td>
                           {shipment.package_barcode ?? "Henüz paketlenmedi"}
                         </td>

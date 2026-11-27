@@ -76,14 +76,15 @@ async function main() {
       return {};
     }};
     vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,experimentalDecorators:true}}).outputText,box);
-    const warehouse = new box.exports.WarehouseService({
+    const serviceDb = {
       transaction: work => db.transaction(async tx => work({
         query: async (statement,params) => {
           const result = await tx.query(statement,params);
           return {...result,rowCount:result.rows.length || result.affectedRows};
         },
       })),
-    });
+    };
+    const warehouse = new box.exports.WarehouseService(serviceDb);
     const first = await warehouse.completePacking(5,1);
     const second = await warehouse.completePacking(6,1);
     assert.equal(first.packageBarcode,'TRX-PKG-2000000000001');
@@ -91,11 +92,32 @@ async function main() {
     assert.equal((await warehouse.completePacking(5,1)).packageBarcode,first.packageBarcode);
     await assert.rejects(()=>warehouse.completePacking(7,1),/sipariş ürünleriyle eşleşmiyor/);
     assert.deepEqual((await db.query('SELECT physical_quantity,reserved_quantity FROM inventory')).rows,[{physical_quantity:4,reserved_quantity:1}]);
+    await db.exec(`ALTER TABLE warehouses ADD COLUMN is_active boolean DEFAULT true;
+      ALTER TABLE inventory ADD CONSTRAINT inventory_key UNIQUE(product_id,warehouse_id);
+      ALTER TABLE inventory_lots ADD COLUMN lot_code text, ADD COLUMN location_code text;
+      ALTER TABLE inventory_lots ADD CONSTRAINT lot_key UNIQUE(product_id,warehouse_id,lot_code);
+      ALTER TABLE return_items ADD COLUMN id serial;
+      CREATE TABLE return_item_dispositions(return_id int,return_item_id int UNIQUE,warehouse_id int,disposition text,quantity int,notes text,created_by int);
+      CREATE TABLE return_inspections(return_id int PRIMARY KEY,accepted boolean,notes text,inspected_by int);
+      CREATE TABLE shipments(order_id int,provider text,tracking_direction_code text);
+      INSERT INTO returns(id,order_id,status) VALUES(100,6,'RECEIVED');
+      INSERT INTO return_items(return_id,order_item_id,quantity) SELECT 100,id,quantity FROM order_items WHERE order_id=6;`);
+    const returnsBox={exports:{},require:box.require};
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../apps/api/src/returns/returns.service.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,experimentalDecorators:true}}).outputText,returnsBox);
+    const returnsService=new returnsBox.exports.ReturnsService(serviceDb);
+    await assert.rejects(()=>warehouse.completePacking(6,1),/Onaylı iade/);
+    await assert.rejects(()=>returnsService.inspect(100,{warehouseId:999,disposition:'SELLABLE'},1),/Aktif bir depo/);
+    assert.equal((await db.query('SELECT status FROM returns WHERE id=100')).rows[0].status,'RECEIVED','Failed inspection must roll back the return transition');
+    await returnsService.inspect(100,{warehouseId:1,disposition:'SELLABLE'},1);
+    assert.deepEqual((await db.query('SELECT physical_quantity,reserved_quantity FROM inventory')).rows,[{physical_quantity:6,reserved_quantity:1}]);
+    assert.equal(Number((await db.query('SELECT SUM(available_quantity) AS n FROM inventory_lots')).rows[0].n),6);
+    await assert.rejects(()=>returnsService.inspect(100,{warehouseId:1,disposition:'SELLABLE'},1),/gönderim ve depoya teslim/);
+    assert.equal((await db.query('SELECT physical_quantity FROM inventory')).rows[0].physical_quantity,6,'Repeated inspection must never restock twice');
     assert.deepEqual((await db.query('SELECT count(*)::int AS packages FROM packing_sessions WHERE packed_at IS NOT NULL AND package_barcode=verification_code')).rows,[{packages:2}]);
-    await db.exec("INSERT INTO returns(id,order_id,status) VALUES (99,5,'REFUNDED'); INSERT INTO return_items SELECT 99,id,quantity FROM order_items WHERE order_id=5");
+    await db.exec("INSERT INTO returns(id,order_id,status) VALUES (99,5,'REFUNDED'); INSERT INTO return_items(return_id,order_item_id,quantity) SELECT 99,id,quantity FROM order_items WHERE order_id=5");
     await assert.rejects(()=>warehouse.prepareOrder(5,1),/Tamamen iade/);
     await assert.rejects(()=>warehouse.completePacking(5,1),/Tamamen iade/);
-    assert.deepEqual((await db.query('SELECT physical_quantity,reserved_quantity FROM inventory')).rows,[{physical_quantity:4,reserved_quantity:1}]);
+    assert.deepEqual((await db.query('SELECT physical_quantity,reserved_quantity FROM inventory')).rows,[{physical_quantity:6,reserved_quantity:1}]);
     console.log('Packing passed: existing barcode preserved, unique new barcodes, correct stock deductions, safe retry and partial reservation rejected.');
   } finally {
     await db.close();

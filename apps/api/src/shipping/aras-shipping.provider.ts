@@ -73,6 +73,7 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
   private child(value:unknown,name:string):any{return value&&typeof value==='object'?Object.entries(value).find(([k])=>k.split(':').pop()===name)?.[1]:undefined;}
   private read(xml:string):unknown{if(xml.length>2000000||/<!DOCTYPE|<!ENTITY/i.test(xml))throw new ServiceUnavailableException('Aras Yanıtı Geçersiz');try{return parseXML(xml);}catch{throw new ServiceUnavailableException('Aras Yanıtı Okunamadı');}}
   async verifyRegisteredShipment(reference:string,barcode?:string|null):Promise<boolean>{
+    if(typeof reference!=='string'||!reference.trim())throw new ConflictException('Aras Entegrasyon Kodu Eksik. Siparişin kargo kaydını kontrol edin. Yeni gönderim yapılmadı.');
     const endpoint=process.env.ARAS_SET_ORDER_ENDPOINT,username=process.env.ARAS_SET_ORDER_USERNAME,password=process.env.ARAS_SET_ORDER_PASSWORD;
     if(!endpoint||!username||!password)throw new ConflictException('Aras Doğrulama Ayarları Eksik');
     let response:Response;
@@ -84,7 +85,12 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
     if(result===undefined)throw new ServiceUnavailableException('Aras Kayıt Sorgu Yanıtı Geçersiz');
     const value=this.child(result,'Order'),rows=Array.isArray(value)?value:value?[value]:[];
     if(!rows.length)return false;
-    if(rows.length!==1||String(this.child(rows[0],'IntegrationCode'))!==reference)throw new ConflictException('Aras Entegrasyon Kodu Eşleşmiyor');
+    // An ambiguous or incomplete reply is not evidence that no shipment exists.
+    // Stop here so createShipment cannot submit a duplicate registration.
+    if(rows.length!==1)throw new ConflictException('Aras Sorgusunda Birden Fazla Kayıt Döndü. Sipariş bağlantısı doğrulanamadı. Yeni gönderim yapılmadı.');
+    const returnedReference=this.child(rows[0],'IntegrationCode');
+    if(typeof returnedReference!=='string'||!returnedReference.trim())throw new ServiceUnavailableException('Aras Sorgu Yanıtında Entegrasyon Kodu Yok. Kayıt doğrulanamadı. Yeni gönderim yapılmadı.');
+    if(returnedReference!==reference)throw new ConflictException('Aras Entegrasyon Kodu Eşleşmiyor. Siparişin kayıtlı kodu ile Aras yanıtı farklı. Yeni gönderim yapılmadı.');
     const detail=this.child(this.child(rows[0],'PieceDetails'),'PieceDetail'),pieces=Array.isArray(detail)?detail:detail?[detail]:[];
     if(barcode&&!pieces.some(piece=>String(this.child(piece,'BarcodeNumber'))===barcode))throw new ConflictException('Aras Paket Barkodu Eşleşmiyor');
     return true;

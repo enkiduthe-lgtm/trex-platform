@@ -88,6 +88,15 @@ async function main(){
  assert.equal(submissions,2);
  await query('UPDATE return_items SET quantity=1 WHERE return_id=$1',[id(402)]);
  assert((await registration.readyToShip()).some(row=>row.order_id===id(7)),'A partial refund must not be classified as a completed full return');
+ // A pending approved return holds new fulfillment, but not existing tracking.
+ for(const state of ['APPROVED','RECEIVED','INSPECTED']) {
+   await query('UPDATE returns SET status=$2 WHERE id=$1',[id(402),state]);
+   assert(!(await registration.readyToShip()).some(row=>row.order_id===id(7)),`${state} return must hold the shipping queue`);
+   await assert.rejects(()=>registration.create(id(7)),/Onaylı iade/);
+   assert.equal(submissions,2,'Held returns must not contact the carrier');
+ }
+ await query("UPDATE returns SET status='REJECTED' WHERE id=$1",[id(402)]);
+ assert((await registration.readyToShip()).some(row=>row.order_id===id(7)),'A rejected return must not hold fulfillment');
  assert.equal((await query("SELECT count(*)::int n FROM shipment_events WHERE shipment_id=$1 AND status='CREATED'",[created.shipmentId])).rows[0].n,1);
  await pg.close();console.log('Aras transaction checks passed: real migration, delivery/commission atomicity, repeat delivery, return safety, stale reference and cancellation protection, rollback after commission failure.');
 }

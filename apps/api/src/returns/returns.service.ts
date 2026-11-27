@@ -19,10 +19,14 @@ const walletRefundBalance = `
     COALESCE((SELECT SUM(f.amount) FROM dealer_prim_refunds f WHERE f.order_id=o.id),0) AS refunded
 `;
 
-const stockLeftWarehouse = `(
+const stockWasDeducted = `(
   o.status IN ('SHIPPED','DELIVERED')
   OR EXISTS (
     SELECT 1 FROM shipments s WHERE s.order_id=o.id AND s.provider='aras' AND s.tracking_direction_code='3'
+  )
+  OR (
+    EXISTS (SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL)
+    AND EXISTS (SELECT 1 FROM stock_reservations sr WHERE sr.reference_type='checkout' AND sr.reference_id=o.checkout_id AND sr.status='CONSUMED')
   )
 )`;
 
@@ -155,7 +159,7 @@ export class ReturnsService {
     return this.db.transaction(async client=>{
       const returned=await client.query<{order_id:string}>(`WITH active_return AS (
         SELECT r.id FROM returns r JOIN orders o ON o.id=r.order_id
-        WHERE r.id=$1 AND r.status='RECEIVED' AND o.archived_at IS NULL AND o.status<>'CANCELLED' AND ${stockLeftWarehouse}
+        WHERE r.id=$1 AND r.status='RECEIVED' AND o.archived_at IS NULL AND o.status<>'CANCELLED' AND ${stockWasDeducted}
         FOR UPDATE OF r,o
       )
       UPDATE returns SET status='INSPECTED' WHERE id IN (SELECT id FROM active_return) RETURNING order_id`,[returnId]);

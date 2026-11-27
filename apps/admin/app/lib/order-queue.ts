@@ -1,4 +1,4 @@
-type QueueOrder = {status:string;sales_status?:string;shipment_status?:string|null;tracking_direction_code?:string|null};
+type QueueOrder = {status:string;sales_status?:string;fulfillment_hold?:boolean;shipment_status?:string|null;tracking_direction_code?:string|null};
 type QueuePayment = {payment_method?:string|null;payment_status?:string|null};
 
 export function orderQueueStatus(order: QueueOrder) {
@@ -14,6 +14,7 @@ export function orderQueueStatus(order: QueueOrder) {
 
 export function nextPreparationAction(order: QueueOrder & QueuePayment & {preparation_status?:string|null;packed_at?:string|null;package_barcode?:string|null}): 'prepare'|'pack'|'ship'|null {
   if(order.sales_status==='REFUNDED')return null;
+  if(order.fulfillment_hold)return null;
   if(!['PAID','PROCESSING'].includes(order.status))return null;
   if(order.tracking_direction_code==='3')return null;
   if(order.shipment_status && order.shipment_status!=='FAILED')return null;

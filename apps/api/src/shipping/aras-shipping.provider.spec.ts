@@ -19,6 +19,24 @@ describe('Aras registration verification',()=>{
    await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Eşleşmiyor');
    expect(mock).toHaveBeenCalledTimes(1);
  });
+ it.each([
+   '<Order xsi:nil="true"/>',
+   '<Order><IntegrationCode/></Order>',
+   '<Order><IntegrationCode>   </IntegrationCode></Order>',
+ ])('does not treat an incomplete remote order as an absent registration', async order => {
+   mock.mockResolvedValueOnce(reply(missing.replace('<GetOrderWithIntegrationCodeResult/>', `<GetOrderWithIntegrationCodeResult>${order}</GetOrderWithIntegrationCodeResult>`)));
+   await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Yanıtında Entegrasyon Kodu Yok');
+   expect(mock).toHaveBeenCalledTimes(1);
+ });
+ it('does not select one order from an ambiguous response or resubmit it', async () => {
+   mock.mockResolvedValueOnce(reply(found().replace('</Order>', '</Order><Order><IntegrationCode>OTHER</IntegrationCode></Order>')));
+   await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Birden Fazla Kayıt');
+   expect(mock).toHaveBeenCalledTimes(1);
+ });
+ it('rejects a missing local integration code before calling Aras', async () => {
+   await expect(new ArasShippingProvider().verifyRegisteredShipment(' ', 'PKG-1')).rejects.toThrow('Entegrasyon Kodu Eksik');
+   expect(mock).not.toHaveBeenCalled();
+ });
  it('rejects a success code outside the SetOrder response', async () => {
    mock.mockResolvedValueOnce(reply(missing)).mockResolvedValueOnce(reply('<ResultCode>0</ResultCode>'));
    await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Geçersiz');

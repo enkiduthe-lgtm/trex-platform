@@ -1,5 +1,5 @@
 import { companyExpense, companyIncome, realizedCash } from '../finance/finance-cash-sql';
-import { canCancelOrder, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
+import { canCancelOrder, hasOpenFulfillmentReturn, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
 import { reportPeriod } from './report-period';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -27,7 +27,7 @@ export class OrdersService {
     const normalized=channel?.trim().toUpperCase();
     const allowed=['PUBLIC_WEB','ADMIN_ORDER','RETAIL','WHOLESALE','INSTAGRAM','DEALER_PORTAL','MARKETPLACE'];
     if(normalized&&!allowed.includes(normalized)) throw new BadRequestException('Geçersiz satış kanalı');
-    return (await this.db.query(`SELECT o.id,o.customer_id,o.order_number,o.admin_note,o.status, ${reportOrderStatus} AS sales_status,${canCancelOrder} AS can_cancel,o.total_amount,o.cod_service_fee,o.currency,o.created_at,o.sales_channel,o.marketplace_name,o.commission_amount,
+    return (await this.db.query(`SELECT o.id,o.customer_id,o.order_number,o.admin_note,o.status, ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${canCancelOrder} AS can_cancel,o.total_amount,o.cod_service_fee,o.currency,o.created_at,o.sales_channel,o.marketplace_name,o.commission_amount,
       p.provider AS payment_method,p.status AS payment_status,ps.status AS preparation_status,pk.packed_at,pk.package_barcode,
       dealer.id AS dealer_id,COALESCE(NULLIF(dealer.company_name,''),dealer.contact_name) AS dealer_name,
       o.shipping_cost_amount,s.provider AS shipping_provider,s.tracking_number,s.status AS shipment_status,s.tracking_direction_code,s.tracking_checked_at,s.tracking_error,COALESCE(c.email,cs.contact_email) AS customer_email,COALESCE(NULLIF(trim(concat_ws(' ',c.first_name,c.last_name)),''),NULLIF(trim(cs.contact_name),''),oa.recipient_name) AS customer_name,COALESCE(SUM(oi.quantity),0) AS item_count,
@@ -319,7 +319,7 @@ export class OrdersService {
         WHERE o.archived_at IS NULL AND t.status IN ('OPEN','IN_PROGRESS','WAITING_CUSTOMER') AND t.due_at<now() AND ${bounds('t.due_at')}) support_overdue`,[period.dateFrom,period.dateTo])).rows[0];
   }
   async detail(id:string) {
-    const result=await this.db.query<{contact_name:string|null;contact_email:string|null}>(`SELECT o.id,o.customer_id,dealer.id AS dealer_id,COALESCE(NULLIF(dealer.company_name,''),dealer.contact_name) AS dealer_name,level.name AS dealer_level_name,o.order_number,o.status,${reportOrderStatus} AS sales_status,${canCancelOrder} AS can_cancel,o.sales_channel,o.total_amount,o.cod_service_fee,o.currency,o.created_at,COALESCE(c.email,cs.contact_email) AS customer_email,cs.contact_email,cs.contact_name,
+    const result=await this.db.query<{contact_name:string|null;contact_email:string|null}>(`SELECT o.id,o.customer_id,dealer.id AS dealer_id,COALESCE(NULLIF(dealer.company_name,''),dealer.contact_name) AS dealer_name,level.name AS dealer_level_name,o.order_number,o.status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${canCancelOrder} AS can_cancel,o.sales_channel,o.total_amount,o.cod_service_fee,o.currency,o.created_at,COALESCE(c.email,cs.contact_email) AS customer_email,cs.contact_email,cs.contact_name,
       o.archived_at,o.archive_reason,COALESCE(cs.discount_amount,0)::text AS discount_amount,
       (${orderPriceEditable} AND COALESCE(cs.discount_amount,0)=0) AS price_editable,
       (${orderPriceEditable} AND COALESCE(cs.discount_amount,0)=0
@@ -336,7 +336,7 @@ export class OrdersService {
       this.db.query<{id:string;quantity:number;unit_amount:string}>('SELECT id,product_name,sku,quantity,unit_amount,currency FROM order_items WHERE order_id=$1 ORDER BY id',[id]),
       this.db.query<{provider_reference:string}>('SELECT p.id,p.provider,p.status,p.amount,p.currency,p.created_at,p.verified_at,p.provider_reference FROM payments p JOIN orders o ON o.checkout_id=p.checkout_id WHERE o.id=$1 ORDER BY p.created_at DESC',[id]),
       this.db.query('SELECT id,ticket_number,subject,status,priority,created_at FROM support_tickets WHERE order_id=$1 ORDER BY created_at DESC',[id]),
-      this.db.query(`SELECT s.id,s.status,s.tracking_number,s.provider,s.created_at,pk.package_barcode,
+      this.db.query(`SELECT s.id,s.status,s.tracking_number,s.provider,s.created_at,s.provider_reference,s.failure_reason,pk.package_barcode,
         se.description AS last_event_description,se.occurred_at AS last_event_at
         FROM shipments s
         LEFT JOIN LATERAL (

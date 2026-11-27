@@ -7,7 +7,7 @@ import { assertMockIntegrationAllowed } from '../config/mock-integration-policy'
 import { UpdateShipmentStatusDto } from './dto/update-shipment-status.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CommissionsService } from '../commissions/commissions.service';
-import { reportOrderStatus } from '../orders/report-order-status';
+import { reportOrderStatus, hasOpenFulfillmentReturn } from '../orders/report-order-status';
 interface Address { recipient_name: string; phone: string; city: string; district: string; address_line: string; postal_code: string | null; }
 @Injectable()
 export class ShippingService {
@@ -25,12 +25,12 @@ export class ShippingService {
     LEFT JOIN picking_sessions ps ON ps.order_id=o.id
     LEFT JOIN packing_sessions pk ON pk.picking_session_id=ps.id
     LEFT JOIN shipments s ON s.order_id=o.id
-    WHERE o.archived_at IS NULL AND o.status='PROCESSING' AND (${reportOrderStatus})<>'REFUNDED' AND pk.packed_at IS NOT NULL AND pk.package_barcode IS NOT NULL AND s.id IS NULL
+    WHERE o.archived_at IS NULL AND o.status='PROCESSING' AND (${reportOrderStatus})<>'REFUNDED' AND NOT ${hasOpenFulfillmentReturn} AND pk.packed_at IS NOT NULL AND pk.package_barcode IS NOT NULL AND s.id IS NULL
     ORDER BY o.created_at ASC LIMIT 100`)).rows; }
   async detail(orderId: string) { const shipment=await this.db.query(`SELECT s.id,s.order_id,s.provider,s.tracking_number,s.status,s.label_url,s.label_format,s.failure_reason,s.tracking_checked_at,s.tracking_error,s.tracking_status_code,s.tracking_direction_code,s.created_at,s.updated_at,s.dispatched_at,s.delivered_at,o.order_number,o.status AS order_status,pk.package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN picking_sessions ps ON ps.order_id=o.id LEFT JOIN packing_sessions pk ON pk.picking_session_id=ps.id WHERE s.order_id=$1`,[orderId]); if(!shipment.rows[0]) return null; const events=await this.db.query('SELECT id,status,provider_event_id,description,occurred_at FROM shipment_events WHERE shipment_id=$1 ORDER BY occurred_at DESC,id DESC',[shipment.rows[0].id]); return {...shipment.rows[0],events:events.rows}; }
   async updateStatus(orderId:string,dto:UpdateShipmentStatusDto,userId:string|null,observation?:{reference:string;eventId:string;code:string;direction:string;trackingNumber?:string|null;leaseToken?:string}){
     const changed=await this.db.transaction(async client=>{
-      const result=await client.query<{id:string;status:string;order_status:string;sales_status?:string;contact_email:string|null;order_number:string;provider:string;provider_reference:string|null;tracking_direction_code:string|null}>(`SELECT s.id,s.status,s.provider,s.provider_reference,s.tracking_direction_code,o.status AS order_status,${reportOrderStatus} AS sales_status,cs.contact_email,o.order_number FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN checkout_sessions cs ON cs.id=o.checkout_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`,[orderId]);
+      const result=await client.query<{id:string;status:string;order_status:string;sales_status?:string;fulfillment_hold?:boolean;contact_email:string|null;order_number:string;provider:string;provider_reference:string|null;tracking_direction_code:string|null}>(`SELECT s.id,s.status,s.provider,s.provider_reference,s.tracking_direction_code,o.status AS order_status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,cs.contact_email,o.order_number FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN checkout_sessions cs ON cs.id=o.checkout_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`,[orderId]);
       const shipment=result.rows[0];if(!shipment)throw new NotFoundException('Gönderi Kaydı Bulunamadı');
       if(shipment.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş siparişin kargo akışı ilerletilemez.');
       if(observation?.leaseToken&&!(await client.query("SELECT 1 FROM background_job_leases WHERE name='trex.aras.tracking' AND owner_token=$1 AND lease_until>clock_timestamp()",[observation.leaseToken])).rowCount)throw new ConflictException('Aras takip çalışma süresi doldu. Yeni kontrolden gelen durum kullanılacak.');
@@ -79,7 +79,8 @@ export class ShippingService {
     const row=result.rows[0];
     if(!row)throw new NotFoundException('Kargo Kaydı Bulunamadı');
     if(row.provider!=='aras')throw new ConflictException('Bu Kayıt Aras Gönderisi Değil');
-    if(!row.provider_reference||!row.package_barcode)throw new ConflictException('Entegrasyon Kodu Veya Paket Barkodu Eksik');
+    if(!row.package_barcode?.trim())throw new ConflictException('Paket barkodu eksik. Önce paketleme kaydını kontrol edin. Bu sorgu yeni Aras gönderisi oluşturmadı.');
+    if(!row.provider_reference?.trim())throw new ConflictException('Aras entegrasyon kodu kaydedilmemiş. Kargo kaydının hata nedenini kontrol edin. Bu sorgu yeni Aras gönderisi oluşturmadı.');
     const found=await this.aras.verifyRegisteredShipment(row.provider_reference,row.package_barcode);
     return {orderNumber:row.order_number,integrationCode:row.provider_reference,packageBarcode:row.package_barcode,found,checkedAt:new Date().toISOString()};
   }
@@ -87,16 +88,18 @@ export class ShippingService {
     const result = await this.db.transaction(async client => {
       const locked = await client.query<{locked:boolean}>(`SELECT pg_try_advisory_xact_lock(hashtextextended('trex.shipment:' || $1::uuid::text,0)) AS locked`,[orderId]);
       if (!locked.rows[0]?.locked) throw new ConflictException('Bu Siparişin Kargo Kaydı Şu Anda İşleniyor.');
-      const existing = await client.query<{ id: string; status: string; sales_status?:string; tracking_number: string | null;provider:string;provider_reference:string;package_barcode:string|null;order_number:string;tracking_direction_code:string|null }>(`SELECT s.id,s.status,s.tracking_number,s.provider,s.provider_reference,s.tracking_direction_code,o.order_number,${reportOrderStatus} AS sales_status,(SELECT pk.package_barcode FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL ORDER BY pk.packed_at DESC LIMIT 1) AS package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`, [orderId]);
+      const existing = await client.query<{ id: string; status: string; sales_status?:string;fulfillment_hold?:boolean; tracking_number: string | null;provider:string;provider_reference:string;package_barcode:string|null;order_number:string;tracking_direction_code:string|null }>(`SELECT s.id,s.status,s.tracking_number,s.provider,s.provider_reference,s.tracking_direction_code,o.order_number,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,(SELECT pk.package_barcode FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL ORDER BY pk.packed_at DESC LIMIT 1) AS package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`, [orderId]);
       if(existing.rows[0]?.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş için kargo kaydı oluşturulamaz.');
+      if(existing.rows[0]?.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan yeni kargo kaydı oluşturulamaz.');
       if (existing.rows[0]?.tracking_direction_code === '3') throw new ConflictException('Aras tarafından iade bildirilen gönderi yeniden kaydedilemez. İade işlemlerini kontrol edin.');
       if (existing.rows[0]?.status === 'CREATED') {
         const row=existing.rows[0];
-        if(row.provider!=='aras'||await this.aras.verifyRegisteredShipment(row.provider_reference,row.package_barcode))return {value:{shipmentId:row.id,trackingNumber:row.tracking_number===row.order_number?null:row.tracking_number,replayed:true}};
+        if(row.provider!=='aras'||(row.provider_reference&&row.package_barcode&&await this.aras.verifyRegisteredShipment(row.provider_reference,row.package_barcode)))return {value:{shipmentId:row.id,trackingNumber:row.tracking_number===row.order_number?null:row.tracking_number,replayed:true}};
       }
       if(existing.rows[0]&&!['CREATED','FAILED'].includes(existing.rows[0].status))throw new ConflictException('Bu Gönderi Durumunda Yeni Kargo Kaydı Oluşturulamaz');
-      const order = await client.query<{ id: string; order_number:string; sales_status?:string; total_amount:string; currency:string; payment_provider:string }>(`SELECT o.id,o.order_number,o.total_amount,o.currency,${reportOrderStatus} AS sales_status,(SELECT p.provider FROM payments p WHERE p.checkout_id=o.checkout_id ORDER BY p.created_at DESC,id DESC LIMIT 1) AS payment_provider FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PROCESSING' FOR UPDATE OF o`, [orderId]); if (!order.rows[0]) throw new NotFoundException('Kargolanabilir sipariş bulunamadı. Sipariş önce paketleme adımını tamamlamalıdır.');
+      const order = await client.query<{ id: string; order_number:string; sales_status?:string;fulfillment_hold?:boolean; total_amount:string; currency:string; payment_provider:string }>(`SELECT o.id,o.order_number,o.total_amount,o.currency,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,(SELECT p.provider FROM payments p WHERE p.checkout_id=o.checkout_id ORDER BY p.created_at DESC,id DESC LIMIT 1) AS payment_provider FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PROCESSING' FOR UPDATE OF o`, [orderId]); if (!order.rows[0]) throw new NotFoundException('Kargolanabilir sipariş bulunamadı. Sipariş önce paketleme adımını tamamlamalıdır.');
       if(order.rows[0].sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş için kargo kaydı oluşturulamaz.');
+      if(order.rows[0].fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan yeni kargo kaydı oluşturulamaz.');
       const address = await client.query<Address>('SELECT recipient_name,phone,city,district,address_line,postal_code FROM order_addresses WHERE order_id=$1', [orderId]); if (!address.rows[0]) throw new ConflictException('Sipariş teslimat adresi bulunamadı');
       const packed = await client.query<{ package_barcode: string | null }>(`SELECT pk.package_barcode FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=$1 AND pk.packed_at IS NOT NULL ORDER BY pk.packed_at DESC LIMIT 1`, [orderId]);
       if (!packed.rows[0]?.package_barcode) throw new ConflictException('Kargo kaydı için paketleme tamamlanmalı ve paket barkodu oluşturulmuş olmalı');

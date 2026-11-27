@@ -25,6 +25,7 @@ type Order = {
   admin_note?: string | null;
   status: string;
   sales_status?: string;
+  fulfillment_hold?: boolean;
   can_cancel?: boolean;
   total_amount: string;
   currency: string;
@@ -568,6 +569,7 @@ function OrdersContent() {
                     >
                       {displayStatus(order)}
                     </span>
+                    {order.fulfillment_hold && <small>Onaylı iade nedeniyle bekletiliyor</small>}
                   </td>
                   <td>
                     <b>{order.shipping_provider ?? "Kargo bekliyor"}</b>

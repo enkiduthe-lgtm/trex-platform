@@ -23,6 +23,7 @@ export const completedRefundAmount = `COALESCE((
 export const netOrderAmount = `GREATEST(o.total_amount-${completedRefundAmount},0)`;
 
 export const orderQueueStages = ['PENDING_PAYMENT','PAID','PROCESSING','REGISTERED','SHIPPED','DELIVERED','CARRIER_RETURN','REFUNDED','CANCELLED'];
+export const hasOpenFulfillmentReturn = `EXISTS (SELECT 1 FROM returns active_return WHERE active_return.order_id=o.id AND active_return.status IN ('APPROVED','RECEIVED','INSPECTED'))`;
 
 export const orderQueueStatusSql = `CASE
   WHEN (${reportOrderStatus})='REFUNDED' THEN 'REFUNDED'

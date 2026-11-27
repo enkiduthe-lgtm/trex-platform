@@ -1,0 +1,29 @@
+{
+  "scope": "Approved-return fulfillment holds, packed-order restocking and visible carrier registration diagnostics",
+  "changes": [
+    "Expose approved, received and inspected return holds in order lists and details; disable new prepare, pack and shipment actions while preserving existing carrier tracking",
+    "Allow inspection of packed but undispatched returns only when packing and consumed checkout reservations prove stock was deducted",
+    "Show the stored Aras integration reference separately from the package barcode, together with the most recent registration failure",
+    "Distinguish missing local references, incomplete carrier replies, multiple remote records and actual code mismatches without treating ambiguous responses as absent shipments",
+    "Do not pass missing stored references into XML construction when retrying a CREATED shipment; the provider still queries the deterministic reference before any submission"
+  ],
+  "validation": {
+    "api_unit": "5 suites, 53 tests passed",
+    "api_build": "passed",
+    "dealer_wallet_sql": "passed: margin, partial returns, payouts, wallet spending, cancellation and stock restoration",
+    "panel_types_before_feedback_dialog": "passed",
+    "carrier_transactions_sql": "passed: APPROVED, RECEIVED and INSPECTED returns block registration and queue visibility without provider submission; REJECTED returns release the hold",
+    "warehouse_queue_sql": "passed: packed return restores physical and lot stock once, leaves unrelated reserved stock unchanged, rejects inactive warehouses transactionally and blocks repeated inspection",
+    "order_queue_helpers": "9 passed",
+    "order_detail_refresh": "passed",
+    "manager_shipment_markup": "passed"
+  },
+  "limitations": [
+    "No authenticated live-order inspection or deletion was performed",
+    "No real Aras submissions or registration acceptance checks were performed",
+    "Browser layout inspection and a full production panel build remain pending",
+    "Return processing before packing, including release of ACTIVE reservations, remains a separate follow-up"
+  ],
+  "live_environment_modified": false,
+  "deployed": false
+}

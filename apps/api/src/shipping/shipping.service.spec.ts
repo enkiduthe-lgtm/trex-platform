@@ -1,5 +1,15 @@
 import { ShippingService } from './shipping.service';
 describe('ShippingService', () => {
+  it.each([
+    [null,'PACK','Aras entegrasyon kodu kaydedilmemiş'],
+    ['REF',null,'Paket barkodu eksik'],
+    ['REF','   ','Paket barkodu eksik'],
+  ])('explains incomplete registration without querying or resending (%s, %s)',async(reference,barcode,message)=>{
+    const query=jest.fn().mockResolvedValue({rows:[{provider:'aras',provider_reference:reference,package_barcode:barcode}]});
+    const aras={verifyRegisteredShipment:jest.fn(),createShipment:jest.fn()};
+    await expect(new ShippingService({query} as never,{} as never,aras as never).verifyArasRegistration('order')).rejects.toThrow(message!);
+    expect(aras.verifyRegisteredShipment).not.toHaveBeenCalled();expect(aras.createShipment).not.toHaveBeenCalled();expect(query).toHaveBeenCalledTimes(1);
+  });
   it.each([true,false])('queries Aras registration without resending or changing records (%s)',async found=>{
     const query=jest.fn().mockResolvedValue({rows:[{provider:'aras',provider_reference:'REF',package_barcode:'PKG',order_number:'ORDER'}]});
     const aras={verifyRegisteredShipment:jest.fn().mockResolvedValue(found),createShipment:jest.fn()};

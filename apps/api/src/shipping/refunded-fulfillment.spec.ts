@@ -20,6 +20,11 @@ describe('Fully refunded fulfillment guard',()=>{
     const s=shipping([{locked:true},null,{id:'order',sales_status:'REFUNDED'}]);
     await expect(s.service.create('order')).rejects.toThrow('Tamamen iade');expect(s.provider.createShipment).not.toHaveBeenCalled();
   });
+  it('holds an approved return before registration or replay',async()=>{
+    const s=shipping([{locked:true},{status:'CREATED',provider:'aras',sales_status:'PROCESSING',fulfillment_hold:true}]);
+    await expect(s.service.create('order')).rejects.toThrow('Onaylı iade');
+    expect(s.provider.verifyRegisteredShipment).not.toHaveBeenCalled();expect(s.provider.createShipment).not.toHaveBeenCalled();
+  });
   it.each(['IN_TRANSIT','DELIVERED'])('never applies %s or awards new commissions to a full refund',async status=>{
     const s=shipping([{id:'shipment',status:'CREATED',order_status:'PROCESSING',sales_status:'REFUNDED'}]);
     await expect(s.service.updateStatus('order',{status} as never,'actor')).rejects.toThrow('Tamamen iade');
