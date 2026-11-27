@@ -1,5 +1,7 @@
 'use client';
 
+import { notifyPanelError } from './panel-feedback';
+
 // Keep refresh cookies first-party on both the custom domain and Render preview host.
 export const apiBaseUrl = '/v1';
 export const tokenKey = 'trex_admin_access_token';
@@ -66,6 +68,7 @@ async function performRefresh(generation:number) {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  const changesData = !['GET', 'HEAD', 'OPTIONS'].includes((init.method ?? 'GET').toUpperCase());
   const generation=sessionGeneration;
   const token = getToken();
   const subject=tokenSubject(token);
@@ -84,7 +87,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
     credentials: 'include',
     cache: 'no-store',
     headers: { ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
-  });}catch(error){assertSession();throw error;}
+  });}catch(error){assertSession();if(changesData)notifyPanelError('Sunucuya ulaşılamadı. İşlemin kaydedilip kaydedilmediğini kontrol etmeden tekrar göndermeyin.');throw error;}
   assertSession();
   // Access tokens are intentionally short-lived. Renew once through the secure
   // refresh-cookie flow so an active panel session does not appear empty.
@@ -105,7 +108,9 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
     const body = await response.json().catch(() => null);
     if(failureGeneration!==sessionGeneration)throw new SessionChangedError();
     const message=Array.isArray(body?.message)?body.message.join(' · '):body?.message;
-    throw new ApiError(String(message??`İşlem tamamlanamadı (${response.status})`),response.status);
+    const explanation=String(message??`İşlem tamamlanamadı (${response.status})`);
+    if(changesData)notifyPanelError(explanation,response.status);
+    throw new ApiError(explanation,response.status);
   }
   let result:unknown;
   try{result=response.status===204?undefined:await response.json();}catch(error){assertSession();throw error;}

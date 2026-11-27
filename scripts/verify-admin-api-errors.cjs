@@ -6,6 +6,7 @@ const response=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>
 function setup(handler){
  const store=new Map(),redirects=[],events=new Map();
  const box={exports:{},Error,FormData,atob,fetch:(...args)=>handler(...args),window:{addEventListener:(name,callback)=>events.set(name,callback),localStorage:{getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)},location:{pathname:'/bayi-portal',replace:value=>redirects.push(value)}}};
+ box.require=name=>{assert.equal(name,'./panel-feedback');const module={...box,exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,'apps/admin/app/lib/panel-feedback.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,module);return module.exports;};
  vm.runInNewContext(code,box);return {api:box.exports,store,redirects,events};
 }
 async function main(){

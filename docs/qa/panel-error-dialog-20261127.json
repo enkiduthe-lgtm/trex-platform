@@ -1,0 +1,18 @@
+{
+  "scope": "Shared panel dialog for failed API write operations",
+  "behavior": [
+    "Failed writes and network errors open a red dialog; conflicts and validation warnings with status 409 or 422 use amber",
+    "Display the returned explanation as text, with a close button and native Escape/focus handling",
+    "Do not interrupt work for background GET failures or automatically retry uncertain writes",
+    "Close feedback on route changes and reject stale-account responses before emitting feedback",
+    "Existing inline error explanations and retry controls remain available"
+  ],
+  "validation": {
+    "api_client_errors": "passed",
+    "session_races_and_feedback": "passed: response colors, no background-read modal, no stale-account notification, uncertain write not retried",
+    "panel_types": "passed"
+  },
+  "browser_visual_review": "pending",
+  "full_panel_production_build": "pending",
+  "deployed": false
+}
