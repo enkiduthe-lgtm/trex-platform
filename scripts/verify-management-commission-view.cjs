@@ -5,7 +5,7 @@ function helper(name){const box={exports:{},require:module=>module.startsWith('.
 const entry={id:'earned',order_item_id:'item',recipient_user_id:'executive',staff_role:'EXECUTIVE',staff_channel_group:'RETAIL',staff_unit_amount:'6.00',staff_share_count:3,amount:'12.00',currency:'TRY',status:'CONFIRMED',entry_kind:'EARN',created_at:'2026-11-21T10:00:00Z',paid_at:null,staff_paid_amount:null,note:null,order_number:'TEST-ORDER',product_name:'Test Tea',sku:'tea',quantity:2,recipient_email:'private-recipient@example.test'};
 function render({own=false,financeError='',busy=''}={}){
  const data={canManage:!own,canSeeAll:!own,settings:null,rates:[{id:'secret',product_id:'tea',channel_group:'RETAIL',executive_amount:'6.00',director_amount:'4321.00',product_name:'Test Tea',sku:'tea'}],users:[],products:[],entries:[entry]};
- const state=[data,'2026-11','',busy,{executiveCount:3,executiveIds:[],directorId:''},{productId:'',channelGroup:'RETAIL',executiveAmount:'',directorAmount:''},'account',[{id:'account',name:'TL Kasası',currency:'TRY'}],financeError,false,false,'',false];let index=0;
+ const state=[{month:'2026-11',value:data},'2026-11','',busy,{executiveCount:3,executiveIds:[],directorId:''},{productId:'',channelGroup:'RETAIL',executiveAmount:'',directorAmount:''},'account',[{id:'account',name:'TL Kasası',currency:'TRY'}],financeError,false,false,'',false];let index=0;
  const box={exports:{},Error,Intl,Date,require(name){
   if(name==='react')return {...React,useState:()=>[state[index++],()=>{}],useRef:value=>({current:value}),useEffect(){}};
   if(name==='react/jsx-runtime')return require(path.join(root,'node_modules/react/jsx-runtime'));

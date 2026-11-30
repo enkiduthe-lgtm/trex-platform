@@ -5,6 +5,7 @@ import { api } from "../lib/api";
 import { downloadXlsx } from '../lib/xlsx';
 import { createActionLock, createRequestGate } from '../lib/async-controls';
 import { financeDateTime } from '../lib/finance-report';
+import { notifyPanelError } from '../lib/panel-feedback';
 type Item = { id: string; product_name: string; sku: string; quantity: number };
 type ReturnRow = {
   payment_provider: string;
@@ -79,6 +80,8 @@ export default function Returns() {
     [query, setQuery] = useState(""),
     [status, setStatus] = useState("ALL");
   const [access, setAccess] = useState<Access>(noActions);
+  const [optionsLoading,setOptionsLoading]=useState(true);
+  const [optionsError,setOptionsError]=useState('');
   const [loading, setLoading] = useState(true);
   const [listReady, setListReady] = useState(false);
   const [next, setNext] = useState<string | null>(null);
@@ -86,33 +89,45 @@ export default function Returns() {
   const actionLock = useRef(createActionLock());
   const requestGate = useRef(createRequestGate());
   const optionsGate = useRef(createRequestGate());
+  const alive=useRef(false),optionsInFlight=useRef(false);
+  const current=useRef({access,loading,listReady,optionsLoading,rows,warehouses,accounts,query,status});
+  current.current={access,loading,listReady,optionsLoading,rows,warehouses,accounts,query,status};
   async function load(confirmation = '', before?: string) {
+    if(!alive.current)return;
     const ticket = requestGate.current.begin();
     setLoading(true);
+    current.current.loading=true;
     if (!before) setListReady(false);
+    if (!before) current.current.listReady=false;
     try {
       const result = await fetchReturns(query, status, before);
-      if (!requestGate.current.isCurrent(ticket)) return;
+      if (!alive.current || !requestGate.current.isCurrent(ticket)) return;
       setRows(previous => before ? [...previous, ...result.rows.filter(row => !previous.some(item => item.id === row.id))] : result.rows);
       setNext(result.next);
       if (!before) setTotals(result.totals);
       setListReady(true);
       if (confirmation) setMessage(confirmation);
     } catch (error) {
-      if (!requestGate.current.isCurrent(ticket)) return;
+      if (!alive.current || !requestGate.current.isCurrent(ticket)) return;
       setMessage([confirmation, error instanceof Error ? error.message : 'İade bilgileri yüklenemedi.'].filter(Boolean).join(' '));
     } finally {
-      if (requestGate.current.isCurrent(ticket)) setLoading(false);
+      if (alive.current && requestGate.current.isCurrent(ticket)) setLoading(false);
     }
   }
 
   async function loadOptions() {
+    if(!alive.current||optionsInFlight.current)return;
+    optionsInFlight.current=true;
     const ticket = optionsGate.current.begin();
+    setOptionsLoading(true);setOptionsError('');current.current.optionsLoading=true;
     try {
       const { user: { role } } = await api<{user: {role: string}}>('/auth/me');
+      if(!alive.current||!optionsGate.current.isCurrent(ticket))return;
       const profile = role === 'ADMIN'
         ? await api<{configured: boolean; grants: string[] | null}>('/admin/access/me')
         : undefined;
+      if(!alive.current||!optionsGate.current.isCurrent(ticket))return;
+      if(role==='ADMIN'&&(!profile||typeof profile.configured!=='boolean'||!(profile.grants===null||Array.isArray(profile.grants)&&profile.grants.every(grant=>typeof grant==='string'))))throw new Error('İade işlem yetkileri doğrulanamadı.');
       const mayApprove = role === 'SUPER_ADMIN' || (role === 'ADMIN' &&
         (!profile?.configured || Boolean(profile.grants?.includes('RETURNS.VIEW') && profile.grants.includes('RETURNS.APPROVE'))));
       const canInspect = mayApprove || role === 'WAREHOUSE';
@@ -121,24 +136,31 @@ export default function Returns() {
         canInspect ? api<Warehouse[]>('/returns/admin/inspection-warehouses') : Promise.resolve([]),
         canRefund ? api<Account[]>('/returns/admin/refund-accounts') : Promise.resolve([]),
       ]);
-      if (!optionsGate.current.isCurrent(ticket)) return;
+      if (!alive.current || !optionsGate.current.isCurrent(ticket)) return;
       setAccess({review: mayApprove, warehouse: canInspect, refund: canRefund});
       setWarehouses(locations.status === 'fulfilled' ? locations.value : []);
       setAccounts(finance.status === 'fulfilled' ? finance.value : []);
       const warning = [locations.status === 'rejected' ? 'Depolar yüklenemedi.' : '', finance.status === 'rejected' ? 'Finans hesapları yüklenemedi.' : ''].filter(Boolean).join(' ');
-      if (warning) setMessage(warning);
+      setOptionsError(warning);
     } catch (error) {
-      if (!optionsGate.current.isCurrent(ticket)) return;
+      if (!alive.current || !optionsGate.current.isCurrent(ticket)) return;
       setAccess(noActions);
       setWarehouses([]);
       setAccounts([]);
-      setMessage(error instanceof Error ? error.message : 'İade işlem yetkileri yüklenemedi.');
+      setOptionsError(error instanceof Error ? error.message : 'İade işlem yetkileri yüklenemedi.');
+    } finally {
+      if(optionsGate.current.isCurrent(ticket))optionsInFlight.current=false;
+      if(alive.current&&optionsGate.current.isCurrent(ticket))setOptionsLoading(false);
     }
   }
   useEffect(() => {
+    alive.current=true;
     void loadOptions();
+    const visible=()=>{if(document.visibilityState==='visible'&&!actionLock.current.isLocked())void loadOptions();};
+    const timer=window.setInterval(visible,60_000);
+    window.addEventListener('focus',visible);document.addEventListener('visibilitychange',visible);
     const gate = optionsGate.current;
-    return () => gate.invalidate();
+    return () => {alive.current=false;optionsInFlight.current=false;gate.invalidate();window.clearInterval(timer);window.removeEventListener('focus',visible);document.removeEventListener('visibilitychange',visible);};
   }, []);
   useEffect(() => {
     const timer = setTimeout(() => void load(), query ? 250 : 0);
@@ -152,23 +174,28 @@ export default function Returns() {
     requestGate.current.invalidate();
     setLoading(true);
     setListReady(false);
+    current.current.loading=true;current.current.listReady=false;
     setMessage("");
     update();
   }
   const shown = listReady ? rows : [];
+  const controlsDisabled=busy!==null||loading||!listReady||optionsLoading;
   const summary = listReady ? totals : null;
   const note = (id: string) => notes[id] ?? "";
   const setNote = (id: string, value: string) =>
     setNotes((current) => ({ ...current, [id]: value }));
   async function exportReturns() {
-    if (!shown.length || loading || !actionLock.current.acquire()) return;
+    const context=current.current;
+    if (!alive.current||!context.rows.length||context.loading||!context.listReady||!actionLock.current.acquire()) return;
+    const ticket=requestGate.current.begin();
     setBusy('export');
     setMessage("");
     try {
       const exportRows = new Map<string, ReturnRow>();
       let before: string | undefined;
       do {
-        const page = await fetchReturns(query, status, before);
+        const page = await fetchReturns(context.query, context.status, before);
+        if(!alive.current||!requestGate.current.isCurrent(ticket))return;
         for (const row of page.rows) exportRows.set(row.id, row);
         before = page.next ?? undefined;
       } while (before);
@@ -188,17 +215,25 @@ export default function Returns() {
         ]),
       ]);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Excel dosyası hazırlanamadı.');
+      if(alive.current&&requestGate.current.isCurrent(ticket))setMessage(error instanceof Error ? error.message : 'Excel dosyası hazırlanamadı.');
     } finally {
-      setBusy(null);
+      if(alive.current)setBusy(null);
       actionLock.current.release();
     }
   }
   async function act(id: string, action: string, body: unknown = {}) {
-    const permitted = action === 'approve' || action === 'reject' ? access.review
-      : action === 'refund' ? access.refund : access.warehouse;
+    const context=current.current;
+    const permitted = action === 'approve' || action === 'reject' ? context.access.review
+      : action === 'refund' ? context.access.refund : ['receive','inspection'].includes(action)&&context.access.warehouse;
     if (!permitted) return;
-    if (loading || !listReady || !actionLock.current.acquire()) return;
+    const row=context.rows.find(row=>row.id===id);
+    const stages:Record<string,string[]>={approve:['REQUESTED'],reject:['REQUESTED','APPROVED'],receive:['APPROVED'],inspection:['RECEIVED'],refund:['INSPECTED']};
+    if(!alive.current||context.loading||!context.listReady||context.optionsLoading||!row||!stages[action]?.includes(row.status))return;
+    const input=body as {warehouseId?:string;accountId?:string;amount?:number};
+    if(action==='inspection'&&!context.warehouses.some(warehouse=>warehouse.id===input.warehouseId)){const message='Güncel ve kullanılabilir bir iade deposu seçin.';setMessage(message);notifyPanelError(message,409);return;}
+    if(action==='refund'&&row.payment_provider!=='dealer_commission'&&!context.accounts.some(account=>account.id===input.accountId&&account.currency===row.currency)){const message='İade para birimine uygun güncel bir ödeme hesabı seçin.';setMessage(message);notifyPanelError(message,409);return;}
+    if (!actionLock.current.acquire()) return;
+    const ticket=requestGate.current.begin();
     setBusy(`${id}:${action}`);
     setMessage("");
     try {
@@ -206,11 +241,11 @@ export default function Returns() {
         method: "POST",
         body: JSON.stringify(body),
       });
-      await load("İade işlemi kaydedildi.");
+      if(alive.current&&requestGate.current.isCurrent(ticket))await load("İade işlemi kaydedildi.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "İşlem yapılamadı");
+      if(alive.current&&requestGate.current.isCurrent(ticket))await load(`${error instanceof Error ? error.message : 'İşlem sonucu doğrulanamadı.'} Tekrar göndermeden önce güncel iade durumunu kontrol edin.`);
     } finally {
-      setBusy(null);
+      if(alive.current)setBusy(null);
       actionLock.current.release();
     }
   }
@@ -234,7 +269,9 @@ export default function Returns() {
           iadesi. Her işlem kayıt altına alınır.
         </p>
         {message && <p role="status">{message}</p>}
-        <button type="button" className="secondary" disabled={loading || busy !== null} onClick={() => { setMessage(""); void load(); void loadOptions(); }}>İade listesini yenile</button>
+        {optionsLoading&&<p role="status">İade yetkileri ve işlem seçenekleri kontrol ediliyor…</p>}
+        {optionsError&&<div className="notice" role="alert"><p>{optionsError} İlgili işlem için seçenekleri yeniden yükleyin.</p><button type="button" disabled={optionsLoading||busy!==null} onClick={()=>void loadOptions()}>İade Yetkilerini Ve Seçeneklerini Yenile</button></div>}
+        <button type="button" className="secondary" disabled={loading || busy !== null || optionsLoading} onClick={() => { setMessage(""); void load(); void loadOptions(); }}>İade listesini yenile</button>
         <div className="cards">
           <article>
             <p>AÇIK İADE</p>
@@ -328,11 +365,11 @@ export default function Returns() {
                         />
                       </label>
                       <div className="button-row">
-                        <button disabled={busy !== null}>İadeyi onayla</button>
+                        <button disabled={controlsDisabled}>İadeyi onayla</button>
                         <button
                           type="button"
                           className="secondary"
-                          disabled={busy !== null}
+                          disabled={controlsDisabled}
                           onClick={() =>
                             void act(row.id, "reject", {
                               notes: note(row.id) || undefined,
@@ -346,7 +383,7 @@ export default function Returns() {
                   )}
                   {row.status === "APPROVED" && access.warehouse && (
                     <button
-                      disabled={busy !== null}
+                      disabled={controlsDisabled}
                       onClick={() =>
                         void act(row.id, "receive", {
                           notes: note(row.id) || undefined,
@@ -416,7 +453,7 @@ export default function Returns() {
                           }
                         />
                       </label>
-                      <button disabled={busy !== null || !warehouseId}>
+                      <button disabled={controlsDisabled || !warehouses.some(warehouse=>warehouse.id===warehouseId)}>
                         İncelemeyi tamamla
                       </button>
                     </form>
@@ -486,7 +523,7 @@ export default function Returns() {
                           }
                         />
                       </label>
-                      <button disabled={busy !== null || (!walletRefund && !accountId)}>
+                      <button disabled={controlsDisabled || (!walletRefund && !financeAccounts.some(account=>account.id===accountId))}>
                         {walletRefund ? "Prim Bakiyesine Geri Ver" : "Finans İadesini Kaydet"}
                       </button>
                     </form>

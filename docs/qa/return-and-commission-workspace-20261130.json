@@ -1,0 +1,27 @@
+{
+  "scope": "Return action-option recovery and month-bound director/manager commission views",
+  "changes": [
+    "Return actions are disabled while current permissions/options are being checked; malformed manager profiles fail closed",
+    "Return actions validate the current row stage and selected warehouse/account membership before writing, with a warning dialog for stale selections",
+    "Wallet refunds remain independent of finance-account availability",
+    "Successful return writes keep their receipt if the next read fails; unknown outcomes trigger only a read, never an automatic repeat write",
+    "Late return role/profile, action and export results do not update or start follow-up work after disposal",
+    "Commission records are keyed to their loaded month, so a new month cannot display, export or pay from the previous snapshot",
+    "Commission reads, finance-account refreshes and save callbacks respect the active period/lifetime; same-period failed saves preserve drafts",
+    "Finance-account refresh locks belong to their read generation, allowing a newer month to refresh while an old read remains pending without the old callback unlocking the new request"
+  ],
+  "validation": {
+    "panel_types": "passed",
+    "production_panel_build": "blocked by Windows EPERM creating generated build directories, including a fresh isolated output directory; native precreation was attempted but Next recreates server output folders",
+    "return_component_handlers": "passed: permission refresh coalescing, cached handler block, invalid profile/retry, stale selections, wallet-only refund, same-turn duplicate prevention, saved/unknown outcome recovery and disposal",
+    "commission_component_handlers": "passed: before-effect period changes, stale export/write block, own-only finance privacy, preserved drafts, success/read-failure receipts and disposed/old-period callbacks",
+    "commission_markup": "passed: own-only/director privacy and disabled payment forms when accounts are unavailable"
+  },
+  "limitations": [
+    "Browser visual review remains pending",
+    "The shared API error dialog can still display a transport error from an earlier route; these changes isolate workspace data, export and follow-up writes"
+  ],
+  "live_environment_modified": false,
+  "real_refunds_or_payments": false,
+  "deployed": false
+}

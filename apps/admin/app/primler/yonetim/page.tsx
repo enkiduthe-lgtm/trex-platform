@@ -17,46 +17,64 @@ const channels=[['RETAIL','Perakende (Instagram / Site / Pazaryeri)'],['WHOLESAL
 const labels:Record<string,string>={CONFIRMED:'Kesinleşti',PAID:'Ödendi',PENDING:'Bekliyor',REVERSED:'İade / Kesinti',EXECUTIVE:'Yönetici',DIRECTOR:'Müdür'};
 const money=(amount:number|string)=>Number(amount).toLocaleString('tr-TR',{style:'currency',currency:'TRY'});
 export default function ManagementCommissionPage(){
- const [data,setData]=useState<Data|null>(null),[month,setMonth]=useState(()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit'}).format(new Date())),[message,setMessage]=useState(''),[busy,setBusy]=useState('');
+ const [record,setRecord]=useState<{month:string;value:Data}|null>(null),[month,setMonth]=useState(()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit'}).format(new Date())),[message,setMessage]=useState(''),[busy,setBusy]=useState('');
  const saveLock=useRef(createActionLock());
  const currentMonth=useRef(month);currentMonth.current=month;
+ const currentRecord=useRef(record);currentRecord.current=record;
+ const alive=useRef(true),writeEpoch=useRef(0);
+ const data=record?.month===month?record.value:null;
+ const currentView=()=>alive.current&&currentMonth.current===month&&record!==null&&currentRecord.current===record&&record.month===month;
  const [people,setPeople]=useState({executiveCount:3,executiveIds:[] as string[],directorId:''});
  const [rate,setRate]=useState({productId:'',channelGroup:'RETAIL',executiveAmount:'',directorAmount:''});
  const [account,setAccount]=useState(''),[financeAccounts,setFinanceAccounts]=useState<{id:string;name:string;currency:string}[]>([]);
- const [financeError,setFinanceError]=useState(''),[financeLoading,setFinanceLoading]=useState(false);const financeLock=useRef(false);
+ const [financeError,setFinanceError]=useState(''),[financeLoading,setFinanceLoading]=useState(false);const financeLock=useRef<number|null>(null);
  const [loading,setLoading]=useState(true),[loadError,setLoadError]=useState(''),[needsLogin,setNeedsLogin]=useState(false);const loadId=useRef(0);
- async function load(selectedMonth:string){const id=++loadId.current;setLoading(true);setLoadError('');setNeedsLogin(false);setData(null);try{
+ async function load(selectedMonth:string,confirmation=''){
+  if(!alive.current||selectedMonth!==currentMonth.current)return;
+  const id=++loadId.current;
+  const current=()=>alive.current&&id===loadId.current&&selectedMonth===currentMonth.current;
+  setLoading(true);setLoadError('');setNeedsLogin(false);setRecord(null);try{
   const result=await api<Data>(`/admin/commissions/channel-pools${selectedMonth?`?month=${selectedMonth}`:''}`);
+  if(!current())return;
   const finance=result.canSeeAll?await readFinanceAccounts().then(accounts=>({accounts,error:''}),error=>({accounts:[],error:error instanceof Error?error.message:'Ödeme hesapları alınamadı.'})):{accounts:[],error:''};
-  if(id!==loadId.current)return;setData(result);setFinanceAccounts(finance.accounts);setFinanceError(finance.error);setFinanceLoading(false);
+  if(!current())return;setRecord({month:selectedMonth,value:result});setFinanceAccounts(finance.accounts);setFinanceError(finance.error);setFinanceLoading(false);
   setAccount(current=>finance.accounts.some(a=>a.id===current)?current:'');
   if(result.settings)setPeople({executiveCount:result.settings.executive_count,executiveIds:result.settings.executive_ids,directorId:result.settings.director_id});
- }catch(e){if(id!==loadId.current)return;const text=e instanceof Error?e.message:'Bilgiler Alınamadı';const expired=/invalid access token|invalid or expired|session.*expired|401/i.test(text);setNeedsLogin(expired);setLoadError(expired?'Oturumunuzun Süresi Doldu. Prim Ayarlarını Görmek İçin Yeniden Giriş Yapın.':text==='Insufficient role'?'Bu Hesabın Prim Paneline Erişim Yetkisi Yok.':text);}finally{if(id===loadId.current)setLoading(false);}}
+  if(confirmation)setMessage(confirmation);
+ }catch(e){if(!current())return;const text=e instanceof Error?e.message:'Bilgiler Alınamadı';const expired=/invalid access token|invalid or expired|session.*expired|401/i.test(text);setNeedsLogin(expired);const failure=expired?'Oturumunuzun Süresi Doldu. Prim Ayarlarını Görmek İçin Yeniden Giriş Yapın.':text==='Insufficient role'?'Bu Hesabın Prim Paneline Erişim Yetkisi Yok.':text;setLoadError(confirmation?`${confirmation} Güncel bilgiler alınamadı: ${failure} Tamamlanan işlemi tekrar göndermeyin.`:failure);}finally{if(current())setLoading(false);}}
  async function readFinanceAccounts(){const result=await api<{accounts:{id:string;name:string;currency:string}[]}>('/admin/commissions');return result.accounts.filter(a=>a.currency==='TRY');}
  async function refreshFinanceAccounts(){
-  if(loading||busy||!data?.canSeeAll||financeLock.current)return;
-  financeLock.current=true;const id=loadId.current;setFinanceLoading(true);
-  try{const accounts=await readFinanceAccounts();if(id!==loadId.current)return;setFinanceAccounts(accounts);setFinanceError('');setAccount(current=>accounts.some(a=>a.id===current)?current:'');}
-  catch(error){if(id===loadId.current){setFinanceAccounts([]);setAccount('');setFinanceError(error instanceof Error?error.message:'Ödeme hesapları alınamadı.');}}
-  finally{financeLock.current=false;if(id===loadId.current)setFinanceLoading(false);}
+  const id=loadId.current,selectedMonth=month;
+  if(!currentView()||loading||busy||!data?.canSeeAll||financeLock.current===id)return;
+  financeLock.current=id;
+  const current=()=>alive.current&&id===loadId.current&&selectedMonth===currentMonth.current;
+  setFinanceLoading(true);
+  try{const accounts=await readFinanceAccounts();if(!current())return;setFinanceAccounts(accounts);setFinanceError('');setAccount(current=>accounts.some(a=>a.id===current)?current:'');}
+  catch(error){if(current()){setFinanceAccounts([]);setAccount('');setFinanceError(error instanceof Error?error.message:'Ödeme hesapları alınamadı.');}}
+  finally{if(financeLock.current===id)financeLock.current=null;if(current())setFinanceLoading(false);}
  }
- useEffect(()=>{void load(month);return()=>{loadId.current++;};},[month]);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;loadId.current++;writeEpoch.current++;};},[]);
+ useEffect(()=>{setMessage('');void load(month);return()=>{loadId.current++;writeEpoch.current++;};},[month]);
  async function save(path:string,body:unknown){
-  if(loading||!data)return;
+  if(!currentView()||loading||!data)return;
+  if(!path.startsWith('entries/')&&!data.canManage)return;
   if(path.startsWith('entries/')&&(!data.canSeeAll||financeError||financeLoading||!financeAccounts.some(row=>row.id===(body as {accountId?:string})?.accountId))){setMessage('Ödeme kaydı için kullanılabilir bir TL hesabı seçin. Hesaplar alınamadıysa önce yeniden yükleyin.');return;}
   if(!saveLock.current.acquire())return;
-  setBusy(path);try{await api(`/admin/commissions/${path}`,{method:'POST',body:JSON.stringify(body)});setMessage(path.startsWith('entries/')?'Prim Ödemesi Kaydedildi.':'Kaydedildi. Yeni Ayarlar Sonraki Siparişlerde Geçerli; Geçmiş Hakedişler Korundu.');await load(currentMonth.current);}catch(e){setMessage(e instanceof Error?e.message:'İşlem Tamamlanamadı');}finally{saveLock.current.release();setBusy('');}
+  const selectedMonth=month,epoch=writeEpoch.current;
+  const current=()=>alive.current&&selectedMonth===currentMonth.current&&epoch===writeEpoch.current;
+  setBusy(path);try{await api(`/admin/commissions/${path}`,{method:'POST',body:JSON.stringify(body)});if(!current())return;const confirmation=path.startsWith('entries/')?'Prim Ödemesi Kaydedildi.':'Kaydedildi. Yeni Ayarlar Sonraki Siparişlerde Geçerli; Geçmiş Hakedişler Korundu.';setMessage(confirmation);await load(selectedMonth,confirmation);}catch(e){if(current())setMessage(e instanceof Error?e.message:'İşlem Tamamlanamadı');}finally{saveLock.current.release();if(alive.current)setBusy('');}
  }
  const entries=data?.entries??[];
  const {net,paid,unpaid}=staffPaymentTotals(entries);
- function exportReport(){if(!data||loading||busy)return;downloadXlsx('trex-prim-hakedisleri.xlsx','Prim Hakedişleri',[
+ function exportReport(){if(!currentView()||!data||loading||busy)return;downloadXlsx('trex-prim-hakedisleri.xlsx','Prim Hakedişleri',[
   ['Dönem',month||'Tüm Dönemler'],['Saat Dilimi','Europe/Istanbul'],['Net Hakediş',Number(net)],['Ödendi Olarak Kaydedilen',Number(paid)],['Ödenmemiş Net Bakiye',Number(unpaid)],[],
   ['Tarih','Sipariş','Ürün','SKU','Ürün Adedi','Satış Kanalı',...(data.canSeeAll?['Alıcı','Görev']:[]),'Hakediş (TL)','Durum','Kayıt Türü','Ödeme Tarihi','Ödenen Tutar (TL)','Not'],
   ...entries.map(e=>[new Date(e.created_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'}),e.order_number,e.product_name,e.sku,e.quantity,channels.find(c=>c[0]===e.staff_channel_group)?.[1]??e.staff_channel_group,...(data.canSeeAll?[e.recipient_email,labels[e.staff_role]??e.staff_role]:[]),Number(e.amount),labels[e.status]??e.status,e.entry_kind==='REVERSAL'?'Prim Ters Kaydı':'Prim',e.paid_at?new Date(e.paid_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'}):'',e.staff_paid_amount===null?null:Number(e.staff_paid_amount),e.note??'']),
   [],['Açıklama','Her Satır Bir Kişiye Ait Hakediş Hareketidir. Ürün Adedi Kişiler Arasında Tekrar Edebilir; Satış Adedi İçin Kanal Özetini Kullanın.'],
  ]);}
- function editRate(row:Rate){if(saveLock.current.isLocked()||loading)return;setRate({productId:row.product_id,channelGroup:row.channel_group,executiveAmount:row.executive_amount,directorAmount:row.director_amount});document.getElementById('rate-form')?.scrollIntoView({behavior:'smooth',block:'center'});}
- if(loading||!data)return <main className={styles.page}><AdminNav/><section className={styles.content}><article className={styles.card}><h1>Prim Ayarları Ve Hakedişler</h1><div className={styles.notice} role={loadError?'alert':'status'}>{loading?'Prim Bilgileri Yükleniyor…':loadError||'Prim Bilgileri Alınamadı.'}</div>{!loading&&<nav className={styles.actions}>{needsLogin?<Link href="/giris?next=%2Fprimler%2Fyonetim">Yeniden Giriş Yap</Link>:<button type="button" onClick={()=>void load(month)}>Tekrar Dene</button>}</nav>}</article></section></main>;
+ function editRate(row:Rate){if(!currentView()||!data?.canManage||saveLock.current.isLocked()||loading)return;setRate({productId:row.product_id,channelGroup:row.channel_group,executiveAmount:row.executive_amount,directorAmount:row.director_amount});document.getElementById('rate-form')?.scrollIntoView({behavior:'smooth',block:'center'});}
+ const pending=loading||!data&&!loadError;
+ if(pending||!data)return <main className={styles.page}><AdminNav/><section className={styles.content}><article className={styles.card}><h1>Prim Ayarları Ve Hakedişler</h1><div className={styles.notice} role={loadError?'alert':'status'}>{pending?'Prim Bilgileri Yükleniyor…':loadError||'Prim Bilgileri Alınamadı.'}</div>{!pending&&<nav className={styles.actions}>{needsLogin?<Link href="/giris?next=%2Fprimler%2Fyonetim">Yeniden Giriş Yap</Link>:<button type="button" onClick={()=>void load(month)}>Tekrar Dene</button>}</nav>}</article></section></main>;
  return <main className={styles.page}><AdminNav/><section className={styles.content}>
   <header className={styles.header}><div><h1>{data.canManage?'Prim Ayarları':data.canSeeAll?'Yönetici Ve Müdür Primleri':'Prim Hakedişlerim'}</h1></div><nav className={styles.actions}>{data.canManage&&<a href="#rate-form">Ürün Ve Kanal Primini Ayarla</a>}<Link href="/primler">Önceki Prim Kayıtları</Link>{data.canSeeAll&&<Link href="/primler/bayi">Bayi Primleri</Link>}</nav></header>
   {!data.canManage&&<div className={styles.notice}>Bu Ekranda Yetkiniz Kapsamındaki Hakedişler Gösterilir. Ürün, Kanal Ve Paylaşım Ayarlarını Yetkili Ana Hesap Düzenler.</div>}
