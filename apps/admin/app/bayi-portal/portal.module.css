@@ -28,7 +28,7 @@
 .cancelConfirmation{border-color:#e5ba94;border-left-color:#9a4b1c;background:#fffaf6}
 .cancelConfirmation:focus{outline:3px solid #dfbd5a;outline-offset:3px}
 .refreshInfo{font-size:12px;line-height:1.5;color:#62506c;margin:8px 0 16px}
-.walletWarning{padding:14px 16px;border:1px solid #d8b36a;border-left:4px solid #bd821c;border-radius:10px;background:#fff8e8;color:#765015;line-height:1.65;overflow-wrap:anywhere}
+.walletWarning,.accountWarning{padding:14px 16px;border:1px solid #d8b36a;border-left:4px solid #bd821c;border-radius:10px;background:#fff8e8;color:#765015;line-height:1.65;overflow-wrap:anywhere}
 .walletLoading{padding:12px 16px;border:1px solid #d2bee4;border-radius:10px;background:#f6f1fb;color:#5b3576;line-height:1.6}
 .table .orderHistory{border-collapse:separate;border-spacing:0 12px;min-width:780px}
 .orderHistory tbody td{vertical-align:top;background:#fff;border-top:2px solid #d6c6e0;border-bottom:2px solid #d6c6e0}

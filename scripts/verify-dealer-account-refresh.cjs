@@ -7,9 +7,9 @@ function extract(startText,endText){const start=source.indexOf(startText),end=so
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 async function main(){
  const state={summary:null,ledger:null,available:null,message:'',busy:false},requests=[];
- const box=vm.createContext({Error,portalAlive:{current:true},historyGate:{current:controls.exports.createRequestGate()},accountSummaryGate:{current:controls.exports.createRequestGate()},accountRefreshQueued:{current:false},actionLock:{current:false},
+ const box=vm.createContext({Error,portalAlive:{current:true},portalEpoch:{current:0},portalReady:{current:true},fullLoad:{current:null},historyGate:{current:controls.exports.createRequestGate()},accountSummaryGate:{current:controls.exports.createRequestGate()},accountRefreshQueued:{current:false},actionLock:{current:false},
   api:route=>new Promise((resolve,reject)=>requests.push({route,resolve,reject})),setSummary:value=>state.summary=value,setLedger:value=>state.ledger=value,
-  setAvailable:value=>state.available=value,setMessage:value=>state.message=value,setBusy:value=>state.busy=value,
+  setAvailable:value=>state.available=value,setMessage:value=>state.message=value,setAccountWarning:value=>state.warning=value,setBusy:value=>state.busy=value,
  });
  vm.runInContext(transpile(extract('  async function refreshAccountSummary(','  async function openOrder(')+extract('  async function action(','  function updateQuantity(')),box);
  const settle=(offset,amount)=>{requests[offset].resolve({order_count:'1'});requests[offset+1].resolve([]);requests[offset+2].resolve([{currency:'TRY',amount}]);};
@@ -23,7 +23,7 @@ async function main(){
  const reloadOld=box.refreshAccountSummary();box.accountSummaryGate.current.invalidate();settle(9,'50.00');await reloadOld;
  assert.equal(state.available[0].amount,'300.00','A full reload invalidates preceding summary reads');
  const failure=box.refreshAccountSummary();requests[12].reject(new Error('offline'));requests[13].resolve([]);requests[14].resolve([]);await failure;
- assert.equal(state.available[0].amount,'300.00');assert(state.message.includes('yenilenemedi'));
+ assert.equal(state.available[0].amount,'300.00');assert(state.warning.includes('yenilenemedi'));
  const closing=box.refreshAccountSummary();box.portalAlive.current=false;box.accountSummaryGate.current.invalidate();settle(15,'999.00');await closing;
  assert.equal(state.available[0].amount,'300.00');await box.refreshAccountSummary();assert.equal(requests.length,18);
  box.portalAlive.current=true;

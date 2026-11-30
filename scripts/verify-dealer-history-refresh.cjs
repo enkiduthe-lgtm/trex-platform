@@ -8,7 +8,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(){
  const state={orders:[{id:'current',status:'DELIVERED'}],shipments:[],error:'',message:''},requests=[],events=new Map(),documentEvents=new Map();
  let cleanup,tick;
- const box=vm.createContext({Error,ready:true,tab:'Siparişlerim',portalAlive:{current:true},actionLock:{current:false},
+ const box=vm.createContext({Error,ready:true,tab:'Siparişlerim',portalAlive:{current:true},portalEpoch:{current:0},portalReady:{current:true},fullLoad:{current:null},actionLock:{current:false},
   historyGate:{current:controls.exports.createRequestGate()},accountSummaryGate:{current:controls.exports.createRequestGate()},accountRefreshQueued:{current:false},
   api:route=>new Promise((resolve,reject)=>requests.push({route,resolve,reject})),setOrders:value=>state.orders=value,setShipments:value=>state.shipments=value,
   setHistoryError:value=>state.error=value,setMessage:value=>state.message=value,setBusy(){},refreshAccountSummary:async()=>{},
@@ -33,11 +33,11 @@ async function main(){
  assert.equal(failed.state.error,'','Old read failures must not warn after a newer action');failed.cleanup();
  for(const options of [{ready:false},{historyError:'Offline'},{can_cancel:false}]) {
    let calls=0;
-   const cancel=vm.createContext({ready:true,historyError:'',cancelCandidate:{id:'order',order_number:'TEST'},orders:[{id:'order',can_cancel:options.can_cancel??true}],...options,action:async work=>{calls++;await work();},api:async()=>{throw Error('Unexpected cancellation');}});
+   const cancel=vm.createContext({portalAlive:{current:true},portalEpoch:{current:0},portalReady:{current:true},ready:true,historyError:'',cancelCandidate:{id:'order',order_number:'TEST'},orders:[{id:'order',can_cancel:options.can_cancel??true}],...options,action:async work=>{calls++;await work();},api:async()=>{throw Error('Unexpected cancellation');}});
    vm.runInContext(transpile(extract('  async function confirmCancellation()','  function useOrderDelivery(')),cancel);
    await cancel.confirmCancellation();assert.equal(calls,0,'Unverified or no-longer-eligible rows must not submit cancellation');
  }
- const sends=[];const cancel=vm.createContext({ready:true,historyError:'',cancelCandidate:{id:'order',order_number:'TEST'},orders:[{id:'order',can_cancel:true}],action:async work=>work(),api:async(path,init)=>sends.push({path,init}),setCancelCandidate(){},refreshAfterAction:async()=>{}});
+ const sends=[];const cancel=vm.createContext({portalAlive:{current:true},portalEpoch:{current:0},portalReady:{current:true},ready:true,historyError:'',cancelCandidate:{id:'order',order_number:'TEST'},orders:[{id:'order',can_cancel:true}],action:async work=>work(),apiInView:async(_active,path,init)=>sends.push({path,init}),setCancelCandidate(){},refreshAfterAction:async()=>{}});
  vm.runInContext(transpile(extract('  async function confirmCancellation()','  function useOrderDelivery(')),cancel);
  await cancel.confirmCancellation();assert.equal(sends.length,1);assert.equal(sends[0].init.method,'POST');
  console.log('Dealer history refresh passed: action/read race, stale failure, current shipment status, hidden tabs, coalescing and disposal.');

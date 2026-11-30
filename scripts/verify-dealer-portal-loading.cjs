@@ -9,12 +9,12 @@ function setup(failPath,role='DEALER'){
  const state={ready:false,loading:true,historyError:'Old history failure',options:{products:[{id:'stale'}]},creationError:'',form:{currency:'EUR',contactEmail:'customer@example.test',recipientName:'Preserved draft'},orders:[],summary:null};
  const calls=[];
  const responses={'/auth/me':{user:{role,email:'dealer@example.test'}},'/dealer-portal/summary':{order_count:'2'},'/dealer-portal/creation-options?currency=EUR':{products:[{id:'fresh'}],warehouses:[{id:'warehouse'}]},'/dealer-portal/orders':[{id:'order'}],'/dealer-portal/ledger':[{id:'ledger'}],'/dealer-portal/shipments':[{id:'shipment'}],'/dealer-portal/commission-balances':[{currency:'TRY',amount:'300.00'}]};
- const box=vm.createContext({Error,form:state.form,
+ const box=vm.createContext({Error,portalAlive:{current:true},portalEpoch:{current:0},portalReady:{current:true},fullLoad:{current:null},actionLock:{current:false},accountRefreshQueued:{current:false},refreshAccountSummary:async()=>{},form:state.form,
   accountSummaryGate:{current:{invalidate(){}}},historyGate:{current:{invalidate(){}}},
   api:async route=>{calls.push(route);if(route===failPath)throw new Error('Unavailable '+route);return responses[route];},
   setReady:value=>state.ready=value,setAccountLoading:value=>state.loading=value,setOrderDetail:value=>state.detail=value,
   setEmail:value=>state.email=value,setSummary:value=>state.summary=value,setOptions:value=>state.options=value,setCreationError:value=>state.creationError=value,
-  setOrders:value=>state.orders=value,setLedger:value=>state.ledger=value,setShipments:value=>state.shipments=value,setAvailable:value=>state.available=value,setHistoryError:value=>state.historyError=value,
+  setOrders:value=>state.orders=value,setLedger:value=>state.ledger=value,setShipments:value=>state.shipments=value,setAvailable:value=>state.available=value,setHistoryError:value=>state.historyError=value,setAccountWarning:value=>state.accountWarning=value,
   setForm:update=>{state.form=update(state.form);box.form=state.form;},setMessage:value=>state.message=value,
  });
  vm.runInContext(functions,box);return {state,calls,box,responses};

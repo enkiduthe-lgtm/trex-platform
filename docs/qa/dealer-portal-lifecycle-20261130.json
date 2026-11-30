@@ -1,0 +1,33 @@
+{
+  "scope": "Dealer portal full reload, checkout and navigation lifecycle",
+  "changes": [
+    "Full portal reloads coalesce and invalidate readiness immediately, blocking cached checkout/export handlers before React commits the loading state",
+    "Full-load auth and data responses respect the portal lifetime; an older cleanup cannot clear a remounted read's lock",
+    "Account-summary updates requested during a full reload are queued and run once after it, instead of racing the full snapshot",
+    "Account refresh warnings have a separate amber notice and cannot replace a confirmed order-success receipt",
+    "Currency and pricing responses, action completion, cancellation acknowledgements, checkout acknowledgements and logout navigation ignore disposed portal lifetimes",
+    "Order-detail responses must match the selected order identifier before the detail is displayed",
+    "Unknown checkout outcomes retain the original body and idempotency key; successful writes retain confirmation when a subsequent read fails",
+    "Order/shipping exports are unavailable while history is known stale; exports also honor immediate readiness and action locks",
+    "Order and cancellation write-error dialogs use the existing internal-view feedback guard without aborting requests"
+  ],
+  "validation": {
+    "portal_lifecycle": "passed: actual handlers and cleanup with synthetic reads and writes, including remounts and success/read-failure receipts",
+    "portal_loading": "passed",
+    "checkout_validation_and_retry": "passed",
+    "account_refresh": "passed",
+    "order_navigation": "passed",
+    "history_refresh_and_cancellation_guards": "passed",
+    "api_session_races_and_logout": "passed",
+    "panel_types": "passed: tsc --noEmit --incremental false",
+    "diff_whitespace": "passed"
+  },
+  "limitations": [
+    "Production build and browser visual review are still required before release",
+    "Full browser-reload persistence of unknown checkout intents is outside this batch",
+    "Ignoring a disposed response does not undo a server-side order or cancellation; no network-failed write is replayed automatically"
+  ],
+  "new_changes_deployed": false,
+  "live_environment_modified": false,
+  "real_orders_or_cancellations": false
+}

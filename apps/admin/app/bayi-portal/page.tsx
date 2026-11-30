@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { MetricChart } from '../components/metric-chart';
 import { monthlySeries } from '../lib/chart-data';
-import { api, ApiError, logout } from '../lib/api';
+import { api, apiInView, ApiError, logout } from '../lib/api';
 import { currencyTotals, multiplyMoney } from '../lib/report-totals';
 import { dealerPackSummary } from '../lib/dealer-pack-summary';
 import { downloadXlsx } from '../lib/xlsx';
@@ -51,10 +51,13 @@ export default function DealerPortal() {
   const historyGate=useRef(createRequestGate());
   const accountRefreshQueued=useRef(false);
   const portalAlive=useRef(true);
+  const portalEpoch=useRef(0);
+  const portalReady=useRef(false);
+  const fullLoad=useRef<Promise<boolean>|null>(null);
   const setTab=(value:Tab)=>{orderViewGate.current.invalidate();setTabState(value);};
   useEffect(()=>{
     portalAlive.current=true;
-    return()=>{portalAlive.current=false;accountRefreshQueued.current=false;accountSummaryGate.current.invalidate();historyGate.current.invalidate();orderViewGate.current.invalidate();};
+    return()=>{portalAlive.current=false;portalEpoch.current++;portalReady.current=false;fullLoad.current=null;accountRefreshQueued.current=false;accountSummaryGate.current.invalidate();historyGate.current.invalidate();orderViewGate.current.invalidate();};
   },[]);
   const [chartCurrency,setChartCurrency]=useState('TRY');
   const [email, setEmail] = useState('');
@@ -62,6 +65,7 @@ export default function DealerPortal() {
   const [options, setOptions] = useState<Options>({ products: [], warehouses: [] });
   const [creationError,setCreationError]=useState('');
   const [accountLoading,setAccountLoading]=useState(true);
+  const [accountWarning,setAccountWarning]=useState('');
   const [orders, setOrders] = useState<Order[]>([]);
   const [orderDetail, setOrderDetail] = useState<OrderDetail | null>(null);
   const [orderDetailLoadedAt,setOrderDetailLoadedAt]=useState<string|null>(null);
@@ -128,7 +132,7 @@ export default function DealerPortal() {
     if(key in deliveryFieldRules)setDeliveryErrors(current=>({...current,[key]:undefined}));
   };
   async function changePayment(method:string,currency:string,clearCart=false) {
-    if (!ready || actionLock.current) return;
+    if (!portalAlive.current || !portalReady.current || !ready || actionLock.current) return;
     if(unconfirmedOrder)return setMessage('Önce yanıtı alınamayan siparişi Doğrula / Yeniden Dene düğmesiyle kontrol edin.');
     if (currency === form.currency) {
       setForm(current => ({ ...current, paymentMethod: method }));
@@ -142,7 +146,9 @@ export default function DealerPortal() {
       return;
     }
     await action(async()=>{
+      const epoch=portalEpoch.current;
       const next=await api<Options>('/dealer-portal/creation-options?currency='+currency);
+      if(!portalAlive.current||epoch!==portalEpoch.current)return;
       setOptions(next);setCreationError('');setPriceOverride('');setPackSize(1);
       setEditingItemId(null);
       if (clearCart) setItems([]);
@@ -152,47 +158,69 @@ export default function DealerPortal() {
     });
   }
   async function refreshCreationOptions() {
+    if(!portalAlive.current||!portalReady.current)return;
+    const epoch=portalEpoch.current;
     const next=await api<Options>('/dealer-portal/creation-options?currency='+form.currency);
+    if(!portalAlive.current||epoch!==portalEpoch.current)return;
     setOptions(next);setCreationError('');setMessage('Bayi fiyatları ve stok bilgileri güncellendi.');
   }
   async function load() {
-    accountSummaryGate.current.invalidate();historyGate.current.invalidate();
-    setReady(false);setAccountLoading(true);
-    setOrderDetail(null);
-    try {
-      const me = await api<{ user: { email: string; role: string } }>('/auth/me');
-      if (me.user.role !== 'DEALER') throw new Error('Bu Alan Yalnızca Bayi Hesapları İçindir.');
-      const pricing=api<Options>('/dealer-portal/creation-options?currency='+form.currency).then(
-        value=>({value,error:''}),error=>({value:null,error:error instanceof Error?error.message:'Ürün fiyatları ve stok bilgileri alınamadı.'}),
-      );
-      const [account, products, listed, movements, deliveries, commissionBalances] = await Promise.all([
-        api<Summary>('/dealer-portal/summary'), pricing, api<Order[]>('/dealer-portal/orders'),
-        api<Ledger[]>('/dealer-portal/ledger'), api<Shipment[]>('/dealer-portal/shipments'), api<{ currency: string; amount: string }[]>('/dealer-portal/commission-balances'),
-      ]);
-      setEmail(me.user.email);setSummary(account);setOptions(products.value??{products:[],warehouses:[]});setCreationError(products.error);
-      setOrders(listed);setLedger(movements);setShipments(deliveries);setAvailable(commissionBalances);setHistoryError('');
-      setForm(current => ({ ...current, contactEmail: current.contactEmail || me.user.email }));setReady(true);
-    }finally{setAccountLoading(false);}
+    if(!portalAlive.current)return false;
+    if(fullLoad.current)return fullLoad.current;
+    const epoch=portalEpoch.current;
+    const active=()=>portalAlive.current&&epoch===portalEpoch.current;
+    const currentLoad=(async()=>{
+      accountSummaryGate.current.invalidate();historyGate.current.invalidate();
+      portalReady.current=false;
+      setReady(false);setAccountLoading(true);
+      setOrderDetail(null);
+      try {
+        const me = await api<{ user: { email: string; role: string } }>('/auth/me');
+        if(!active())return false;
+        if (me.user.role !== 'DEALER') throw new Error('Bu Alan Yalnızca Bayi Hesapları İçindir.');
+        const pricing=api<Options>('/dealer-portal/creation-options?currency='+form.currency).then(
+          value=>({value,error:''}),error=>({value:null,error:error instanceof Error?error.message:'Ürün fiyatları ve stok bilgileri alınamadı.'}),
+        );
+        const [account, products, listed, movements, deliveries, commissionBalances] = await Promise.all([
+          api<Summary>('/dealer-portal/summary'), pricing, api<Order[]>('/dealer-portal/orders'),
+          api<Ledger[]>('/dealer-portal/ledger'), api<Shipment[]>('/dealer-portal/shipments'), api<{ currency: string; amount: string }[]>('/dealer-portal/commission-balances'),
+        ]);
+        if(!active())return false;
+        setEmail(me.user.email);setSummary(account);setOptions(products.value??{products:[],warehouses:[]});setCreationError(products.error);
+        setOrders(listed);setLedger(movements);setShipments(deliveries);setAvailable(commissionBalances);setHistoryError('');setAccountWarning('');
+        setForm(current => ({ ...current, contactEmail: current.contactEmail || me.user.email }));portalReady.current=true;setReady(true);
+        return true;
+      }catch(error){if(active())throw error;return false;}finally{if(active())setAccountLoading(false);}
+    })();
+    fullLoad.current=currentLoad;
+    try{return await currentLoad;}finally{
+      if(fullLoad.current===currentLoad){
+        fullLoad.current=null;
+        if(active()&&!actionLock.current&&accountRefreshQueued.current){accountRefreshQueued.current=false;void refreshAccountSummary();}
+      }
+    }
   }
   async function refreshAfterAction(confirmation: string) {
+    if(!portalAlive.current)return;
+    const epoch=portalEpoch.current;
     try {
-      await load();
-      setMessage(confirmation);
+      const updated=await load();
+      if(updated&&portalAlive.current&&epoch===portalEpoch.current)setMessage(confirmation);
     } catch {
-      setMessage(confirmation + ' Güncel Bilgiler Yüklenemedi. Bilgileri Yenile Düğmesini Kullanın.');
+      if(portalAlive.current&&epoch===portalEpoch.current)setMessage(confirmation + ' Güncel Bilgiler Yüklenemedi. Bilgileri Yenile Düğmesini Kullanın.');
     }
   }
   async function refreshAccountSummary() {
     if(!portalAlive.current)return;
-    if(actionLock.current){accountRefreshQueued.current=true;return;}
+    if(actionLock.current||fullLoad.current){accountRefreshQueued.current=true;return;}
     const ticket=accountSummaryGate.current.begin();
     try {
       const [account,movements,commissionBalances]=await Promise.all([
         api<Summary>('/dealer-portal/summary'),api<Ledger[]>('/dealer-portal/ledger'),
         api<{currency:string;amount:string}[]>('/dealer-portal/commission-balances'),
       ]);
-      if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket)){setSummary(account);setLedger(movements);setAvailable(commissionBalances);}
-    } catch {if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket))setMessage('Hesap özeti yenilenemedi. Bilgileri Yenile düğmesini kullanın.');}
+      if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket)){setSummary(account);setLedger(movements);setAvailable(commissionBalances);setAccountWarning('');}
+    } catch {if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket))setAccountWarning('Hesap özeti yenilenemedi. Bilgileri Yenile düğmesini kullanın.');}
   }
   async function openOrder(id:string) {
     await action(async()=>{
@@ -201,6 +229,7 @@ export default function DealerPortal() {
       try { detail=await api<OrderDetail>(`/dealer-portal/orders/${id}`); }
       catch(error){if(orderViewGate.current.isCurrent(ticket))throw error;return;}
       if(!orderViewGate.current.isCurrent(ticket))return;
+      if(!detail||typeof detail.id!=='string'||detail.id.toLowerCase()!==id.toLowerCase())throw new Error('Beklenen sipariş bilgisi alınamadı. Yeniden kontrol edin.');
       setOrderDetail(detail);
       setOrderDetailLoadedAt(new Date().toISOString());
       setTrackingOrder(null);setTab('Siparişlerim');
@@ -208,9 +237,12 @@ export default function DealerPortal() {
     });
   }
   async function confirmCancellation() {
-    if(!ready||historyError||!cancelCandidate||!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel))return;
+    if(!portalReady.current||!ready||historyError||!cancelCandidate||!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel))return;
     await action(async()=>{
-      await api(`/dealer-portal/orders/${cancelCandidate.id}/cancel`,{method:'POST'});
+      const epoch=portalEpoch.current;
+      const active=()=>portalAlive.current&&epoch===portalEpoch.current;
+      await apiInView(active,`/dealer-portal/orders/${cancelCandidate.id}/cancel`,{method:'POST'});
+      if(!active())return;
       const number=cancelCandidate.order_number;
       setCancelCandidate(null);
       await refreshAfterAction(number+' numaralı sipariş iptal edildi.');
@@ -236,7 +268,7 @@ export default function DealerPortal() {
     setTrackingOrder(id);
     requestAnimationFrame(()=>document.getElementById('bayi-kargo-hareketleri')?.focus());
   }
-  useEffect(() => { void load().catch(error => setMessage(error instanceof Error ? error.message : 'Bayi Bilgileri Yüklenemedi.')); }, []);
+  useEffect(() => { const epoch=portalEpoch.current;void load().catch(error => {if(portalAlive.current&&epoch===portalEpoch.current)setMessage(error instanceof Error ? error.message : 'Bayi Bilgileri Yüklenemedi.');}); }, []);
   useEffect(()=>{
     if(!ready||!['Siparişlerim','Kargo Takibi'].includes(tab))return;
     let active=true,inFlight=false;
@@ -299,14 +331,16 @@ export default function DealerPortal() {
     if(creationError)return setMessage('Paket seçmeden önce ürün fiyatlarını yenileyin.');
     setEditingItemId(null);setForm(current=>({...current,productId:row.id,quantity:1}));setPackSize(size);setPriceOverride('');setTab('Yeni Sipariş');
   }
-  async function action(work: () => Promise<void>) {
-    if (actionLock.current) return;
+  async function action(work: () => Promise<unknown>) {
+    if (!portalAlive.current || actionLock.current) return;
+    const epoch=portalEpoch.current;
+    const active=()=>portalAlive.current&&epoch===portalEpoch.current;
     actionLock.current = true;
     historyGate.current.invalidate();accountSummaryGate.current.invalidate();
     setBusy(true); setMessage('');
-    try { await work(); } catch (error) { setMessage(error instanceof Error ? error.message : 'İşlem Tamamlanamadı.'); } finally {
-      actionLock.current = false;setBusy(false);
-      if(portalAlive.current&&accountRefreshQueued.current){accountRefreshQueued.current=false;void refreshAccountSummary();}
+    try { await work(); } catch (error) { if(active())setMessage(error instanceof Error ? error.message : 'İşlem Tamamlanamadı.'); } finally {
+      actionLock.current = false;if(active())setBusy(false);
+      if(active()&&accountRefreshQueued.current){accountRefreshQueued.current=false;void refreshAccountSummary();}
     }
   }
   function updateQuantity(productId: string, quantity: number) {
@@ -329,7 +363,7 @@ export default function DealerPortal() {
     setForm(current=>({...current,productId:'',quantity:1}));
   }
   function exportHistory() {
-    if (!ready || !validRange || busy) return;
+    if (!portalAlive.current || !portalReady.current || actionLock.current || !ready || !validRange || busy || ['Siparişlerim','Kargo Takibi'].includes(tab)&&historyError) return;
     const period = [['Başlangıç Tarihi', dateFrom || 'Tüm Tarihler'], ['Bitiş Tarihi', dateTo || 'Tüm Tarihler'], ['Bayi Kodu', summary?.code ?? ''], []];
     if (tab === 'Siparişlerim') {
       const totals = currencyTotals(shownOrders.filter(row => !['CANCELLED', 'REFUNDED'].includes(row.status)).map(row => ({ currency: row.currency, amount: row.net_amount ?? row.total_amount })));
@@ -355,18 +389,24 @@ export default function DealerPortal() {
     }
   }
   async function sendOrderRequest(body:string,key:string) {
+    if(!portalAlive.current)return null;
+    const epoch=portalEpoch.current;
+    const active=()=>portalAlive.current&&epoch===portalEpoch.current;
     setCreatedOrder(null);
     try {
-      const result=await api<CreatedOrder>('/dealer-portal/orders',{method:'POST',headers:{'Idempotency-Key':key},body});
+      const result=await apiInView<CreatedOrder>(active,'/dealer-portal/orders',{method:'POST',headers:{'Idempotency-Key':key},body});
+      if(!active())return null;
       if(!result||typeof result.id!=='string'||!result.id||typeof result.order_number!=='string'||!result.order_number||typeof result.status!=='string'||!result.status||!['TRY','EUR','USD'].includes(result.currency)||typeof result.total_amount!=='string'||!validDealerMoney(result.total_amount)||Number(result.total_amount)<=0)throw new Error('Sipariş yanıtı doğrulanamadı. Aynı siparişi yeniden kontrol edin.');
       return result;
     }catch(error){
+      if(!active())return null;
       if(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,429,499].includes(error.status)){pendingOrder.current=null;setUnconfirmedOrder(false);}
       else setUnconfirmedOrder(true);
       throw error;
     }
   }
   async function finishCreatedOrder(result:CreatedOrder,viewTicket:number,currency:string,paymentMethod:string) {
+    if(!portalAlive.current)return;
     pendingOrder.current=null;setUnconfirmedOrder(false);setCreatedOrder(result);
     setDeliveryErrors({});setFeeError('');setEditingItemId(null);setItems([]);
     setForm({...initial,currency,paymentMethod,contactEmail:email});setCodServiceFee('75');
@@ -380,13 +420,15 @@ export default function DealerPortal() {
     await action(async()=>{
       const ticket=orderViewGate.current.begin();
       const result=await sendOrderRequest(pending.body,pending.key);
+      if(!result)return;
       await finishCreatedOrder(result,ticket,original.currency,original.paymentMethod);
     });
   }
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if(!portalAlive.current)return;
     if(unconfirmedOrder)return setMessage('Önce yanıtı alınamayan siparişi Doğrula / Yeniden Dene düğmesiyle kontrol edin.');
-    if (!ready) return setMessage('Sipariş Vermeden Önce Bilgileri Yenileyin.');
+    if (!portalReady.current || !ready) return setMessage('Sipariş Vermeden Önce Bilgileri Yenileyin.');
     if(creationError)return setMessage('Sipariş vermeden önce ürün fiyatları ve stok bilgilerini yenileyin.');
     if (currencyChange) return setMessage('Para birimi değişikliğini tamamlayın veya vazgeçin.');
     if (editingItemId) return setMessage('Siparişi oluşturmadan önce ürün değişikliğini kaydedin veya düzenlemeden vazgeçin.');
@@ -427,16 +469,20 @@ export default function DealerPortal() {
       const body = JSON.stringify({ ...delivery,codServiceFee:form.paymentMethod.startsWith('COD_')?Number(codServiceFee):undefined, warehouseId: options.warehouses[0].id, currency: items[0].currency, items: items.map(({ productId, quantity, unitAmount,packSize,packAmount }) => ({ productId, quantity,packSize,packAmount:packSize?Number(packAmount):undefined, unitAmount:packSize?undefined:Number(unitAmount) })), priceChangeReason: 'Bayi Portalı Fiyatı' });
       if (pendingOrder.current?.body !== body) pendingOrder.current = { body, key: crypto.randomUUID() };
       const result=await sendOrderRequest(body,pendingOrder.current.key);
+      if(!result)return;
       await finishCreatedOrder(result,viewTicket,delivery.currency,delivery.paymentMethod);
     });
   }
   async function signOut(){
+    if(!portalAlive.current)return;
+    const epoch=portalEpoch.current;
     await logout();
-    window.location.assign('/giris');
+    if(portalAlive.current&&epoch===portalEpoch.current)window.location.assign('/giris');
   }
   return <main className={styles.page}>
     <header className={styles.header}><div><p>Bayi Paneli</p><h1>{summary?.company_name || 'Bayi Paneli'}</h1><p>{summary?.code} · {email}</p>{summary?.level_name&&<span className={styles.levelBadge}><span aria-hidden="true">★</span> {summary.level_name}</span>}</div><div className={styles.actions}><button type="button" className="secondary" disabled={busy||accountLoading} onClick={() => void action(load)}>Bilgileri Yenile</button><button type="button" className="secondary" onClick={() => void action(signOut)}>Güvenli Çıkış</button></div></header>
     {message && <p role="status" className="notice">{message}</p>}
+    {accountWarning && <p role="alert" className={styles.accountWarning}>{accountWarning}</p>}
     {unconfirmedOrder&&<section className={styles.orderResult} aria-label="Sipariş sonucu doğrulanamadı">
       <h2>Son siparişin sonucunu kontrol edin</h2><p>Yanıt alınamadı. Siparişiniz kaydedilmiş olabilir. Aynı siparişi tekrar kontrol ederek tamamlayabilirsiniz; sonuç doğrulanana kadar ürün ve teslimat bilgileri korunur.</p>
       <div className={styles.actions}><button type="button" disabled={busy} onClick={()=>void retryUnconfirmedOrder()}>{busy?'Kontrol Ediliyor…':'Siparişi Doğrula / Yeniden Dene'}</button><button type="button" className="secondary" disabled={busy} onClick={()=>setTab('Siparişlerim')}>Siparişlerimi Göster</button></div>
@@ -466,7 +512,7 @@ export default function DealerPortal() {
 </section>}
 <AccountSummary ready={ready} loading={accountLoading} orderCount={summary?.order_count} available={available} balances={balances}/>
     <nav className={styles.tabs} aria-label="Bayi Paneli Bölümleri">{tabs.map(value => <button key={value} type="button" aria-pressed={tab === value} onClick={() => {setDeliveryCandidate(null);setCurrencyChange(null);setCancelCandidate(null);setTab(value);setHistoryStatus('ALL');}}>{value}</button>)}</nav>
-    {['Siparişlerim', 'Cari Hesabım', 'Kargo Takibi'].includes(tab) && <section className={styles.box} aria-label="Tarih Filtresi"><div className={styles.grid}><label>Başlangıç Tarihi<input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label><label>Bitiş Tarihi<input type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} /></label><button type="button" className="secondary" onClick={() => { setDateFrom(''); setDateTo(''); }}>Tarihleri Temizle</button><button type="button" onClick={exportHistory} disabled={!ready || busy || !validRange || (tab === 'Siparişlerim' ? !shownOrders.length : tab==='Kargo Takibi' ? !shownShipments.length : !shownLedger.length)}>Excel&apos;e Aktar</button></div><p>Filtreler tablolara, sipariş grafiklerine ve Excel raporuna uygulanır. Üstteki hesap bakiyeleri tüm dönemleri kapsar.</p>{!validRange && <p role="alert">Başlangıç Tarihi Bitiş Tarihinden Sonra Olamaz.</p>}</section>}
+    {['Siparişlerim', 'Cari Hesabım', 'Kargo Takibi'].includes(tab) && <section className={styles.box} aria-label="Tarih Filtresi"><div className={styles.grid}><label>Başlangıç Tarihi<input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label><label>Bitiş Tarihi<input type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} /></label><button type="button" className="secondary" onClick={() => { setDateFrom(''); setDateTo(''); }}>Tarihleri Temizle</button><button type="button" onClick={exportHistory} disabled={!ready || busy || !validRange || (!!historyError && ['Siparişlerim','Kargo Takibi'].includes(tab)) || (tab === 'Siparişlerim' ? !shownOrders.length : tab==='Kargo Takibi' ? !shownShipments.length : !shownLedger.length)}>Excel&apos;e Aktar</button></div><p>Filtreler tablolara, sipariş grafiklerine ve Excel raporuna uygulanır. Üstteki hesap bakiyeleri tüm dönemleri kapsar.</p>{!validRange && <p role="alert">Başlangıç Tarihi Bitiş Tarihinden Sonra Olamaz.</p>}</section>}
     {['Siparişlerim','Kargo Takibi'].includes(tab)&&<section className={styles.box} aria-label="Sipariş arama ve durum filtresi">
   <div className={styles.grid}>
     <label>{tab==='Kargo Takibi'?'Sipariş veya takip numarası':'Sipariş, alıcı veya ürün ara'}<input type="search" value={historyQuery} onChange={event=>setHistoryQuery(event.target.value)} placeholder={tab==='Kargo Takibi'?'Sipariş veya takip numarası':'Sipariş, alıcı, ürün, SKU veya takip numarası'}/></label>
@@ -477,7 +523,7 @@ export default function DealerPortal() {
     <button type="button" className="secondary" onClick={()=>{setHistoryQuery('');setHistoryStatus('ALL');}}>Aramayı Temizle</button>
   </div>
   <p>{tab==='Siparişlerim'?shownOrders.length:shownShipments.length} kayıt gösteriliyor. Açık ekran 30 saniyede bir yenilenir.</p>
-  {historyError&&<div className="notice" role="alert"><p>{historyError} Son yüklenen kayıtlar gösteriliyor. Sipariş iptali için güncel bilgileri yeniden alın.</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Siparişleri Yenile</button></div>}
+  {historyError&&<div className="notice" role="alert"><p>{historyError} Son yüklenen kayıtlar gösteriliyor. Sipariş iptali ve Excel raporu için güncel bilgileri yeniden alın.</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Siparişleri Yenile</button></div>}
 </section>}
 {ready&&trackingOrder&&['Siparişlerim','Kargo Takibi'].includes(tab)&&<TrackingPanel key={trackingOrder} orderId={trackingOrder} onClose={()=>setTrackingOrder(null)}/>}
 {!ready ? <section className={styles.box}><p role="status">{accountLoading?'Bayi bilgileri yükleniyor…':'Bayi bilgileri alınamadı. Tekrar yüklemeyi deneyin.'}</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Bilgileri Yenile</button></section> : <>

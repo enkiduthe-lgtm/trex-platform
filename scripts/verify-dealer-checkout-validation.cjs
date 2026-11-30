@@ -15,7 +15,7 @@ async function main(){
   items:[{productId:'tea',quantity:2,unitAmount:'500.00',currency:'TRY'}],options:{products:[{id:'tea',available_quantity:10}],warehouses:[{id:'warehouse'}]},
   totals:[{currency:'TRY',amount:'1000.00'}],
   actionLock:{current:false},pendingOrder:{current:null},crypto:{randomUUID:()=>`request-${requests.length}`},
-  portalAlive:{current:true},historyGate:{current:{invalidate(){}}},accountSummaryGate:{current:{invalidate(){}}},accountRefreshQueued:{current:false},refreshAccountSummary:async()=>{},
+  portalAlive:{current:true},portalEpoch:{current:0},portalReady:{current:true},fullLoad:{current:null},historyGate:{current:{invalidate(){}}},accountSummaryGate:{current:{invalidate(){}}},accountRefreshQueued:{current:false},refreshAccountSummary:async()=>{},
   orderViewGate:{current:{begin:()=>1,isCurrent:()=>context.viewUnchanged!==false}},viewUnchanged:true,
   setDeliveryErrors:value=>state.errors=value,setFeeError:value=>state.fee=value,setMessage:value=>state.message=value,setBusy:value=>state.busy=value,
   setUnconfirmedOrder:value=>{state.unconfirmed=value;context.unconfirmedOrder=value;},
@@ -23,6 +23,7 @@ async function main(){
   api:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject})),
   setCreatedOrder:value=>state.created=value,setEditingItemId(){},setItems(){},setForm:value=>state.resetForm=value,setCodServiceFee(){},setTab:value=>state.tab=value,initial:valid,email:'dealer@example.com',refreshAfterAction:async()=>{},
  });
+ context.apiInView=(_active,...args)=>context.api(...args);
  vm.runInContext(transpile(extract('  async function action(','  function updateQuantity(')+extract('  async function sendOrderRequest(','  return <main')),context);
  context.creationError='Fiyatlar alınamadı';await context.create(event);assert.equal(requests.length,0,'Unavailable pricing must block new orders');context.creationError='';
  context.cartNeedsReview=true;await context.create(event);assert.equal(requests.length,0,'Changed prices or stock must be reviewed before posting');context.cartNeedsReview=false;
