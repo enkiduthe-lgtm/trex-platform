@@ -170,7 +170,7 @@ export default function DealerPortal() {
         api<Ledger[]>('/dealer-portal/ledger'), api<Shipment[]>('/dealer-portal/shipments'), api<{ currency: string; amount: string }[]>('/dealer-portal/commission-balances'),
       ]);
       setEmail(me.user.email);setSummary(account);setOptions(products.value??{products:[],warehouses:[]});setCreationError(products.error);
-      setOrders(listed);setLedger(movements);setShipments(deliveries);setAvailable(commissionBalances);
+      setOrders(listed);setLedger(movements);setShipments(deliveries);setAvailable(commissionBalances);setHistoryError('');
       setForm(current => ({ ...current, contactEmail: current.contactEmail || me.user.email }));setReady(true);
     }finally{setAccountLoading(false);}
   }
@@ -208,7 +208,7 @@ export default function DealerPortal() {
     });
   }
   async function confirmCancellation() {
-    if(!cancelCandidate||!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel))return;
+    if(!ready||historyError||!cancelCandidate||!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel))return;
     await action(async()=>{
       await api(`/dealer-portal/orders/${cancelCandidate.id}/cancel`,{method:'POST'});
       const number=cancelCandidate.order_number;
@@ -458,9 +458,9 @@ export default function DealerPortal() {
 {cancelCandidate&&<section id="bayi-iptal-onayi" className={styles.cancelConfirmation} role="alertdialog" aria-labelledby="bayi-iptal-basligi" aria-describedby="bayi-iptal-aciklamasi" tabIndex={-1}>
   <h2 id="bayi-iptal-basligi">{cancelCandidate.order_number} · Sipariş iptali</h2>
   <p id="bayi-iptal-aciklamasi">Bu siparişi iptal etmek istediğinizi onaylayın. Stok ve varsa kullanılan prim bakiyesi işlem sırasında güncellenir.</p>
-  {!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel)&&<p role="status">Siparişin durumu değiştiği için iptal işlemi kullanılamıyor. Güncel detayını kontrol edin.</p>}
+  {(!ready||historyError||!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel))&&<p role="status">Siparişin güncel durumu doğrulanmadan iptal işlemi yapılamıyor. Önce bilgileri yenileyin.</p>}
   <div className={styles.actions}>
-    <button type="button" disabled={busy||!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel)} onClick={()=>void confirmCancellation()}>{busy?'İşleniyor…':'İptali Onayla'}</button>
+    <button type="button" disabled={busy||!ready||!!historyError||!orders.some(row=>row.id===cancelCandidate.id&&row.can_cancel)} onClick={()=>void confirmCancellation()}>{busy?'İşleniyor…':'İptali Onayla'}</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>setCancelCandidate(null)}>Vazgeç</button>
   </div>
 </section>}
@@ -477,7 +477,7 @@ export default function DealerPortal() {
     <button type="button" className="secondary" onClick={()=>{setHistoryQuery('');setHistoryStatus('ALL');}}>Aramayı Temizle</button>
   </div>
   <p>{tab==='Siparişlerim'?shownOrders.length:shownShipments.length} kayıt gösteriliyor. Açık ekran 30 saniyede bir yenilenir.</p>
-  {historyError&&<p className="notice" role="alert">{historyError} Son yüklenen kayıtlar gösteriliyor.</p>}
+  {historyError&&<div className="notice" role="alert"><p>{historyError} Son yüklenen kayıtlar gösteriliyor. Sipariş iptali için güncel bilgileri yeniden alın.</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Siparişleri Yenile</button></div>}
 </section>}
 {ready&&trackingOrder&&['Siparişlerim','Kargo Takibi'].includes(tab)&&<TrackingPanel key={trackingOrder} orderId={trackingOrder} onClose={()=>setTrackingOrder(null)}/>}
 {!ready ? <section className={styles.box}><p role="status">{accountLoading?'Bayi bilgileri yükleniyor…':'Bayi bilgileri alınamadı. Tekrar yüklemeyi deneyin.'}</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Bilgileri Yenile</button></section> : <>
@@ -514,7 +514,7 @@ export default function DealerPortal() {
           <td><span className={styles.statusBadge}>{statuses[row.status]??row.status}</span>{row.fulfillment_hold&&<small>Onaylı iade nedeniyle bekletiliyor</small>}{row.tracking_number&&<small>Takip: {row.tracking_number}</small>}</td>
           <td><div className={styles.orderActions}>
             {['REGISTERED','SHIPPED','DELIVERED','CARRIER_RETURN'].includes(row.status)&&<button type="button" className="secondary" onClick={()=>openTracking(row.id)}>Kargo Hareketleri</button>}
-            {row.can_cancel&&<button type="button" disabled={busy} onClick={()=>{setDeliveryCandidate(null);setCurrencyChange(null);setCancelCandidate(row);requestAnimationFrame(()=>document.getElementById('bayi-iptal-onayi')?.focus());}}>Siparişi İptal Et</button>}
+            {row.can_cancel&&<button type="button" disabled={busy||!ready||!!historyError} onClick={()=>{setDeliveryCandidate(null);setCurrencyChange(null);setCancelCandidate(row);requestAnimationFrame(()=>document.getElementById('bayi-iptal-onayi')?.focus());}}>Siparişi İptal Et</button>}
           </div></td>
         </tr>)}
         {!shownOrders.length&&<tr><td colSpan={5}>Seçilen filtrelere uygun sipariş bulunmuyor.</td></tr>}

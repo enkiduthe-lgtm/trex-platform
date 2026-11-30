@@ -6,26 +6,36 @@ import { AdminNav } from '../../../components/admin-nav';
 import { useOrderPermissions } from '../../../lib/use-order-permissions';
 import { api } from '../../../lib/api';
 import styles from '../../orders.module.css';
-type Detail={order_number:string;currency:string;cod_service_fee?:string;price_editable:boolean;items:{id:string;product_name:string;quantity:number;unit_amount:string}[]};
+type Detail={id:string;order_number:string;currency:string;cod_service_fee?:string;price_editable:boolean;fulfillment_hold?:boolean;items:{id:string;product_name:string;quantity:number;unit_amount:string}[]};
 export default function EditOrderPrices() {
   const { permissions, role, loading: accessLoading, error: accessError } = useOrderPermissions();
   const {id}=useParams<{id:string}>(); const router=useRouter();
-  const [data,setData]=useState<Detail|null>(null);const [amounts,setAmounts]=useState<Record<string,string>>({});const [reason,setReason]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);const lock=useRef(false);
-  const authorized = !accessLoading && permissions.edit && role === 'SUPER_ADMIN';
+  const [record,setRecord]=useState<{routeId:string;value:Detail}|null>(null);const [amounts,setAmounts]=useState<Record<string,string>>({});const [reason,setReason]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);const lock=useRef(false);
+  const authorized = !accessLoading && !accessError && permissions.edit && role === 'SUPER_ADMIN';
+  const context=useRef({id,authorized});context.current={id,authorized};
+  const loadSequence=useRef(0),writeSequence=useRef(0);
+  const data=authorized&&record?.routeId===id?record.value:null;
   useEffect(() => {
-    if (!authorized) return;
     let active = true;
+    const ticket=++loadSequence.current,requestedId=id;
+    writeSequence.current++;lock.current=false;
+    setRecord(null);setAmounts({});setReason('');setMessage('');setBusy(false);
+    const current=()=>active&&ticket===loadSequence.current&&context.current.id===requestedId&&context.current.authorized;
+    if (!authorized) return () => { active=false;loadSequence.current++;writeSequence.current++; };
     api<Detail>(`/admin/orders/${id}`).then(value => {
-      if (!active) return;
-      setData(value);
+      if (!current()) return;
+      if(value.id?.toLowerCase()!==requestedId.toLowerCase())throw new Error('Sipariş yanıtı seçilen kayıtla eşleşmiyor. Sayfayı yeniden açın.');
+      setRecord({routeId:requestedId,value});
       setAmounts(Object.fromEntries(value.items.map(item => [item.id, item.unit_amount])));
-    }).catch(error => { if (active) setMessage(error instanceof Error ? error.message : 'Sipariş yüklenemedi'); });
-    return () => { active = false; };
+    }).catch(error => { if (current()) setMessage(error instanceof Error ? error.message : 'Sipariş yüklenemedi'); });
+    return () => { active = false;loadSequence.current++;writeSequence.current++; };
   }, [id, authorized]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (lock.current || !data?.price_editable || !authorized) return;
+    if (lock.current || !data?.price_editable || !authorized || context.current.id!==id || !context.current.authorized) return;
+    const ticket=++writeSequence.current,loadTicket=loadSequence.current,requestedId=id;
+    const current=()=>ticket===writeSequence.current&&loadTicket===loadSequence.current&&context.current.id===requestedId&&context.current.authorized;
     lock.current = true;
     setBusy(true);
     setMessage('');
@@ -33,11 +43,13 @@ export default function EditOrderPrices() {
       await api(`/admin/orders/${id}/prices`, { method: 'PATCH', body: JSON.stringify({
         reason, items: data.items.map(item => ({ itemId: item.id, unitAmount: Number(amounts[item.id]) })),
       }) });
-      router.push(`/siparisler/${id}`);
+      if(current())router.push(`/siparisler/${requestedId}`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Fiyatlar güncellenemedi');
-      lock.current = false;
-      setBusy(false);
+      if(current()){
+        setMessage(error instanceof Error ? error.message : 'Fiyatlar güncellenemedi');
+        lock.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -52,6 +64,7 @@ export default function EditOrderPrices() {
     {message && <p role="alert">{message}</p>}
     {authorized && !data && !message && <p role="status">Sipariş yükleniyor…</p>}
     {authorized && data && !data.price_editable && <p className={styles.notice}>Bu siparişin birim fiyatları değişikliğe kapalı.</p>}
+    {data?.fulfillment_hold && <p className={styles.notice}>Onaylı iade tamamlanmadan sipariş fiyatları değiştirilemez.</p>}
     {authorized && data?.price_editable && <form className={styles.newOrder} onSubmit={submit}>
       <fieldset disabled={busy}>
         <legend>Birim fiyatlar ({data.currency})</legend>

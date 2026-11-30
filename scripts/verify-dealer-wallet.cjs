@@ -282,6 +282,18 @@ async function main(){
  const openOrder=await adminOrders.create({...validBody,paymentMethod:'TRANSFER'},uuid(69),actor,dealer);
  const orderFlags=async()=>new Map((await dealerPortal.listOrders({user:{id:user}})).map(row=>[row.id,row.can_cancel]));
  assert.equal((await orderFlags()).get(openOrder.id),true);
+ const cancellationHold=uuid(7776);
+ await db.query("INSERT INTO returns(id,order_id,status) VALUES($1,$2,'APPROVED')",[cancellationHold,openOrder.id]);
+ for(const status of ['APPROVED','RECEIVED','INSPECTED']) {
+   await db.query('UPDATE returns SET status=$2 WHERE id=$1',[cancellationHold,status]);
+   assert.equal((await orderFlags()).get(openOrder.id),false,'Active approved returns must hide dealer cancellation');
+   const before=(await db.query('SELECT product_id,warehouse_id,physical_quantity,reserved_quantity FROM inventory ORDER BY product_id,warehouse_id')).rows;
+   await assert.rejects(()=>orderService.cancel(openOrder.id,actor),/Onaylı iade/);
+   assert.deepEqual((await db.query('SELECT product_id,warehouse_id,physical_quantity,reserved_quantity FROM inventory ORDER BY product_id,warehouse_id')).rows,before);
+ }
+ await db.query("UPDATE returns SET status='REJECTED' WHERE id=$1",[cancellationHold]);
+ assert.equal((await orderFlags()).get(openOrder.id),true,'Rejected returns must not retain a cancellation hold');
+ await db.query('DELETE FROM returns WHERE id=$1',[cancellationHold]);
  for(const invoiceStatus of ['PENDING_PROVIDER','ISSUED']){
    await db.query('INSERT INTO order_invoices VALUES($1,$2) ON CONFLICT(order_id) DO UPDATE SET provider_status=EXCLUDED.provider_status',[openOrder.id,invoiceStatus]);
    const stockBefore=await db.query('SELECT product_id,warehouse_id,physical_quantity,reserved_quantity FROM inventory ORDER BY product_id,warehouse_id');
@@ -366,6 +378,16 @@ async function main(){
  const initialEdit=await paymentEdit();
  const editBody={...validBody,postalCode:'',reason:'Ödeme yöntemi düzeltmesi',version:initialEdit.version,
    items:initialEdit.items.map(item=>({itemId:item.id,quantity:item.quantity,unitAmount:Number(item.unit_amount)}))};
+ const financialHold=uuid(7777);
+ await db.query("INSERT INTO returns(id,order_id,status) VALUES($1,$2,'APPROVED')",[financialHold,paymentEditOrder.id]);
+ for(const status of ['APPROVED','RECEIVED','INSPECTED']) {
+   await db.query('UPDATE returns SET status=$2 WHERE id=$1',[financialHold,status]);
+   assert.equal((await db.query(`SELECT ${orderPriceEditable} AS allowed FROM orders o WHERE o.id=$1`,[paymentEditOrder.id])).rows[0].allowed,false);
+   await assert.rejects(()=>adminOrders.update(paymentEditOrder.id,{...editBody,paymentMethod:'COD_CARD'},staffActor),/Onaylı iade/);
+   await assert.rejects(()=>adminOrders.updatePrices(paymentEditOrder.id,{reason:'Test',items:editBody.items},staffActor),/Onaylı iade/);
+   const after=await paymentEdit();assert.equal(after.row.total_amount,initialEdit.row.total_amount);assert.equal(after.row.provider,initialEdit.row.provider);assert.deepEqual(after.items,initialEdit.items);
+ }
+ await db.query('DELETE FROM returns WHERE id=$1',[financialHold]);
  await adminOrders.update(paymentEditOrder.id,{...editBody,paymentMethod:'COD_CARD'},staffActor);
  const codEdit=await paymentEdit();
  assert.equal(codEdit.row.status,'PROCESSING');

@@ -57,6 +57,7 @@ export const orderPriceEditable = `(
   AND o.sales_channel IN (${sqlValues(editableAdminChannels)})
   AND o.status IN (${sqlValues(financialEditStatuses)})
   AND (${reportOrderStatus}) <> 'REFUNDED'
+  AND NOT ${hasOpenFulfillmentReturn}
   AND EXISTS (SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id
     AND p.status='PENDING' AND p.provider IN (${sqlValues(manualPaymentProviders)}))
   AND NOT ${hasApprovedCollection}
@@ -68,6 +69,7 @@ export const canCancelOrder = `(
   AND o.sales_channel IN (${sqlValues(manualCancellationChannels)})
   AND o.status IN (${sqlValues(manualCancellationStatuses)})
   AND (${reportOrderStatus}) <> 'REFUNDED'
+  AND NOT ${hasOpenFulfillmentReturn}
   AND EXISTS (SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id AND (
     (p.provider='dealer_commission' AND p.status='SUCCEEDED') OR
     (p.provider IN (${sqlValues(manualPaymentProviders)}) AND p.status='PENDING')

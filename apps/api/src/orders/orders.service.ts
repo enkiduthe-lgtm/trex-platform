@@ -384,6 +384,13 @@ export class OrdersService {
       if(order.status==='CANCELLED') return {id,status:'CANCELLED',replayed:true};
       if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Sipariş İptal Edilemez');
       if(!manualCancellationChannels.includes(order.sales_channel)||!manualCancellationStatuses.includes(order.status)) throw new ConflictException('Bu sipariş güvenli iptal kapsamı dışında; iade akışını kullanın');
+      // Read again after acquiring the order lock: an approval may have committed
+      // while the preceding statement was waiting, without updating the order row.
+      const returnState=(await client.query<{fulfillment_hold:boolean;sales_status:string}>(`SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1`,[id])).rows[0];
+      const fulfillmentHold=returnState.fulfillment_hold;
+      order.sales_status=returnState.sales_status;
+      if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Sipariş İptal Edilemez');
+      if(fulfillmentHold) throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş iptal edilemez. Önce iade sürecini kontrol edin.');
       await client.query('SELECT id FROM checkout_sessions WHERE id=$1 FOR UPDATE',[order.checkout_id]);
       const payment=(await client.query<{id:string;status:string;provider:string}>('SELECT id,status,provider FROM payments WHERE checkout_id=$1 FOR UPDATE',[order.checkout_id])).rows[0];
       const isCommission=payment?.provider==='dealer_commission'&&payment.status==='SUCCEEDED';

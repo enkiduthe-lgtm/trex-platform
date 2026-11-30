@@ -6,7 +6,7 @@ const source=fs.readFileSync(path.join(root,'apps/admin/app/bayi-portal/page.tsx
 function extract(startText,endText){const start=source.indexOf(startText),end=source.indexOf(endText,start);assert(start>=0&&end>start);return source.slice(start,end);}
 const functions=transpile(extract('  async function refreshCreationOptions(','  async function refreshAfterAction('));
 function setup(failPath,role='DEALER'){
- const state={ready:false,loading:true,options:{products:[{id:'stale'}]},creationError:'',form:{currency:'EUR',contactEmail:'customer@example.test',recipientName:'Preserved draft'},orders:[],summary:null};
+ const state={ready:false,loading:true,historyError:'Old history failure',options:{products:[{id:'stale'}]},creationError:'',form:{currency:'EUR',contactEmail:'customer@example.test',recipientName:'Preserved draft'},orders:[],summary:null};
  const calls=[];
  const responses={'/auth/me':{user:{role,email:'dealer@example.test'}},'/dealer-portal/summary':{order_count:'2'},'/dealer-portal/creation-options?currency=EUR':{products:[{id:'fresh'}],warehouses:[{id:'warehouse'}]},'/dealer-portal/orders':[{id:'order'}],'/dealer-portal/ledger':[{id:'ledger'}],'/dealer-portal/shipments':[{id:'shipment'}],'/dealer-portal/commission-balances':[{currency:'TRY',amount:'300.00'}]};
  const box=vm.createContext({Error,form:state.form,
@@ -14,7 +14,7 @@ function setup(failPath,role='DEALER'){
   api:async route=>{calls.push(route);if(route===failPath)throw new Error('Unavailable '+route);return responses[route];},
   setReady:value=>state.ready=value,setAccountLoading:value=>state.loading=value,setOrderDetail:value=>state.detail=value,
   setEmail:value=>state.email=value,setSummary:value=>state.summary=value,setOptions:value=>state.options=value,setCreationError:value=>state.creationError=value,
-  setOrders:value=>state.orders=value,setLedger:value=>state.ledger=value,setShipments:value=>state.shipments=value,setAvailable:value=>state.available=value,
+  setOrders:value=>state.orders=value,setLedger:value=>state.ledger=value,setShipments:value=>state.shipments=value,setAvailable:value=>state.available=value,setHistoryError:value=>state.historyError=value,
   setForm:update=>{state.form=update(state.form);box.form=state.form;},setMessage:value=>state.message=value,
  });
  vm.runInContext(functions,box);return {state,calls,box,responses};
@@ -22,6 +22,7 @@ function setup(failPath,role='DEALER'){
 async function main(){
  const partial=setup('/dealer-portal/creation-options?currency=EUR');await partial.box.load();
  assert.equal(partial.state.ready,true);assert.equal(partial.state.loading,false);assert(partial.state.creationError);
+ assert.equal(partial.state.historyError,'','A complete history reload clears the stale-action warning');
  assert.equal(partial.state.options.products.length,0,'Unavailable prices must not show a stale catalog');
  assert.equal(partial.state.orders[0].id,'order');assert.equal(partial.state.available[0].amount,'300.00');
  assert.equal(partial.state.form.recipientName,'Preserved draft');assert.equal(partial.state.form.contactEmail,'customer@example.test');

@@ -9,7 +9,7 @@ import { editVersion } from './edit-version';
 import { nextOrderNumber } from './order-number';
 import { allocatePack, cents, codFee, formatCents } from './order-pricing';
 import { dealerWallet,moneyCents } from '../commissions/dealer-wallet';
-import { editableAdminChannels, financialEditStatuses, hasCommittedInvoice, manualPaymentProviders, reportOrderStatus } from './report-order-status';
+import { editableAdminChannels, financialEditStatuses, hasCommittedInvoice, hasOpenFulfillmentReturn, manualPaymentProviders, reportOrderStatus } from './report-order-status';
 
 const manualSalesChannels = ['RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','DEALER_PORTAL','MARKETPLACE'] as const;
 type ManualSalesChannel = typeof manualSalesChannels[number];
@@ -195,6 +195,9 @@ export class AdminOrderService {
         cs.discount_amount FROM orders o JOIN checkout_sessions cs ON cs.id=o.checkout_id
         WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE OF o`,[id])).rows[0];
       if(!order) throw new NotFoundException('Sipariş bulunamadı');
+      const returnState=(await client.query<{fulfillment_hold:boolean;sales_status:string}>(`SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1`,[id])).rows[0];
+      const fulfillmentHold=returnState.fulfillment_hold;
+      order.sales_status=returnState.sales_status;
       const hasInvoice=(await client.query<{locked:boolean}>(`SELECT ${hasCommittedInvoice} AS locked FROM orders o WHERE o.id=$1`,[id])).rows[0].locked;
       if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Sipariş Düzenlenemez');
       if(!editableAdminChannels.includes(order.sales_channel)||order.status==='CANCELLED') throw new ConflictException('İptal edilmemiş yönetici siparişleri düzenlenebilir');
@@ -212,12 +215,14 @@ export class AdminOrderService {
       const changes=lines.map(line=>({...line,next:dto.items.find(item=>item.itemId===line.id)!}));
       const financialChanged=changes.some(line=>line.quantity!==line.next.quantity||line.unit_amount!==line.next.unitAmount.toFixed(2));
       const priceChanged=changes.some(line=>line.unit_amount!==line.next.unitAmount.toFixed(2));
+      if(fulfillmentHold&&financialChanged) throw new ConflictException('Onaylı iade sürecinde ürün adetleri ve fiyatları değiştirilemez. Müşteri ve teslimat bilgileri düzeltilebilir.');
       if(priceChanged&&actor.role!=='SUPER_ADMIN') throw new ForbiddenException('Sipariş birim fiyatını yalnız ana yönetici değiştirebilir');
       const financialEditable=financialEditStatuses.includes(order.status)&&payments[0].status==='PENDING'&&manualPaymentProviders.includes(payments[0].provider)&&!collected&&!packing&&!hasInvoice&&picks.every(pick=>pick.status==='OPEN');
       if(financialChanged&&!financialEditable) throw new ConflictException('Fatura, tahsilat veya depo işlemi başlamış siparişte yalnız müşteri ve teslimat bilgileri düzeltilebilir');
       const providerByMethod={TRANSFER:'bank_transfer',HAND_CASH:'cash',COD_CARD:'cash_on_delivery_card',COD_CASH:'cash_on_delivery_cash'} as const;
       const requestedProvider=dto.paymentMethod?providerByMethod[dto.paymentMethod]:undefined;
       const paymentChanged=Boolean(requestedProvider&&requestedProvider!==payments[0].provider);
+      if(fulfillmentHold&&paymentChanged) throw new ConflictException('Onaylı iade sürecinde ödeme yöntemi değiştirilemez. Müşteri ve teslimat bilgileri düzeltilebilir.');
       if((financialChanged||paymentChanged)&&moneyCents(order.discount_amount??'0')>0n) throw new ConflictException('Kuponlu siparişte yalnızca müşteri ve teslimat bilgileri düzenlenebilir.');
       if(paymentChanged&&!financialEditable) throw new ConflictException('Fatura, tahsilat veya depo işlemi başlamış siparişte ödeme yöntemi değiştirilemez');
       if(paymentChanged&&requestedProvider?.startsWith('cash_on_delivery')&&order.currency!=='TRY') throw new BadRequestException('Kapıda ödeme yalnız TL olabilir');
@@ -287,6 +292,10 @@ export class AdminOrderService {
         cs.discount_amount FROM orders o JOIN checkout_sessions cs ON cs.id=o.checkout_id
         WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE OF o`,[id])).rows[0];
       if(!order) throw new NotFoundException('Sipariş bulunamadı');
+      const returnState=(await client.query<{fulfillment_hold:boolean;sales_status:string}>(`SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1`,[id])).rows[0];
+      const fulfillmentHold=returnState.fulfillment_hold;
+      order.sales_status=returnState.sales_status;
+      if(fulfillmentHold) throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş fiyatları değiştirilemez.');
       const hasInvoice=(await client.query<{locked:boolean}>(`SELECT ${hasCommittedInvoice} AS locked FROM orders o WHERE o.id=$1`,[id])).rows[0].locked;
       if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Siparişin Fiyatı Değiştirilemez');
       if(hasInvoice) throw new ConflictException('Paraşüt gönderimi başlayan siparişin fiyatı değiştirilemez');

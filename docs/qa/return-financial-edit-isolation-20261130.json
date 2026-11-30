@@ -1,0 +1,27 @@
+{
+  "scope": "Order cancellation and financial edits during approved returns; route-safe director/manager edit forms; stale dealer-history recovery",
+  "changes": [
+    "Shared can_cancel and price_editable flags exclude approved, received and inspected returns",
+    "Server cancellation and both financial editors re-read active-return and derived refund status after acquiring the order lock, rather than trusting the earlier statement snapshot",
+    "Quantity, unit-price and payment-method changes are blocked while an approved return is open; same-order customer/delivery corrections remain supported",
+    "Director/manager edit forms bind loaded data and save outcomes to the current order and permission context; late reads or writes cannot restore or redirect another order",
+    "Same-order failed edits retain entered values for an explicit retry",
+    "Dealer cancellation is disabled after a failed history read, with a read-only reload action; a complete reload clears the stale-history warning"
+  ],
+  "snapshot_reasoning_source": "https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED",
+  "validation": {
+    "api_unit": "5 suites, 48 tests passed, including a stale unlocked projection followed by a fresh approved or fully refunded return state",
+    "api_build": "passed",
+    "panel_types": "passed after the final edit-form fixes",
+    "dealer_wallet_sql": "passed: approved/received/inspected return cancellation and price guards, rejected-return release, unchanged stock/payment amounts, existing wallet/refund checks retained",
+    "order_edit_route_handlers": "passed: route transition before effects, failed and mismatched reads, late responses, overlapping old/new writes, same-order retry, role/permission loss and disposal",
+    "dealer_history_handlers": "passed: coalesced polling, preserved state after stale responses, blocked cancellation on stale data, eligible explicit cancellation",
+    "dealer_loading": "passed: full reload clears history warning while preserving the recipient draft"
+  },
+  "limitations": [
+    "Post-lock snapshot behavior is tested using controlled query responses; the isolated SQL harness does not reproduce a multi-connection PostgreSQL race",
+    "Full production panel build and browser visual review remain pending for these new changes"
+  ],
+  "live_environment_modified": false,
+  "deployed": false
+}

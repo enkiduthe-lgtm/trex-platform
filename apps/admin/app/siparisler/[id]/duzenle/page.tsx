@@ -9,7 +9,9 @@ import { api } from '../../../lib/api';
 import styles from '../../orders.module.css';
 
 type Detail = {
+  id: string;
   archived_at?: string | null;
+  fulfillment_hold?: boolean;
   discount_amount?: string;
   order_number: string;
   currency: string;
@@ -26,33 +28,46 @@ type Detail = {
 const methodFromProvider: Record<string, string> = {
   bank_transfer: 'TRANSFER', cash: 'HAND_CASH', cash_on_delivery_card: 'COD_CARD', cash_on_delivery_cash: 'COD_CASH',
 };
+const emptyForm = { recipientName: '', contactEmail: '', phone: '', city: '', district: '', addressLine: '', postalCode: '', paymentMethod: 'TRANSFER', reason: '' };
 
 export default function EditOrder() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const lock = useRef(false);
-  const [data, setData] = useState<Detail | null>(null);
+  const [record, setRecord] = useState<{routeId:string;value:Detail} | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const { permissions, role, loading: accessLoading, error: accessError } = useOrderPermissions();
-  const [form, setForm] = useState({ recipientName: '', contactEmail: '', phone: '', city: '', district: '', addressLine: '', postalCode: '', paymentMethod: 'TRANSFER', reason: '' });
+  const authorized = !accessLoading && !accessError && permissions.edit;
+  const context = useRef({id,role,authorized}); context.current={id,role,authorized};
+  const loadSequence = useRef(0), writeSequence = useRef(0);
+  const data = authorized && record?.routeId === id ? record.value : null;
+  const [form, setForm] = useState(emptyForm);
   const [items, setItems] = useState<{ itemId: string; quantity: string; unitAmount: string }[]>([]);
 
   useEffect(() => {
     let active = true;
+    const ticket = ++loadSequence.current, requestedId=id, requestedRole=role;
+    writeSequence.current++;lock.current=false;
+    setRecord(null);setMessage('');setBusy(false);setForm(emptyForm);setItems([]);
+    const current=()=>active&&ticket===loadSequence.current&&context.current.id===requestedId&&context.current.role===requestedRole&&context.current.authorized;
+    if (!authorized) return () => { active=false;loadSequence.current++;writeSequence.current++; };
     api<Detail>(`/admin/orders/${id}`).then(value => {
-      if (!active) return;
+      if (!current()) return;
+      if (value.id?.toLowerCase() !== requestedId.toLowerCase()) throw new Error('Sipariş yanıtı seçilen kayıtla eşleşmiyor. Sayfayı yeniden açın.');
       if (!value.address) throw new Error('Sipariş adresi eksik');
-      setData(value);
+      setRecord({routeId:requestedId,value});
       setForm({ recipientName: value.address.recipient_name, contactEmail: value.contact_email ?? value.customer_email ?? '', phone: value.address.phone, city: value.address.city, district: value.address.district, addressLine: value.address.address_line, postalCode: value.address.postal_code ?? '', paymentMethod: methodFromProvider[value.payments[0]?.provider] ?? 'TRANSFER', reason: '' });
       setItems(value.items.map(item => ({ itemId: item.id, quantity: String(item.quantity), unitAmount: item.unit_amount })));
-    }).catch(error => { if (active) setMessage(error instanceof Error ? error.message : 'Sipariş yüklenemedi'); });
-    return () => { active = false; };
-  }, [id]);
+    }).catch(error => { if (current()) setMessage(error instanceof Error ? error.message : 'Sipariş yüklenemedi'); });
+    return () => { active = false;loadSequence.current++;writeSequence.current++; };
+  }, [id, authorized, role]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!permissions.edit || accessLoading || lock.current || !data || data.archived_at) return;
+    if (!authorized || lock.current || !data || data.archived_at || context.current.id!==id || context.current.role!==role || !context.current.authorized) return;
+    const ticket=++writeSequence.current, loadTicket=loadSequence.current, requestedId=id, requestedRole=role;
+    const current=()=>ticket===writeSequence.current&&loadTicket===loadSequence.current&&context.current.id===requestedId&&context.current.role===requestedRole&&context.current.authorized;
     lock.current = true; setBusy(true); setMessage('');
     try {
       await api(`/admin/orders/${id}`, { method: 'PATCH', body: JSON.stringify({
@@ -61,9 +76,9 @@ export default function EditOrder() {
         version: data.edit_version,
         items: items.map(item => ({ ...item, quantity: Number(item.quantity), unitAmount: Number(item.unitAmount) })),
       }) });
-      router.push(`/siparisler/${id}`);
+      if(current())router.push(`/siparisler/${requestedId}`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Sipariş kaydedilemedi'); lock.current = false; setBusy(false);
+      if(current()){setMessage(error instanceof Error ? error.message : 'Sipariş kaydedilemedi'); lock.current = false; setBusy(false);}
     }
   }
 
@@ -76,8 +91,9 @@ export default function EditOrder() {
   return <main><AdminNav /><section className={styles.page}>{accessLoading ? <p role="status">İşlem Yetkileri Kontrol Ediliyor…</p> : (accessError || !permissions.edit) && <p role="alert">{accessError || 'Sipariş Düzenleme Yetkiniz Yok.'}</p>}
     <Link href={`/siparisler/${id}`}>← Sipariş detayı</Link><h1>Siparişi düzenle {data?.order_number}</h1>
     <p className={styles.notice}>Yönetici; müşteri, teslimat, adet ve ödeme yöntemini düzenleyebilir. Birim fiyatı yalnız ana yönetici değiştirir. Tahsilat, paketleme veya kargo başladıysa ödeme ve ürün bilgileri korunur.</p>
-    {message && <p role="alert">{message}</p>}{!data && !message && <p>Yükleniyor…</p>}
+    {message && <p role="alert">{message}</p>}{authorized && !data && !message && <p>Yükleniyor…</p>}
     {data?.archived_at && <p className={styles.notice}>Arşivlenen siparişi düzenlemek için önce sipariş listesine geri alın.</p>}
+    {data?.fulfillment_hold && <p className={styles.notice}>Onaylı iade sürecinde ürün, ödeme ve fiyat bilgileri korunur. Müşteri ve teslimat bilgilerini düzeltebilirsiniz.</p>}
     {data && !data.archived_at && <form className={styles.newOrder} onSubmit={submit}>
       <fieldset disabled={accessLoading || !permissions.edit || busy}><legend>Müşteri ve teslimat</legend><div className={styles.formGrid}>
         <label>Ad soyad<input required maxLength={160} value={form.recipientName} onChange={e => setForm({ ...form, recipientName: e.target.value })} /></label>

@@ -31,6 +31,15 @@ async function main(){
  assert.equal(app.events.size,0);assert.equal(app.documentEvents.size,0);app.tick();assert.equal(app.requests.length,6,'Disposed timers cannot start new reads');
  const failed=setup();await failed.box.action(async()=>{});failed.requests[0].reject(new Error('Old error'));failed.requests[1].resolve([]);await flush();
  assert.equal(failed.state.error,'','Old read failures must not warn after a newer action');failed.cleanup();
+ for(const options of [{ready:false},{historyError:'Offline'},{can_cancel:false}]) {
+   let calls=0;
+   const cancel=vm.createContext({ready:true,historyError:'',cancelCandidate:{id:'order',order_number:'TEST'},orders:[{id:'order',can_cancel:options.can_cancel??true}],...options,action:async work=>{calls++;await work();},api:async()=>{throw Error('Unexpected cancellation');}});
+   vm.runInContext(transpile(extract('  async function confirmCancellation()','  function useOrderDelivery(')),cancel);
+   await cancel.confirmCancellation();assert.equal(calls,0,'Unverified or no-longer-eligible rows must not submit cancellation');
+ }
+ const sends=[];const cancel=vm.createContext({ready:true,historyError:'',cancelCandidate:{id:'order',order_number:'TEST'},orders:[{id:'order',can_cancel:true}],action:async work=>work(),api:async(path,init)=>sends.push({path,init}),setCancelCandidate(){},refreshAfterAction:async()=>{}});
+ vm.runInContext(transpile(extract('  async function confirmCancellation()','  function useOrderDelivery(')),cancel);
+ await cancel.confirmCancellation();assert.equal(sends.length,1);assert.equal(sends[0].init.method,'POST');
  console.log('Dealer history refresh passed: action/read race, stale failure, current shipment status, hidden tabs, coalescing and disposal.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
