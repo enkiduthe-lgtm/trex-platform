@@ -1,0 +1,34 @@
+{
+  "scope": "Dealer wallet freshness and director/manager payout actions",
+  "changes": [
+    "Dealer financial responses are checked before display: monetary strings, dates, currencies, movement types, request statuses and list structure",
+    "Failed balance refreshes preserve the labelled previous snapshot and draft, while blocking new payout intents and Excel export",
+    "Unknown payout outcomes retain the same persisted intent key and amount; an existing intent can be checked against a temporarily stale snapshot",
+    "Successful payout acknowledgements survive failed follow-up reads without automatically repeating the write",
+    "Dealer wallet exports and cached handlers respect the current data/view; disposed callbacks cannot change parent state or clear an intent needed on reopening",
+    "Director and manager payout actions validate the current role/profile, row stage, payment cycle, selected active currency-matching account, bank reference and return-fee selection",
+    "Malformed manager profiles fail closed; explicit manager approval/create grants and existing Finance payment-recording permissions remain usable",
+    "Administrative write failures trigger only a fresh read, and confirmed writes keep their receipt if refresh fails",
+    "Write-error dialogs can be scoped to an internal tab lifetime without aborting the request or changing its body, even through token renewal"
+  ],
+  "validation": {
+    "dealer_wallet_workspace": "passed",
+    "dealer_wallet_refresh": "passed",
+    "dealer_payout_retry": "passed",
+    "dealer_payout_administration": "passed",
+    "dealer_portal_loading": "passed",
+    "feedback_navigation_and_internal_tabs": "passed",
+    "api_session_races": "passed",
+    "api_errors": "passed",
+    "panel_types": "passed: tsc --noEmit --incremental false",
+    "diff_whitespace": "passed"
+  },
+  "limitations": [
+    "Production build and browser visual review remain required before release",
+    "Pending payout intent persistence across a full browser reload is outside this batch; internal tab changes and reopening are covered",
+    "The backend remains authoritative for balances, authorization, payment day and financial writes"
+  ],
+  "new_changes_deployed": false,
+  "live_environment_modified": false,
+  "real_payouts_or_deductions": false
+}

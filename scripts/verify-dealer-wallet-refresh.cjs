@@ -7,6 +7,8 @@ const ts=require(path.join(root,'node_modules/typescript'));
 const transpile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 const controls={exports:{}};
 vm.runInNewContext(transpile(fs.readFileSync(path.join(root,'apps/admin/app/lib/async-controls.ts'),'utf8')),controls);
+const dataHelper={exports:{}};vm.runInNewContext(transpile(fs.readFileSync(path.join(root,'apps/admin/app/lib/dealer-wallet-data.ts'),'utf8')),dataHelper);
+const snapshot=available=>({balance:{available,eligible:available},requests:[],deductions:[],earnings:[],sales:[],spends:[]});
 const source=fs.readFileSync(path.join(root,'apps/admin/app/bayi-portal/wallet-panel.tsx'),'utf8');
 const start=source.indexOf(' async function load(');
 const end=source.indexOf(' async function refresh(',start);
@@ -15,7 +17,7 @@ async function main(){
   const state={data:null,loading:false};
   const requests=[];
   const context={
-    alive:{current:true},gate:{current:controls.exports.createRequestGate()},fetching:{current:null},
+    alive:{current:true},gate:{current:controls.exports.createRequestGate()},fetching:{current:null},verifiedRef:{current:false},setVerified(){},validateDealerWallet:dataHelper.exports.validateDealerWallet,
     setLoading:value=>state.loading=value,setData:value=>state.data=value,
     setRefreshWarning:()=>{},setUpdatedAt:()=>{},
     api:()=>new Promise((resolve,reject)=>requests.push({resolve,reject})),
@@ -26,9 +28,9 @@ async function main(){
   assert.equal(requests.length,1,'Overlapping refreshes must share the active read');
   context.gate.current.invalidate();
   const second=context.load();
-  requests[1].resolve({balance:{available:'200.00'}});
+  requests[1].resolve(snapshot('200.00'));
   await second;
-  requests[0].resolve({balance:{available:'100.00'}});
+  requests[0].resolve(snapshot('100.00'));
   await first;
   assert.equal(state.data.balance.available,'200.00','A stale read must not overwrite the new balance');
   assert.equal(state.loading,false);
@@ -43,7 +45,7 @@ async function main(){
   const closed=context.load();
   context.alive.current=false;
   context.gate.current.invalidate();
-  requests[4].resolve({balance:{available:'999.00'}});
+  requests[4].resolve(snapshot('999.00'));
   await closed;
   assert.equal(state.data,null,'An unmounted panel ignores a late response');
   await context.load();

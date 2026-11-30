@@ -71,7 +71,13 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
   return performApi<T>(path, init, retried, capturePanelFeedbackScope());
 }
 
-async function performApi<T>(path: string, init: RequestInit, retried: boolean, feedbackScope: PanelFeedbackScope | null): Promise<T> {
+// Internal tabs can unmount without changing the URL. Keep their late write
+// failures out of the next workspace while still returning the request outcome.
+export async function apiInView<T>(isCurrent: () => boolean, path: string, init: RequestInit = {}): Promise<T> {
+  return performApi<T>(path, init, false, capturePanelFeedbackScope(), isCurrent);
+}
+
+async function performApi<T>(path: string, init: RequestInit, retried: boolean, feedbackScope: PanelFeedbackScope | null, isFeedbackCurrent: () => boolean = () => true): Promise<T> {
   const changesData = !['GET', 'HEAD', 'OPTIONS'].includes((init.method ?? 'GET').toUpperCase());
   const generation=sessionGeneration;
   const token = getToken();
@@ -91,17 +97,17 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
     credentials: 'include',
     cache: 'no-store',
     headers: { ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
-  });}catch(error){assertSession();if(changesData)notifyPanelError('Sunucuya ulaşılamadı. İşlemin kaydedilip kaydedilmediğini kontrol etmeden tekrar göndermeyin.',undefined,feedbackScope);throw error;}
+  });}catch(error){assertSession();if(changesData&&isFeedbackCurrent())notifyPanelError('Sunucuya ulaşılamadı. İşlemin kaydedilip kaydedilmediğini kontrol etmeden tekrar göndermeyin.',undefined,feedbackScope);throw error;}
   assertSession();
   // Access tokens are intentionally short-lived. Renew once through the secure
   // refresh-cookie flow so an active panel session does not appear empty.
   if(response.status===401&&getToken()!==token){
-    if(!retried&&getToken())return performApi<T>(path,init,true,feedbackScope);
+    if(!retried&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent);
     throw new SessionChangedError();
   }
   if(response.status===401&&!retried&&!['/auth/refresh','/auth/login'].includes(path)){
     const refreshed=await refreshAccessToken();assertSession();
-    if(refreshed||getToken()!==token&&getToken())return performApi<T>(path,init,true,feedbackScope);
+    if(refreshed||getToken()!==token&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent);
   }
   if (response.status === 401 && !['/auth/login','/auth/refresh','/auth/logout'].includes(path)) {
     clearToken();
@@ -113,7 +119,7 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
     if(failureGeneration!==sessionGeneration)throw new SessionChangedError();
     const message=Array.isArray(body?.message)?body.message.join(' · '):body?.message;
     const explanation=String(message??`İşlem tamamlanamadı (${response.status})`);
-    if(changesData)notifyPanelError(explanation,response.status,feedbackScope);
+    if(changesData&&isFeedbackCurrent())notifyPanelError(explanation,response.status,feedbackScope);
     throw new ApiError(explanation,response.status);
   }
   let result:unknown;
