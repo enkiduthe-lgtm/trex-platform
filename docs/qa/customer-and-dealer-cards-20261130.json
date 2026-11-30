@@ -1,0 +1,32 @@
+{
+  "scope": "Customer cards and director/manager dealer details",
+  "changes": [
+    "Dealer details are keyed by route and retry revision, hiding old company and bank data before navigation effects run",
+    "Dealer responses must match the requested dealer and include valid financial sections, currencies, balances and refund amounts",
+    "Linked customer cards hide the previous customer immediately; late detail reads and write acknowledgements cannot replace a newer customer",
+    "Customer list and detail readiness independently guard writes; failed reads retain an explicit recovery action instead of presenting empty totals as zero",
+    "Customer create, edit and tag-delete controls follow the existing backend CUSTOMERS capabilities and the current verified permission snapshot",
+    "Card refreshes preserve unrelated note, loyalty and request drafts; only the submitted form clears after a confirmed save",
+    "Successful write confirmations survive subsequent read failures; uncertain card/tag writes reread current records without automatically repeating the write",
+    "Customer/date report locks belong to their request, so an old completion cannot unlock or download a newer customer report",
+    "Customer and dealer card tests are included in the local panel regression runner"
+  ],
+  "validation": {
+    "customer_card_workspace": "passed: actual component using synthetic list/card reads, notes, points/request drafts, role changes, tag creation/deletion, query navigation, export races and disposal",
+    "dealer_card_route": "passed: actual component using synthetic identity mismatches, route/retry changes, malformed financial data and disposed requests",
+    "manager_order_workspace": "passed: downstream capabilities regression",
+    "order_permission_refresh": "passed",
+    "customer_sales": "passed: local database checks for full/partial refunds, archived orders, separated currencies and customer isolation",
+    "feedback_navigation": "passed",
+    "panel_types": "passed: tsc --noEmit --incremental false",
+    "diff_whitespace": "passed"
+  },
+  "limitations": [
+    "Full production build and browser visual review remain required before release",
+    "Unknown write outcomes are not automatically retried; the user must inspect refreshed records before choosing to resend",
+    "Existing backend permissions remain authoritative; this change does not grant additional access",
+    "No real customer notes, points, tags, orders, bank accounts or carrier records were modified"
+  ],
+  "new_changes_deployed": false,
+  "live_environment_modified": false
+}

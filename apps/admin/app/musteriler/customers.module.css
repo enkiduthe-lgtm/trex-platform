@@ -7,3 +7,6 @@
   color: #5f5165;
   font-size: 11px;
 }
+.errorNotice{margin:0 0 14px;padding:14px 16px;border:1px solid #dda3aa;border-left:4px solid #b92d40;border-radius:8px;background:#fff1f2;color:#872637;line-height:1.6;overflow-wrap:anywhere}
+.errorNotice p{margin:0 0 10px}
+.errorNotice button{min-height:36px;padding:7px 14px;border:1px solid #c47c88;border-radius:6px;background:#fff;color:#872637;font:inherit;cursor:pointer}

@@ -35,6 +35,8 @@ const checks=[
  ['order-detail-permissions','verify-order-detail-permission-loading.cjs'],
  ['order-edit-route-isolation','verify-order-edit-route-isolation.cjs'],
  ['manager-order-workspace','verify-manager-order-workspace.cjs'],
+ ['customer-card-workspace','verify-customer-card-workspace.cjs'],
+ ['dealer-card-route','verify-dealer-card-route.cjs'],
  ['manager-order-recovery','verify-manager-order-recovery.cjs'],
  ['order-permission-refresh','verify-order-permission-refresh.cjs'],
  ['dealer-history-recovery','verify-dealer-history-refresh.cjs'],
