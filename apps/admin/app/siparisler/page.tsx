@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useSearchParams } from "next/navigation";
 import { AdminNav } from "../components/admin-nav";
-import { api } from "../lib/api";
+import { api, apiInView } from "../lib/api";
 import { useOrderPermissions } from '../lib/use-order-permissions';
 import { orderQueueStatus, nextPreparationAction, needsTransferMatching } from "../lib/order-queue";
 import { paymentLabel } from "../lib/payment-label";
@@ -108,7 +108,7 @@ function OrderIcon({ name }: { name: "eye" | "edit" | "print" | "barcode" | "tra
 
 function OrdersContent() {
   const searchParams = useSearchParams();
-  const {permissions,role,error:permissionsError,refresh:refreshPermissions}=useOrderPermissions();
+  const {permissions,role,checking:permissionsChecking,accessRef,error:permissionsError,refresh:refreshPermissions}=useOrderPermissions();
   const isDirector=role==='SUPER_ADMIN';
   const {
     create: canCreate, edit: canEdit, prepare: canPrepare, ship: canShip, viewDealer: canViewDealer,
@@ -117,13 +117,14 @@ function OrdersContent() {
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [syncingTracking,setSyncingTracking]=useState(false);
   const actionLock = useRef(false);
+  const alive=useRef(false),lifetime=useRef(0);
   const [orders, setOrders] = useState<Order[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [listFailed, setListFailed] = useState(false);
   const [listError,setListError]=useState('');
   const [hasOlder,setHasOlder]=useState(false);
   const [loadingOlder,setLoadingOlder]=useState(false);
-  const olderLock=useRef(false);
+  const olderLock=useRef<{generation:number;url:string}|null>(null);
   const listGeneration=useRef(0);
   const listRequestRunning=useRef(false);
   const [orderNotes, setOrderNotes] = useState<Record<string, string>>({});
@@ -160,22 +161,44 @@ function OrdersContent() {
   const countGeneration = useRef(0);
   currentUrl.current = listUrl;
   const validDates = !dateFrom || !dateTo || dateFrom <= dateTo;
+  const view={listUrl,loadedUrl,listLoading,listFailed,validDates,orders,selected,orderNotes};
+  const currentView=useRef(view);currentView.current=view;
+  const actionsDisabled=pendingAction!==null||syncingTracking||listLoading||listFailed||loadedUrl!==listUrl||permissionsChecking||!!permissionsError||!validDates;
+  function currentOrder(id:string){
+    const current=currentView.current;
+    if(!alive.current||!accessRef.current.ready||listRequestRunning.current||olderLock.current||current.listLoading||current.listFailed||!current.validDates||current.loadedUrl!==current.listUrl)return null;
+    return current.orders.find(order=>order.id===id)??null;
+  }
+  function invalidateReads(){listGeneration.current++;countGeneration.current++;listRequestRunning.current=false;}
+  function canReadOrders(){const access=accessRef.current;return access.ready&&(access.permissions.viewOrders||['SUPER_ADMIN','FINANCE','WAREHOUSE'].includes(access.role));}
+  function currentOperation(id:string,stage:'prepare'|'pack'|'ship'|'verify'){
+    const order=currentOrder(id),access=accessRef.current.permissions;
+    if(!order)return null;
+    if(stage==='verify')return access.verify&&order.shipping_provider==='aras'&&order.shipment_status?order:null;
+    return nextPreparationAction(order)===stage&&(stage==='ship'?access.ship:access.prepare)?order:null;
+  }
   const load = (url = currentUrl.current, refreshCounts = true, background = false) => {
+    if(!alive.current||url!==currentUrl.current)return Promise.resolve(false);
     if(background&&listRequestRunning.current)return Promise.resolve(false);
+    const epoch=lifetime.current;
     const generation = ++listGeneration.current;
     listRequestRunning.current=true;
-    if(!background)setListLoading(true);
+    olderLock.current=null;setLoadingOlder(false);setListLoading(true);
     if (refreshCounts) {
       countGeneration.current = generation;
       void api<{stage:string;count:number}[]>('/admin/orders/queue-counts')
         .then(rows => {
-          if (generation === countGeneration.current) setStageCounts(Object.fromEntries(rows.map(row => [row.stage,row.count])));
+          if (alive.current&&epoch===lifetime.current&&generation === countGeneration.current) {
+            if(!Array.isArray(rows)||rows.some(row=>!row||typeof row.stage!=='string'||!Number.isInteger(row.count)||row.count<0))throw new Error('Sipariş adetleri doğrulanamadı.');
+            setStageCounts(Object.fromEntries(rows.map(row => [row.stage,row.count])));
+          }
         })
-        .catch(() => { if (generation === countGeneration.current) setStageCounts(null); });
+        .catch(() => { if (alive.current&&epoch===lifetime.current&&generation === countGeneration.current) setStageCounts(null); });
     }
     return api<Order[]>(url)
       .then((loadedOrders) => {
-        if (generation !== listGeneration.current || url !== currentUrl.current) return false;
+        if (!alive.current||epoch!==lifetime.current||generation !== listGeneration.current || url !== currentUrl.current) return false;
+        if(!Array.isArray(loadedOrders)||loadedOrders.some(order=>!order||typeof order.id!=='string'||!order.id))throw new Error('Sipariş listesi doğrulanamadı. Yeniden yükleyin.');
         setListFailed(false);
         setListError('');
         setLoadedUrl(url);
@@ -186,18 +209,22 @@ function OrdersContent() {
         return true;
       })
       .catch((e) => {
-        if (generation === listGeneration.current && url === currentUrl.current) {
+        if (alive.current&&epoch===lifetime.current&&generation === listGeneration.current && url === currentUrl.current) {
           setOrders([]); setSelected([]); setHasOlder(false); setLoadedUrl(null); setListFailed(true);
           setListError(e instanceof Error ? e.message : "Siparişler yüklenemedi");
         }
         return false;
       }).finally(() => {
-        if (generation === listGeneration.current) {
+        if (alive.current&&epoch===lifetime.current&&generation === listGeneration.current) {
           listRequestRunning.current=false;
           setListLoading(false);
         }
       });
   };
+  useEffect(()=>{
+    alive.current=true;
+    return()=>{alive.current=false;lifetime.current++;invalidateReads();olderLock.current=null;};
+  },[]);
   useEffect(() => {
     if (!validDates) return;
     const timer = window.setTimeout(() => void load(listUrl,countGeneration.current === 0), 250);
@@ -205,8 +232,8 @@ function OrdersContent() {
   }, [listUrl,validDates]);
   useEffect(()=>{
     const refresh=()=>{
-      if(document.visibilityState!=='visible'||listLoading||loadingOlder||orders.length>100||
-        actionLock.current||noteLocks.current.size||!validDates||loadedUrl!==currentUrl.current&&!listFailed)return;
+      if(!alive.current||document.visibilityState!=='visible'||listLoading||loadingOlder||olderLock.current||orders.length>100||
+        actionLock.current||exportLock.current||noteLocks.current.size||!validDates||loadedUrl!==currentUrl.current&&!listFailed)return;
       void load(currentUrl.current,true,true);
     };
     const timer=window.setInterval(refresh,30_000);
@@ -219,30 +246,38 @@ function OrdersContent() {
     };
   },[listLoading,loadingOlder,orders.length,loadedUrl,validDates,listFailed]);
   async function syncTracking() {
-    if(actionLock.current)return;
+    if(!alive.current||!accessRef.current.ready||accessRef.current.role!=='SUPER_ADMIN'||actionLock.current)return;
+    const epoch=lifetime.current;
+    const active=()=>alive.current&&epoch===lifetime.current;
+    invalidateReads();
     actionLock.current=true;setSyncingTracking(true);
     try {
-      const result=await api<{configured?:boolean;busy?:boolean;checked:number;updated:number;failed:number}>('/admin/orders/shipping/sync',{method:'POST'});
+      const result=await apiInView<{configured?:boolean;busy?:boolean;checked:number;updated:number;failed:number}>(active,'/admin/orders/shipping/sync',{method:'POST'});
+      if(!active())return;
       if(result.busy)setMessage('Aras takip kontrolü sürüyor. Tamamlanan sonuçlar listede otomatik yenilenir.');
       else if(result.configured===false)setMessage('Aras takip sorgulama ayarları eksik. Müdür kargo ayarlarını kontrol etmeli.');
       else setMessage(`${result.checked} gönderi sorgulandı. ${result.updated} gönderinin takip bilgisi güncellendi. ${result.failed} sorgu tamamlanamadı.`);
-      await load();
+      await load(currentUrl.current);
     } catch(error) {
-      setMessage(error instanceof Error?error.message:'Aras takip kontrolü tamamlanamadı.');
-    } finally {actionLock.current=false;setSyncingTracking(false);}
+      if(active())setMessage(error instanceof Error?error.message:'Aras takip kontrolü tamamlanamadı.');
+    } finally {actionLock.current=false;if(active())setSyncingTracking(false);}
   }
   async function loadOlder() {
-    if(olderLock.current || listLoading || loadedUrl !== listUrl || !orders.length)return;
-    olderLock.current=true;setLoadingOlder(true);
+    const current=currentView.current;
+    if(!alive.current||!accessRef.current.ready||olderLock.current||listRequestRunning.current||current.orders!==orders||current.listLoading||current.listFailed||!current.validDates||loadedUrl!==listUrl||listUrl!==currentUrl.current||!orders.length)return;
     const generation=listGeneration.current;
+    const epoch=lifetime.current,token={generation,url:listUrl};
+    olderLock.current=token;setLoadingOlder(true);
+    const active=()=>alive.current&&epoch===lifetime.current&&generation===listGeneration.current&&listUrl===currentUrl.current;
     try {
       const rows=await api<Order[]>(ordersUrl(statusFilter,orders[orders.length-1].id));
-      if(generation !== listGeneration.current || listUrl !== currentUrl.current)return;
+      if(!active())return;
+      if(!Array.isArray(rows)||rows.some(order=>!order||typeof order.id!=='string'||!order.id))throw new Error('Geçmiş siparişler doğrulanamadı.');
       setOrders(current=>{const ids=new Set(current.map(order=>order.id));return [...current,...rows.filter(order=>!ids.has(order.id))];});
       setOrderNotes(current=>mergeOrderNotes(current,rows,dirtyNotes.current));
       setHasOlder(rows.length===100);
-    }catch(e){if(generation === listGeneration.current && listUrl === currentUrl.current)setMessage(e instanceof Error?e.message:'Eski Siparişler Yüklenemedi');}
-    finally{olderLock.current=false;setLoadingOlder(false);}
+    }catch(e){if(active())setMessage(e instanceof Error?e.message:'Eski Siparişler Yüklenemedi');}
+    finally{if(olderLock.current===token){olderLock.current=null;if(alive.current&&epoch===lifetime.current)setLoadingOlder(false);}}
   }
   const visible = loadedUrl === listUrl && validDates ? orders : [];
   useEffect(() => { setSelected([]); }, [query, statusFilter, dateFrom, dateTo]);
@@ -251,88 +286,105 @@ function OrdersContent() {
       items.includes(id) ? items.filter((item) => item !== id) : [...items, id],
     );
   async function cancelOrder(order: Order) {
-    if (
-      actionLock.current ||
-      !window.confirm(
-        `${order.order_number} numaralı siparişi iptal edip ayrılan stoğu serbest bırakmak istiyor musun? Tahsil edilmiş veya paketlenmiş siparişler iptal edilmez.`,
-      )
-    )
-      return;
+    const target=currentOrder(order.id);
+    if(actionLock.current||!accessRef.current.permissions.edit||!target?.can_cancel)return;
+    if(!window.confirm(`${target.order_number} numaralı siparişi iptal edip ayrılan stoğu serbest bırakmak istiyor musun? Tahsil edilmiş veya paketlenmiş siparişler iptal edilmez.`))return;
+    if(!accessRef.current.permissions.edit||!currentOrder(target.id)?.can_cancel)return;
+    const epoch=lifetime.current,url=currentUrl.current;
+    const active=()=>alive.current&&epoch===lifetime.current&&url===currentUrl.current;
+    invalidateReads();
     actionLock.current = true;
     setPendingAction(order.id);
     setMessage("");
     try {
-      await api(`/admin/orders/${order.id}/cancel`, { method: "POST" });
-      setMessage(
-        `${order.order_number} iptal edildi; ayrılan stok serbest bırakıldı.`,
-      );
+      await apiInView(active,`/admin/orders/${target.id}/cancel`, { method: "POST" });
+      if(!active())return;
       setSelected((current) => current.filter((id) => id !== order.id));
-      await load();
+      const loaded=await load(url);
+      if(active())setMessage(`${target.order_number} iptal edildi; ayrılan stok serbest bırakıldı.${loaded?'':' Güncel liste alınamadı. Listeyi tekrar yükleyin; iptali yeniden göndermeyin.'}`);
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : "Sipariş iptal edilemedi",
-      );
+      if(active()){await load(url);if(active())setMessage(error instanceof Error ? error.message : 'Sipariş iptal edilemedi. Güncel listeyi kontrol edin.');}
     } finally {
       actionLock.current = false;
-      setPendingAction(null);
+      if(alive.current&&epoch===lifetime.current)setPendingAction(null);
     }
   }
   async function prepareOrder(order: Order, stage: 'prepare' | 'pack' | 'ship' | 'verify' = 'prepare') {
-    if (actionLock.current) return;
+    const target=currentOperation(order.id,stage);
+    if(actionLock.current||!target)return;
+    const epoch=lifetime.current,url=currentUrl.current;
+    const active=()=>alive.current&&epoch===lifetime.current&&url===currentUrl.current;
+    invalidateReads();
     actionLock.current = true;
     setPendingAction(order.id);
     setMessage('');
     try {
       if(stage==='verify') {
-        const result=await api<{found:boolean;integrationCode:string;packageBarcode:string;checkedAt:string}>(`/admin/orders/${order.id}/shipment/verify`,{method:'POST'});
+        const result=await apiInView<{found:boolean;integrationCode:string;packageBarcode:string;checkedAt:string}>(active,`/admin/orders/${order.id}/shipment/verify`,{method:'POST'});
+        if(!active())return;
+        if(!result||typeof result.found!=='boolean'||typeof result.integrationCode!=='string'||typeof result.packageBarcode!=='string'||!Number.isFinite(Date.parse(result.checkedAt)))throw new Error('Aras sorgu yanıtı doğrulanamadı.');
         setMessage(`${order.order_number}: ${result.found?'Aras Servisinde Kayıt Ve Paket Barkodu Eşleşti. Portal Görünürlüğü Ve Şube Kabulü Ayrıca Doğrulanmalı.':'Aras Servisinde Kayıt Bulunamadı.'} Entegrasyon Kodu: ${result.integrationCode} · Paket Barkodu: ${result.packageBarcode} · Kontrol: ${new Date(result.checkedAt).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}. Yeni Gönderim Yapılmadı.`);
         return;
       }
       if (stage === 'pack') {
-        const detail = await api<{ fulfillment: { picking_id: string; picking_status: string } | null }>(`/admin/orders/${order.id}`);
-        if (!detail.fulfillment || detail.fulfillment.picking_status !== 'COMPLETED') throw new Error('Önce Sipariş Ürünlerini Hazırlayın.');
-        await api(`/admin/warehouse/picks/${detail.fulfillment.picking_id}/pack`, { method: 'POST' });
+        const detail = await api<Order & { fulfillment: { picking_id: string; picking_status: string; packed_at?:string|null;package_barcode?:string|null;shipment_status?:string|null } | null }>(`/admin/orders/${order.id}`);
+        if(!active())return;
+        if(!currentOperation(order.id,'pack'))throw new Error('Sipariş veya paketleme yetkisi değişti. Güncel durumu kontrol edin.');
+        if(!detail||typeof detail.id!=='string'||detail.id.toLowerCase()!==order.id.toLowerCase())throw new Error('Paketlenecek sipariş bilgisi eşleşmiyor.');
+        const fulfillment=detail.fulfillment;
+        if(!fulfillment||typeof fulfillment.picking_id!=='string'||!fulfillment.picking_id.trim()||fulfillment.picking_status!=='COMPLETED'||nextPreparationAction({...target,...detail,preparation_status:fulfillment.picking_status,packed_at:fulfillment.packed_at,package_barcode:fulfillment.package_barcode,shipment_status:fulfillment.shipment_status??detail.shipment_status})!=='pack')throw new Error('Sipariş paketlemeye uygun değil. Güncel hazırlık ve iade durumunu kontrol edin.');
+        await apiInView(active,`/admin/warehouse/picks/${encodeURIComponent(fulfillment.picking_id)}/pack`, { method: 'POST' });
       } else if (stage === 'ship') {
-        await api(`/admin/orders/${order.id}/shipment`, { method: 'POST' });
+        await apiInView(active,`/admin/orders/${order.id}/shipment`, { method: 'POST' });
       } else {
-        await api(`/admin/warehouse/orders/${order.id}/prepare`, { method: 'POST' });
+        await apiInView(active,`/admin/warehouse/orders/${order.id}/prepare`, { method: 'POST' });
       }
-      if (await load()) setMessage(`${order.order_number}: ${stage === 'pack' ? 'Paket Hazırlandı Ve Barkod Oluşturuldu.' : stage === 'ship' ? 'Kargo Kaydı Oluşturuldu. Fiziksel Şube Kabulü Henüz Doğrulanmadı.' : 'Ürünler Hazırlandı. Paketleme İşlemine Geçebilirsiniz.'}`);
-      else setMessage(`${order.order_number}: İşlem kaydedildi ancak güncel liste yüklenemedi. Listeyi tekrar yükleyin; işlemi yeniden göndermeyin.`);
+      if(!active())return;
+      const loaded=await load(url);
+      if(active())setMessage(loaded?`${order.order_number}: ${stage === 'pack' ? 'Paket Hazırlandı Ve Barkod Oluşturuldu.' : stage === 'ship' ? 'Kargo Kaydı Oluşturuldu. Fiziksel Şube Kabulü Henüz Doğrulanmadı.' : 'Ürünler Hazırlandı. Paketleme İşlemine Geçebilirsiniz.'}`:`${order.order_number}: İşlem kaydedildi ancak güncel liste yüklenemedi. Listeyi tekrar yükleyin; işlemi yeniden göndermeyin.`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Sipariş Hazırlanamadı');
-    } finally { actionLock.current = false; setPendingAction(null); }
+      if(active()){await load(url);if(active())setMessage(error instanceof Error ? error.message : 'Sipariş Hazırlanamadı. Güncel listeyi kontrol edin.');}
+    } finally { actionLock.current = false;if(alive.current&&epoch===lifetime.current)setPendingAction(null); }
   }
   async function saveOrderNote(order: Order) {
-    if (!canEdit || noteLocks.current.has(order.id) || !dirtyNotes.current.has(order.id)) return;
+    if (!currentOrder(order.id)||!accessRef.current.permissions.edit||noteLocks.current.has(order.id)||!dirtyNotes.current.has(order.id)) return;
+    const epoch=lifetime.current,url=currentUrl.current;
+    const active=()=>alive.current&&epoch===lifetime.current;
+    const inView=()=>active()&&url===currentUrl.current;
     noteLocks.current.add(order.id);
     const submittedRevision = noteRevisions.current.get(order.id) ?? 0;
-    const submittedNote = orderNotes[order.id] ?? '';
+    const submittedNote = currentView.current.orderNotes[order.id] ?? '';
     setSavingNotes(current => new Set(current).add(order.id));
     try {
-      const result = await api<OrderNote>(`/admin/orders/${order.id}/note`, {
+      const result = await apiInView<OrderNote>(inView,`/admin/orders/${order.id}/note`, {
         method: "PATCH",
         body: JSON.stringify({ note: submittedNote }),
       });
+      if(!active())return;
+      if(!result||typeof result.id!=='string'||result.id.toLowerCase()!==order.id.toLowerCase()||!(result.admin_note===null||typeof result.admin_note==='string'))throw new Error('Kaydedilen açıklama yanıtı doğrulanamadı. Taslağınız korunuyor.');
       if ((noteRevisions.current.get(order.id) ?? 0) === submittedRevision) {
         dirtyNotes.current.delete(order.id);
         setOrderNotes((current) => ({ ...current, [order.id]: result.admin_note ?? "" }));
+        if(inView())setMessage(`${order.order_number}: Açıklama kaydedildi.`);
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Sipariş açıklaması kaydedilemedi");
+      if(inView())setMessage(error instanceof Error ? error.message : "Sipariş açıklaması kaydedilemedi");
     } finally {
       noteLocks.current.delete(order.id);
-      setSavingNotes(current => { const next = new Set(current); next.delete(order.id); return next; });
+      if(active())setSavingNotes(current => { const next = new Set(current); next.delete(order.id); return next; });
     }
   }
   const [exporting, setExporting] = useState(false);
   const exportLock = useRef(false);
   async function exportOrders() {
-    if (exportLock.current || listLoading || listFailed || loadedUrl !== listUrl) return;
+    if (!alive.current||!canReadOrders()||exportLock.current||listRequestRunning.current||actionLock.current||olderLock.current||currentView.current.orders!==orders||currentView.current.listUrl!==listUrl||listLoading||listFailed||loadedUrl!==listUrl) return;
     if (dateFrom && dateTo && dateFrom > dateTo) { setMessage("Başlangıç Tarihi Bitiş Tarihinden Sonra Olamaz."); return; }
     if (selected.some(id => !visible.some(order => order.id === id))) { setMessage('Filtre dışında kalan seçimler var. Seçimi kaldırıp rapora girecek siparişleri yeniden seçin.'); return; }
     exportLock.current = true;
     setExporting(true);
+    const epoch=lifetime.current,generation=listGeneration.current;
+    const selection=JSON.stringify(selected);
+    const active=()=>alive.current&&epoch===lifetime.current&&generation===listGeneration.current&&listUrl===currentUrl.current&&canReadOrders()&&JSON.stringify(currentView.current.selected)===selection;
     try {
       const source = selected.length ? visible.filter(order => selected.includes(order.id)) : [...visible];
       if (!selected.length && hasOlder) {
@@ -340,6 +392,8 @@ function OrdersContent() {
         let cursor = orders[orders.length - 1]?.id;
         while (cursor) {
           const page = await api<Order[]>(ordersUrl(statusFilter,cursor));
+          if(!active())return;
+          if(!Array.isArray(page)||page.some(order=>!order||typeof order.id!=='string'||!order.id))throw new Error('Sipariş geçmişi doğrulanamadı.');
           const fresh = page.filter(order => !seen.has(order.id));
           if (page.length && !fresh.length) throw new Error('Sipariş Geçmişi Okunamadı. Listeyi Yenileyip Tekrar Deneyin.');
           for (const order of fresh) {
@@ -354,7 +408,10 @@ function OrdersContent() {
       const lines: ExportLine[] = [];
       for (let offset = 0; offset < source.length; offset += 100) {
         const ids = source.slice(offset, offset + 100).map(order => order.id);
-        lines.push(...await api<ExportLine[]>('/admin/orders/export-lines?orders=' + encodeURIComponent(ids.join(','))));
+        const batch=await api<ExportLine[]>('/admin/orders/export-lines?orders=' + encodeURIComponent(ids.join(',')));
+        if(!active())return;
+        if(!Array.isArray(batch)||batch.some(line=>!line||!ids.includes(line.id)))throw new Error('Rapor satırları seçilen siparişlerle eşleşmiyor.');
+        lines.push(...batch);
       }
       const covered = new Set(lines.map(line => line.id));
       if (source.some(order => !covered.has(order.id))) throw new Error('Bazı Siparişlerin Ürün Satırları Alınamadı. Listeyi Yenileyip Tekrar Deneyin.');
@@ -378,10 +435,10 @@ function OrdersContent() {
             [label, '', '', '', '', '', '', '', '', Number(total.amount), total.currency, '', '', '', '']);
         }),
       ];
-    downloadXlsx("trex-siparisler.xlsx", "Siparişler", rows);
+    if(active())downloadXlsx("trex-siparisler.xlsx", "Siparişler", rows);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Sipariş Raporu Hazırlanamadı.");
-    } finally { exportLock.current = false; setExporting(false); }
+      if(active())setMessage(error instanceof Error ? error.message : "Sipariş Raporu Hazırlanamadı.");
+    } finally { exportLock.current = false;if(alive.current&&epoch===lifetime.current)setExporting(false); }
   }
   return (
     <main>
@@ -407,7 +464,7 @@ function OrdersContent() {
             <h1>Siparişler</h1>
           </div>
           <div className={styles.headerActions}>
-            {isDirector&&<button type="button" className={styles.financeLink} disabled={syncingTracking||pendingAction!==null} onClick={()=>void syncTracking()}>{syncingTracking?'Aras Sorgulanıyor…':'Aras Takibini Güncelle'}</button>}
+            {isDirector&&<button type="button" className={styles.financeLink} disabled={syncingTracking||pendingAction!==null||permissionsChecking||!!permissionsError} onClick={()=>void syncTracking()}>{syncingTracking?'Aras Sorgulanıyor…':'Aras Takibini Güncelle'}</button>}
             {isDirector&&<Link href="/siparisler/sil" className={removal.entry}><OrderIcon name="trash"/><span>Sipariş Sil / Silinenler</span></Link>}
             {canCreate && (
               <Link href="/siparisler/yeni" className={styles.financeLink}>
@@ -423,6 +480,7 @@ function OrdersContent() {
             {message}
           </p>
         )}
+        {permissionsChecking&&<p role="status" className={styles.notice}>İşlem yetkileri kontrol ediliyor…</p>}
         {permissionsError&&<div className={styles.notice} role="alert"><p>{permissionsError}</p><button type="button" onClick={()=>void refreshPermissions()}>İşlem Yetkilerini Yenile</button></div>}
         {listFailed && <div className={styles.cardActions} role="alert"><span>{listError || 'Sipariş listesi güncel değil.'} Ekran açıkken bağlantı yeniden kontrol edilir.</span><button type="button" disabled={listLoading || !validDates} onClick={() => { void load(); }}>{listLoading ? 'Liste Yükleniyor…' : 'Sipariş Listesini Tekrar Yükle'}</button></div>}
         <div className={styles.toolbar}>
@@ -443,7 +501,7 @@ function OrdersContent() {
             />
           </label>
           <div className={styles.bulk}>
-            <button type="button" disabled={listLoading || listFailed || loadedUrl !== listUrl || exporting || (!visible.length && !hasOlder)} onClick={exportOrders}>
+            <button type="button" disabled={listLoading || listFailed || loadedUrl !== listUrl || exporting || permissionsChecking || !!permissionsError || pendingAction!==null || loadingOlder || (!visible.length && !hasOlder)} onClick={exportOrders}>
               {exporting ? "Rapor Hazırlanıyor…" : "Excel’e Aktar"}{selected.length ? ` (${selected.length})` : ""}
             </button>
             {selected.length > 0 && (
@@ -616,7 +674,7 @@ function OrdersContent() {
                           <button
                             type="button"
                             className={styles.cancelAction}
-                            disabled={pendingAction !== null}
+                            disabled={actionsDisabled}
                             onClick={() => void cancelOrder(order)}
                           >
                             {pendingAction === order.id
@@ -633,9 +691,9 @@ function OrdersContent() {
                           <OrderIcon name="check" /><span>Havale eşleştir</span>
                         </Link>
                       )}
-                      {canPrepare && ["prepare","pack"].includes(nextPreparationAction(order) ?? "") && <button type="button" style={stageActionStyle} className={styles.approveLink} disabled={pendingAction !== null} onClick={() => void prepareOrder(order, order.preparation_status === 'COMPLETED' ? 'pack' : 'prepare')}><OrderIcon name="check" /><span>{pendingAction === order.id ? 'İşleniyor…' : order.preparation_status === 'COMPLETED' ? 'Paketle / Barkod Oluştur' : 'Hazırla'}</span></button>}
+                      {canPrepare && ["prepare","pack"].includes(nextPreparationAction(order) ?? "") && <button type="button" style={stageActionStyle} className={styles.approveLink} disabled={actionsDisabled} onClick={() => void prepareOrder(order, order.preparation_status === 'COMPLETED' ? 'pack' : 'prepare')}><OrderIcon name="check" /><span>{pendingAction === order.id ? 'İşleniyor…' : order.preparation_status === 'COMPLETED' ? 'Paketle / Barkod Oluştur' : 'Hazırla'}</span></button>}
                       {canShip && nextPreparationAction(order) === 'ship' && (
-                        <button type="button" style={stageActionStyle} className={styles.approveLink} disabled={pendingAction !== null} onClick={() => void prepareOrder(order, 'ship')}>
+                        <button type="button" style={stageActionStyle} className={styles.approveLink} disabled={actionsDisabled} onClick={() => void prepareOrder(order, 'ship')}>
                           <OrderIcon name="check" /><span>Kargo Kaydını Hazırla</span>
                         </button>
                       )}
@@ -644,7 +702,7 @@ function OrdersContent() {
                           <OrderIcon name="check" /><span>Kargo Takip</span>
                         </Link>
                       )}
-                      {canVerify && order.shipping_provider === 'aras' && order.shipment_status && <button type="button" className={styles.approveLink} disabled={pendingAction !== null} onClick={() => void prepareOrder(order, 'verify')}>{pendingAction === order.id ? 'Aras Sorgulanıyor…' : 'Yalnız Aras Kaydını Sorgula'}</button>}
+                      {canVerify && order.shipping_provider === 'aras' && order.shipment_status && <button type="button" className={styles.approveLink} disabled={actionsDisabled} onClick={() => void prepareOrder(order, 'verify')}>{pendingAction === order.id ? 'Aras Sorgulanıyor…' : 'Yalnız Aras Kaydını Sorgula'}</button>}
                       {queueStatus(order) === "DELIVERED" && <Link style={stageActionStyle} className={styles.approveLink} href={`/siparisler/${order.id}`}><OrderIcon name="check" /><span>Teslim Edildi</span></Link>}
                       {queueStatus(order) === "REFUNDED" && <Link style={stageActionStyle} className={styles.approveLink} href={`/siparisler/${order.id}`}><OrderIcon name="eye" /><span>İade Detayı</span></Link>}
                       {order.status === "CANCELLED" && <Link style={stageActionStyle} className={styles.approveLink} href={`/siparisler/${order.id}`}><OrderIcon name="eye" /><span>İptal Detayı</span></Link>}
@@ -662,7 +720,7 @@ function OrdersContent() {
                       style={{ minWidth: 160, minHeight: 42, resize: "vertical" }}
                     /> : <small>{orderNotes[order.id] || "—"}</small>}
                     {savingNotes.has(order.id) && <small>Kaydediliyor…</small>}
-                    {canEdit && dirtyNotes.current.has(order.id) && !savingNotes.has(order.id) && <button type="button" className={styles.approveLink} onClick={() => void saveOrderNote(order)}>Açıklamayı Kaydet</button>}
+                    {canEdit && dirtyNotes.current.has(order.id) && !savingNotes.has(order.id) && <button type="button" className={styles.approveLink} disabled={actionsDisabled} onClick={() => void saveOrderNote(order)}>Açıklamayı Kaydet</button>}
                   </td>
                 </tr>
               ))}

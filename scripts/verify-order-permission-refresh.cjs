@@ -17,8 +17,9 @@ async function main(){
  const app=mount();assert.equal(app.render().permissions.edit,false);app.requests[0].resolve({user:{role:'ADMIN'}});await flush();app.requests[1].resolve({configured:true,grants:['ORDERS.VIEW','ORDERS.EDIT']});await flush();assert(app.render().permissions.edit);
  assert.equal(typeof app.events.get('focus'),'function','Open pages must re-check changed permissions on focus');
  app.events.get('focus')();app.events.get('focus')();app.tick();assert.equal(app.requests.length,3,'Concurrent refresh triggers are coalesced');
+ assert.equal(app.render().checking,true);assert.equal(app.render().accessRef.current.ready,false,'Cached handlers are blocked synchronously while permissions are rechecked');
  assert.equal(app.render().loading,false,'Background rechecks must not restart dependent page loaders or discard forms');
- app.requests[2].resolve({user:{role:'ADMIN'}});await flush();app.requests[3].resolve({configured:true,grants:['ORDERS.VIEW']});await flush();assert.equal(app.render().permissions.edit,false,'Revoked edit grants disappear on an open page');
+ app.requests[2].resolve({user:{role:'ADMIN'}});await flush();app.requests[3].resolve({configured:true,grants:['ORDERS.VIEW']});await flush();assert.equal(app.render().permissions.edit,false,'Revoked edit grants disappear on an open page');assert.equal(app.render().accessRef.current.permissions.edit,false);assert.equal(app.render().accessRef.current.ready,true);
  app.document.visibilityState='hidden';app.tick();assert.equal(app.requests.length,4);app.document.visibilityState='visible';app.documentEvents.get('visibilitychange')();app.requests[4].reject(new Error('offline'));await flush();
  assert(Object.values(app.render().permissions).every(value=>!value));assert(app.render().error);assert.equal(app.render().role,'');
  const retry=app.render().refresh();app.requests[5].resolve({user:{role:'ADMIN'}});await flush();app.requests[6].resolve({});await retry;

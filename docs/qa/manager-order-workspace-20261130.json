@@ -1,0 +1,34 @@
+{
+  "scope": "Director and manager order-list actions, notes, pagination and exports",
+  "changes": [
+    "A synchronous verified-access snapshot blocks cached handlers while roles/grants are being checked and applies revoked grants before React rerenders",
+    "Background permission checks keep the existing loading contract, so dependent order forms and details are not reloaded or discarded",
+    "List reads, queue counts and action completions respect component lifetime and current filters; row actions wait for a verified current list",
+    "Preparation, packing, shipment registration, verification and cancellation validate the latest row and capability rather than a captured button's old values",
+    "The packing GET/POST sequence rechecks permission, current step, returned order identity, completed picking and fresh return/shipping holds before posting",
+    "Successful cancellation/preparation receipts survive list-refresh failures; uncertain write outcomes initiate a read without automatically repeating the write",
+    "Notes preserve drafts after failed or mismatched acknowledgements, validate response identity and retain revision guards",
+    "Exports remain bound to current filters, selected rows, read generation and current read permission; unexpected or missing order rows prevent a file",
+    "Pagination locks belong to their filter/read generation, so an old page cannot append to or unlock a newer filter",
+    "Authorized customer-card links and order-delivery fallback links were checked in the actual component",
+    "The global Aras sync remains director-only as required by the existing API; no permissions were broadened"
+  ],
+  "validation": {
+    "manager_order_workspace": "passed: actual component with synthetic reads/writes, roles, filters, pagination, notes and export downloads",
+    "manager_order_recovery": "passed",
+    "order_permission_refresh": "passed",
+    "order_detail_permission_loading": "passed",
+    "order_edit_route_isolation": "passed",
+    "order_detail_refresh": "passed",
+    "feedback_navigation": "passed",
+    "panel_types": "passed: tsc --noEmit --incremental false",
+    "diff_whitespace": "passed"
+  },
+  "limitations": [
+    "Production build and browser visual review remain required before release",
+    "The backend remains authoritative for current stock, roles and carrier operations",
+    "No real orders, cancellations, packaging, shipment registrations or carrier checks were submitted"
+  ],
+  "new_changes_deployed": false,
+  "live_environment_modified": false
+}
