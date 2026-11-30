@@ -22,6 +22,8 @@ const checks=[
  ['management-commission-period','verify-management-commission-loading.cjs'],
  ['management-commission-view','verify-management-commission-view.cjs'],
  ['return-workspace-recovery','verify-return-workspace-recovery.cjs'],
+ ['feedback-navigation','verify-panel-feedback-navigation.cjs'],
+ ['settings-workspace-recovery','verify-settings-workspace-recovery.cjs'],
  ['shipment-sync','verify-manager-shipment-sync.cjs'],
  ['shipment-view','verify-manager-shipment-view.cjs'],
  ['shipment-export','verify-shipment-reconciliation-export.cjs'],

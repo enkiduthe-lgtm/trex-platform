@@ -1,0 +1,43 @@
+// Render the real settings workspace with controlled reads and writes; no live changes.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const root=path.resolve(__dirname,'..'),ts=require(path.join(root,'node_modules/typescript'));
+const source=fs.readFileSync(path.join(root,'apps/admin/app/yonetim/ayarlar/settings-workspace.tsx'),'utf8');
+const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const groups={genel:{title:'Genel Ayarlar',fields:[{key:'companyName',label:'Firma unvanı',type:'text'}]},doviz:{title:'Döviz Kurları',fields:[{key:'manualUsdTry',label:'1 USD Kaç TL',type:'number'},{key:'manualEurTry',label:'1 EUR Kaç TL',type:'number'}]},bayi:{title:'Bayi Ayarları',fields:[{key:'dealerApproval',label:'Bayi onayı',type:'boolean'}]}};
+const defaults={companyName:'DEFAULT',dealerApproval:true},record={companyName:'Stored Company',manualUsdTry:42,manualEurTry:45,dealerApproval:false};
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+const nodes=tree=>!tree||typeof tree!=='object'?[]:Array.isArray(tree)?tree.flatMap(nodes):[tree,...nodes(tree.props?.children)];
+const text=tree=>typeof tree==='string'||typeof tree==='number'?String(tree):!tree?'':Array.isArray(tree)?tree.map(text).join(''):text(tree.props?.children);
+const button=(tree,label)=>nodes(tree).find(node=>node.type==='button'&&text(node)===label);
+function mount(){
+ const states=[],refs=[],effects=[],requests=[];let stateIndex,refIndex,effectIndex,pending,tree,tab='genel',disposed=false;
+ const react={useState(initial){const n=stateIndex++;if(!(n in states))states[n]=initial;return [states[n],value=>{assert(!disposed,'Disposed settings page received a late update');states[n]=typeof value==='function'?value(states[n]):value;}];},useRef(initial){const n=refIndex++;return refs[n]??(refs[n]={current:initial});},useEffect(callback,deps){const n=effectIndex++,old=effects[n];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pending.push({n,callback,deps});}};
+ const box={exports:{},Error,Number,Object,require(name){if(name==='react')return react;if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};if(name.endsWith('.css'))return {default:new Proxy({},{get:(_,key)=>String(key)})};if(name.endsWith('/admin-nav'))return {AdminNav:()=>null};if(name.endsWith('/api'))return {api:(route,init)=>new Promise((resolve,reject)=>requests.push({route,init,resolve,reject}))};throw Error(name);}};
+ vm.runInNewContext(code,box);
+ function render(commit=true){stateIndex=refIndex=effectIndex=0;pending=[];tree=box.exports.SettingsWorkspace({tab,groups,defaults});if(commit){for(const next of pending){effects[next.n]?.cleanup?.();effects[next.n]={deps:next.deps,cleanup:next.callback()};}return render(false);}return tree;}
+ function submit(){const form=nodes(tree).find(node=>node.type==='form');assert(form);form.props.onSubmit({preventDefault(){}});render();}
+ function edit(label,value){const parent=nodes(tree).find(node=>node.type==='label'&&text(node)===label);assert(parent);const input=nodes(parent).find(node=>node.type==='input');input.props.onChange({target:input.props.type==='checkbox'?{checked:value}:{value}});render();}
+ function dispose(){for(const effect of effects)effect?.cleanup?.();disposed=true;}
+ render();return {requests,render,submit,edit,dispose,changeTab(next){tab=next;return render();},get tree(){return tree;},get writes(){return requests.filter(request=>request.init?.method==='PUT');}};
+}
+async function authorize(app,role='SUPER_ADMIN'){const request=app.requests.at(-1);assert.equal(request.route,'/auth/me');request.resolve({user:{role}});await flush();app.render();}
+async function ready(app,value=record){await authorize(app);assert.equal(app.requests.at(-1).route,'/admin/settings');app.requests.at(-1).resolve(value);await flush();app.render();}
+async function main(){
+ const failed=mount();assert(!text(failed.tree).includes('DEFAULT'));assert(!nodes(failed.tree).some(node=>node.type==='form'));await authorize(failed);failed.requests.at(-1).reject(new Error('Settings offline'));await flush();failed.render();assert(text(failed.tree).includes('Settings offline'));assert.equal(failed.writes.length,0);assert(!nodes(failed.tree).some(node=>node.type==='form'));
+ const retry=button(failed.tree,'Ayarları Yeniden Yükle');retry.props.onClick();retry.props.onClick();assert.equal(failed.requests.length,3,'Repeated retry clicks share one read');await ready(failed);assert.equal(nodes(failed.tree).find(node=>node.type==='input').props.value,'Stored Company');
+ for(const role of ['ADMIN','DEALER']){const denied=mount();await authorize(denied,role);assert.equal(denied.requests.length,1,'Restricted roles must never read director settings');assert(!nodes(denied.tree).some(node=>node.type==='form'));assert(text(denied.tree).includes('yalnızca Müdür'));denied.dispose();}
+ for(const value of [null,[],{manualUsdTry:'bad'},{dealerApproval:'false'}]){const malformed=mount();await ready(malformed,value);assert(!nodes(malformed.tree).some(node=>node.type==='form'));assert(text(malformed.tree).includes('doğrulanamadı'));malformed.dispose();}
+ failed.edit('Firma unvanı','Draft Company');failed.submit();failed.submit();assert.equal(failed.writes.length,1,'Cached submit handlers cannot overlap');failed.writes[0].reject(new Error('Write failed'));await flush();failed.render();assert.equal(nodes(failed.tree).find(node=>node.type==='input').props.value,'Draft Company');assert(text(failed.tree).includes('Write failed'));
+ const cachedSave=nodes(failed.tree).find(node=>node.type==='form').props.onSubmit;failed.changeTab('doviz');cachedSave({preventDefault(){}});assert.equal(failed.writes.length,1,'Old tab handlers cannot submit the new tab');
+ for(const invalid of ['', '0', '-1', 'Infinity', '1000001']){failed.edit('1 USD Kaç TL',invalid);failed.submit();assert.equal(failed.writes.length,1,'Invalid exchange rates must not be sent');assert(text(failed.tree).includes('sıfırdan büyük'));}
+ failed.edit('1 USD Kaç TL','43.25');failed.submit();assert.equal(failed.writes.length,2);assert.deepEqual(JSON.parse(failed.writes[1].init.body),{settings:{manualUsdTry:43.25,manualEurTry:45}});failed.changeTab('bayi');failed.writes[1].resolve({...record,manualUsdTry:43.25});await flush();failed.render();assert(!text(failed.tree).includes('Döviz Kurları kaydedildi.'));assert.equal(nodes(failed.tree).find(node=>node.type==='input').props.checked,false,'Stored false must not fall back to true');
+ failed.changeTab('doviz');assert(text(failed.tree).includes('Döviz Kurları kaydedildi.'));assert.equal(nodes(failed.tree).find(node=>node.type==='input').props.value,'43.25');
+ const badReceipt=mount();await ready(badReceipt);badReceipt.submit();badReceipt.writes[0].resolve(null);await flush();badReceipt.render();assert(text(badReceipt.tree).includes('Ayarlar kaydedildi'));assert(text(badReceipt.tree).includes('Tekrar kaydetmeden'));assert(!nodes(badReceipt.tree).some(node=>node.type==='form'));assert.equal(badReceipt.writes.length,1,'Recorded success with invalid response must not automatically repeat');
+ for(const value of [{},{...record,companyName:'Different Company'}]){const mismatched=mount();await ready(mismatched);mismatched.edit('Firma unvanı','Expected Company');mismatched.submit();mismatched.writes[0].resolve(value);await flush();mismatched.render();assert(text(mismatched.tree).includes('eşleşmiyor'));assert(!nodes(mismatched.tree).some(node=>node.type==='form'));assert.equal(mismatched.writes.length,1);mismatched.dispose();}
+ const closingRead=mount();closingRead.dispose();closingRead.requests[0].resolve({user:{role:'SUPER_ADMIN'}});await flush();assert.equal(closingRead.requests.length,1,'Disposed auth reads cannot start settings reads');
+ const closingSettings=mount();await authorize(closingSettings);closingSettings.dispose();closingSettings.requests[1].resolve(record);await flush();
+ const closingWrite=mount();await ready(closingWrite);closingWrite.submit();closingWrite.dispose();closingWrite.writes[0].resolve(record);await flush();assert.equal(closingWrite.requests.length,3);
+ failed.dispose();badReceipt.dispose();
+ console.log('Settings workspace recovery passed: director-only reads, failed/malformed load blocks saves, one retry/write at a time, preserved drafts, tab-bound handlers/receipts, valid shared rates, recorded-success recovery and disposal. No live changes.');
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,3 +1,4 @@
 import './style.css';
 import { PanelFeedback } from './components/panel-feedback';
-export default function Layout({children}:{children:React.ReactNode}){return <html lang="tr"><body>{children}<PanelFeedback /></body></html>}
+import { Suspense } from 'react';
+export default function Layout({children}:{children:React.ReactNode}){return <html lang="tr"><body>{children}<Suspense fallback={null}><PanelFeedback /></Suspense></body></html>}

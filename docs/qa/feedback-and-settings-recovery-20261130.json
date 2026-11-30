@@ -1,0 +1,33 @@
+{
+  "scope": "Route-bound feedback across director, manager and dealer panels; director settings recovery",
+  "previous_release_observed": {
+    "source": "b3b68004c5506bf5f19ec3f60ef5ffa84baea792",
+    "panel": "Render dashboard: Deploy succeeded / Live",
+    "api": "Render dashboard: b3b6800 / Live",
+    "service_health_probe": "not performed in this batch"
+  },
+  "changes": [
+    "Shared write-error dialogs retain the originating route and query tab, including across token renewal; leaving and returning does not revive old feedback",
+    "Current-screen warning/error dialogs and uncertain-write warnings remain active; background reads stay non-modal and no network-failed write is replayed automatically",
+    "Director settings remain unavailable until role and stored values are verified; denied roles do not request settings",
+    "Failed or malformed settings reads cannot be overwritten with defaults; retries coalesce and failed saves retain the draft",
+    "Settings writes validate numeric values, preserve shared exchange-rate limits, prevent overlap and validate returned saved values",
+    "Late settings callbacks are disposal-safe; cached handlers and completion receipts are bound to their tab",
+    "Settings use a full-width responsive form with distinct loading, warning, error and success notices"
+  ],
+  "validation": {
+    "feedback_navigation": "passed: actual API client, helper and dialog component with controlled requests",
+    "settings_workspace_recovery": "passed: actual component handlers with controlled role, load and save results",
+    "session_races": "passed",
+    "api_errors": "passed",
+    "return_workspace_recovery": "passed",
+    "panel_types": "passed: tsc --noEmit --incremental false",
+    "diff_whitespace": "passed"
+  },
+  "limitations": [
+    "New changes have not received a production build or browser visual review",
+    "Synthetic checks do not create orders, submit shipments or move money"
+  ],
+  "new_changes_deployed": false,
+  "live_environment_modified": false
+}

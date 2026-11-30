@@ -1,6 +1,6 @@
 'use client';
 
-import { notifyPanelError } from './panel-feedback';
+import { capturePanelFeedbackScope, notifyPanelError, type PanelFeedbackScope } from './panel-feedback';
 
 // Keep refresh cookies first-party on both the custom domain and Render preview host.
 export const apiBaseUrl = '/v1';
@@ -68,6 +68,10 @@ async function performRefresh(generation:number) {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  return performApi<T>(path, init, retried, capturePanelFeedbackScope());
+}
+
+async function performApi<T>(path: string, init: RequestInit, retried: boolean, feedbackScope: PanelFeedbackScope | null): Promise<T> {
   const changesData = !['GET', 'HEAD', 'OPTIONS'].includes((init.method ?? 'GET').toUpperCase());
   const generation=sessionGeneration;
   const token = getToken();
@@ -87,17 +91,17 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
     credentials: 'include',
     cache: 'no-store',
     headers: { ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
-  });}catch(error){assertSession();if(changesData)notifyPanelError('Sunucuya ulaşılamadı. İşlemin kaydedilip kaydedilmediğini kontrol etmeden tekrar göndermeyin.');throw error;}
+  });}catch(error){assertSession();if(changesData)notifyPanelError('Sunucuya ulaşılamadı. İşlemin kaydedilip kaydedilmediğini kontrol etmeden tekrar göndermeyin.',undefined,feedbackScope);throw error;}
   assertSession();
   // Access tokens are intentionally short-lived. Renew once through the secure
   // refresh-cookie flow so an active panel session does not appear empty.
   if(response.status===401&&getToken()!==token){
-    if(!retried&&getToken())return api<T>(path,init,true);
+    if(!retried&&getToken())return performApi<T>(path,init,true,feedbackScope);
     throw new SessionChangedError();
   }
   if(response.status===401&&!retried&&!['/auth/refresh','/auth/login'].includes(path)){
     const refreshed=await refreshAccessToken();assertSession();
-    if(refreshed||getToken()!==token&&getToken())return api<T>(path,init,true);
+    if(refreshed||getToken()!==token&&getToken())return performApi<T>(path,init,true,feedbackScope);
   }
   if (response.status === 401 && !['/auth/login','/auth/refresh','/auth/logout'].includes(path)) {
     clearToken();
@@ -109,7 +113,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
     if(failureGeneration!==sessionGeneration)throw new SessionChangedError();
     const message=Array.isArray(body?.message)?body.message.join(' · '):body?.message;
     const explanation=String(message??`İşlem tamamlanamadı (${response.status})`);
-    if(changesData)notifyPanelError(explanation,response.status);
+    if(changesData)notifyPanelError(explanation,response.status,feedbackScope);
     throw new ApiError(explanation,response.status);
   }
   let result:unknown;
