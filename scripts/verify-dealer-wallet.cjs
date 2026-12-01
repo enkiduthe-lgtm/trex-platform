@@ -25,7 +25,8 @@ async function main(){
  CREATE TABLE dealers(id uuid PRIMARY KEY,company_name text,code text,status text,contact_name text,archived_at timestamptz);
  CREATE TABLE dealer_user_accounts(user_id uuid REFERENCES users(id),dealer_id uuid REFERENCES dealers(id));
  CREATE TABLE dealer_bank_accounts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),dealer_id uuid REFERENCES dealers(id),account_holder text,iban text,is_primary boolean);
- CREATE TABLE orders(id uuid PRIMARY KEY,order_number text,total_amount numeric(12,2),currency char(3),status text,created_at timestamptz DEFAULT now(),archived_at timestamptz);
+ -- Keep fixture orders inside the report period when the suite runs in a later month.
+ CREATE TABLE orders(id uuid PRIMARY KEY,order_number text,total_amount numeric(12,2),currency char(3),status text,created_at timestamptz DEFAULT '${testNow}'::timestamptz,archived_at timestamptz);
  CREATE TABLE order_items(id uuid PRIMARY KEY,order_id uuid REFERENCES orders(id),product_id uuid,product_name text,sku text,quantity integer,unit_amount numeric(12,2),currency char(3));
  CREATE TABLE returns(id uuid PRIMARY KEY,order_id uuid REFERENCES orders(id),status text,requested_at timestamptz DEFAULT now());
  CREATE TABLE return_items(id uuid PRIMARY KEY,return_id uuid REFERENCES returns(id),order_item_id uuid REFERENCES order_items(id),quantity integer);

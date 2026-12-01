@@ -37,6 +37,7 @@ const checks=[
  ['manager-order-workspace','verify-manager-order-workspace.cjs'],
  ['customer-card-workspace','verify-customer-card-workspace.cjs'],
  ['dealer-card-route','verify-dealer-card-route.cjs'],
+ ['dealer-management-workspace','verify-dealer-management-workspace.cjs'],
  ['manager-order-recovery','verify-manager-order-recovery.cjs'],
  ['order-permission-refresh','verify-order-permission-refresh.cjs'],
  ['dealer-history-recovery','verify-dealer-history-refresh.cjs'],

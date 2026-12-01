@@ -1,0 +1,40 @@
+{
+  "scope": "Dealer administration, applications and level-price editing",
+  "changes": [
+    "Dealer list reads coalesce and invalidate stale action readiness immediately; malformed and failed reads have explicit recovery",
+    "Current verified access and latest visible dealer state guard approval, suspension, level assignment and new applications before posting",
+    "Application URL navigation is reflected before effects; outdated form handlers cannot post from another tab",
+    "Commercial responses are bound to their dealer identity and list generation; duplicate requests share a read and old bank data is cleared when refreshing",
+    "Dealer actions and level/price mutations share one synchronous workspace lock",
+    "The level editor remains mounted while switching tabs so unrelated price drafts survive; hidden controls cannot submit writes",
+    "Product and price reads require both existing view capabilities; price writes remain restricted to the director as before",
+    "Failed price reads block writes until recovery; acknowledged writes retain their confirmation after a failed refresh and uncertain writes are read back without automatic replay",
+    "Only the submitted draft clears after acknowledgement; level creation uses the latest parent data and preserves the three-level limit",
+    "Dealer and price read errors have scoped red warning boxes",
+    "The isolated wallet test pins fixture-order timestamps to its November report period, avoiding calendar-dependent failures after the month changes"
+  ],
+  "validation": {
+    "dealer_management_workspace": "passed: real components with synthetic roles, filters, query transitions, dealer writes, commercial reads, price writes, shared locks, malformed data, draft preservation and disposal",
+    "customer_card_workspace": "passed",
+    "manager_order_workspace": "passed",
+    "order_permission_refresh": "passed",
+    "dealer_card_route": "passed",
+    "account_archive_recovery": "passed: existing director-only archive and restore flows inspected; no archive behavior changed",
+    "account_archive_view": "passed",
+    "permission_unit_tests": "passed: 17 existing role/capability tests",
+    "dealer_wallet_database": "passed after the fixture timestamp correction; report assertions were retained",
+    "full_panel_regressions": "passed: all 48 groups; unchanged first seven successful groups retained from the initial receipt, wallet and all remaining checks rerun after the fixture correction",
+    "full_panel_regression_receipt": "tmp/panel-regression-dealer-management-20261201-resume/results.json",
+    "panel_types": "passed: tsc --noEmit --incremental false",
+    "production_build": "blocked: Windows EPERM creating generated Next.js directories; isolated build and precreated route directories were attempted",
+    "diff_whitespace": "passed"
+  },
+  "limitations": [
+    "Browser visual review and signed-in acceptance checks remain pending",
+    "Unknown write results require inspecting current records before an explicit resend; no persistent write idempotency was added",
+    "Backend permission checks and the existing price-write role requirements remain authoritative",
+    "No real dealer, price, bank, order or account-archive data was modified"
+  ],
+  "new_changes_deployed": false,
+  "live_environment_modified": false
+}

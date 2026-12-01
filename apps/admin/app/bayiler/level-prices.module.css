@@ -14,3 +14,4 @@
 
 .packSummary{display:grid;gap:4px;line-height:1.5;color:#44403c;}
 .packSummary span{color:#166534;font-weight:700;}
+.errorNotice{padding:12px 14px;border:1px solid #e4a4ae;border-left:4px solid #b4233a;border-radius:8px;background:#fff1f2;color:#842638;line-height:1.6;overflow-wrap:anywhere;}

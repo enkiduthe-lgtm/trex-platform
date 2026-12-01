@@ -25,6 +25,8 @@ export function orderPermissions(role: string, profile?: AccessProfile) {
     editDealer: allowed('DEALERS', 'EDIT', ['ADMIN']),
     approveDealer: allowed('DEALERS', 'APPROVE', ['ADMIN']),
     viewDealer: allowed('DEALERS', 'VIEW', ['ADMIN']),
+    viewProducts: allowed('PRODUCTS', 'VIEW', ['ADMIN']),
+    viewPrices: allowed('PRICES', 'VIEW', ['ADMIN']),
     transfers: allowed('FINANCE', 'VIEW', ['ADMIN']),
     approveTransfer: allowed('FINANCE', 'APPROVE', ['ADMIN']),
     transferHistory: allowed('FINANCE', 'VIEW', []),
