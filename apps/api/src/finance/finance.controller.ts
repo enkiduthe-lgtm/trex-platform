@@ -14,6 +14,7 @@ import { CreateMarketplaceSettlementDto } from './dto/create-marketplace-settlem
 import { UpdatePaytrSettingsDto } from './dto/update-paytr-settings.dto';
 import { CreateFinanceBudgetDto } from './dto/create-finance-budget.dto';
 import { CreateCarrierSettlementDto } from './dto/create-carrier-settlement.dto';
+import { UpdatePendingCollectionDto } from './dto/update-pending-collection.dto';
 type UserRequest = Request & { user: RequestUser };
 @Controller('admin/finance')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -35,6 +36,8 @@ export class FinanceController {
   // Yönetici yalnızca bekleyen havaleyi görüp siparişle eşleştirebilir.
   @Get('pending-collections') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
   pendingCollections() { return this.finance.pendingCollections(); }
+  @Patch('collections/:id') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
+  updatePendingCollection(@Param('id') id:string,@Body() dto:UpdatePendingCollectionDto,@Req() req:UserRequest) { return this.finance.updatePendingCollection(id,dto,req.user); }
   @Post('collections/:id/approve') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
   approve(@Param('id') id: string, @Body() dto: ApproveCollectionDto, @Req() req: UserRequest) { return this.finance.approveCollection(id, dto, req.user); }
 

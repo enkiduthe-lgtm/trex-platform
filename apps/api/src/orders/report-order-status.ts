@@ -37,7 +37,7 @@ END`;
 
 export const manualCancellationChannels = ['ADMIN_ORDER','RETAIL','WHOLESALE','INSTAGRAM','DEALER_PORTAL'];
 export const manualCancellationStatuses = ['PENDING_PAYMENT','PAID','PROCESSING'];
-export const manualPaymentProviders = ['bank_transfer','cash','cash_on_delivery_card','cash_on_delivery_cash'];
+export const manualPaymentProviders = ['bank_transfer','cash','cash_on_delivery_card','cash_on_delivery_cash','trextea_site'];
 export const editableAdminChannels = ['ADMIN_ORDER','RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','MARKETPLACE'];
 export const financialEditStatuses = ['PENDING_PAYMENT','PROCESSING'];
 
@@ -62,6 +62,9 @@ export const orderPriceEditable = `(
     AND p.status='PENDING' AND p.provider IN (${sqlValues(manualPaymentProviders)}))
   AND NOT ${hasApprovedCollection}
   AND NOT ${hasPackedOrder}
+  AND NOT EXISTS (SELECT 1 FROM picking_sessions ps WHERE ps.order_id=o.id AND ps.status<>'OPEN')
+  AND NOT EXISTS (SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id)
+  AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id=o.id)
   AND NOT ${hasCommittedInvoice}
 )`;
 export const canCancelOrder = `(

@@ -15,8 +15,8 @@ export class UpdateAdminOrderDto {
   @IsString() @MinLength(1) @MaxLength(100) district!: string;
   @IsString() @MinLength(1) @MaxLength(500) addressLine!: string;
   @IsString() @MaxLength(20) postalCode!: string;
-  @IsOptional() @IsIn(['TRANSFER', 'COD_CARD', 'COD_CASH', 'HAND_CASH'])
-  paymentMethod?: 'TRANSFER' | 'COD_CARD' | 'COD_CASH' | 'HAND_CASH';
+  @IsOptional() @IsIn(['TRANSFER', 'COD_CARD', 'COD_CASH', 'HAND_CASH', 'TREXTEA_SITE'])
+  paymentMethod?: 'TRANSFER' | 'COD_CARD' | 'COD_CASH' | 'HAND_CASH' | 'TREXTEA_SITE';
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100)
   @ValidateNested({each:true}) @Type(()=>AdminOrderEditItemDto) items!: AdminOrderEditItemDto[];
 }

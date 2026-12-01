@@ -1,6 +1,7 @@
 'use client';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminNav } from '../components/admin-nav';
+import { ExpiredWriteNotice } from '../components/expired-write-notice';
 import { api } from '../lib/api';
 import { downloadXlsx } from '../lib/xlsx';
 import styles from './cari.module.css';
@@ -16,14 +17,15 @@ const date=(v:string)=>new Date(v).toLocaleString('tr-TR',{timeZone:'Europe/Ista
 const key=(a:Account)=>`${a.party_type}/${a.dealer_id??a.customer_id}`;
 export default function CurrentAccounts(){
  const {permissions,loading:accessLoading,error:accessError,refresh:refreshPermissions}=useOrderPermissions();
- const submission=useFinanceSubmission('/admin/current-accounts/entries/idempotent');
+ const submission=useFinanceSubmission('/admin/current-accounts/entries/idempotent','id','Cari hesap hareketi',{storageScope:'current-account-entry',restoreWhen:!accessLoading&&!accessError&&permissions.currentCreate});
  const [accounts,setAccounts]=useState<Account[]>([]),[selected,setSelected]=useState<Account|null>(null),[detail,setDetail]=useState<Detail|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
  const [query,setQuery]=useState(''),[partyType,setPartyType]=useState(''),[currency,setCurrency]=useState(''),[dateFrom,setDateFrom]=useState(''),[dateTo,setDateTo]=useState('');
  const [entry,setEntry]=useState({entryType:'COLLECTION',direction:'CREDIT',amount:'',currency:'TRY',sourceType:'MANUAL',description:'',dueAt:''});
  const [listLoading,setListLoading]=useState(true),[listReady,setListReady]=useState(false),[listError,setListError]=useState(''),[detailError,setDetailError]=useState('');
  const requestId=useRef(0),listRequest=useRef(0),saving=useRef(false),alive=useRef(true),readyRef=useRef(false);
  const paused=busy||submission.busy||Boolean(submission.pending);
- const formLocked=paused||loading||listLoading||!listReady||!detail||accessLoading||!permissions.currentCreate;
+ const expiredHold=submission.recoveryExpired&&!submission.expiredAcknowledged;
+ const formLocked=paused||expiredHold||loading||listLoading||!listReady||!detail||accessLoading||!permissions.currentCreate;
  const datesChanged=!!detail&&((detail.dateFrom??'')!==dateFrom||(detail.dateTo??'')!==dateTo);
  async function load(){
   const ticket=++listRequest.current;readyRef.current=false;setListLoading(true);setListReady(false);setListError('');
@@ -46,21 +48,24 @@ export default function CurrentAccounts(){
   finally{if(alive.current&&id===requestId.current)setLoading(false);}
  }
  async function post(retry=false){
-  if(saving.current||!alive.current||accessLoading||!permissions.currentCreate||!selected)return;
-  if(!retry&&(!readyRef.current||!detail||loading||submission.pending||detail.partyId!==(selected.dealer_id??selected.customer_id)||detail.partyType!==selected.party_type))return;
+  if(saving.current||!alive.current||accessLoading||!permissions.currentCreate||!retry&&!selected)return;
+  if(!retry&&(!readyRef.current||!detail||loading||submission.pending||detail.partyId!==(selected!.dealer_id??selected!.customer_id)||detail.partyType!==selected!.party_type))return;
   if(!retry&&(!validFinanceAmount(entry.amount)||!entry.description.trim()||!entry.sourceType.trim())){setMessage('Geçerli tutar, belge türü ve açıklama girin.');return;}
-  const target=selected,from=dateFrom,to=dateTo;
-  const body=JSON.stringify({partyType:target.party_type,partyId:target.dealer_id??target.customer_id,entryType:entry.entryType,direction:entry.entryType==='ADJUSTMENT'?entry.direction:undefined,amount:Number(entry.amount),currency:entry.currency,sourceType:entry.sourceType.trim(),description:entry.description.trim(),dueAt:entry.entryType==='SALE'&&entry.dueAt?entry.dueAt:undefined});
+  let retryParty:{partyType:Account['party_type'];partyId:string}|null=null;
+  if(retry){try{const dto=JSON.parse(submission.pending?.body??'');if((dto.partyType==='DEALER'||dto.partyType==='CUSTOMER')&&typeof dto.partyId==='string'&&/^[0-9a-f-]{36}$/i.test(dto.partyId))retryParty={partyType:dto.partyType,partyId:dto.partyId};}catch{setMessage('Bekleyen cari işlem bilgisi okunamadı. Yeni kayıt oluşturmadan hareket geçmişini kontrol edin.');return;}}
+  const target=retry?accounts.find(account=>account.party_type===retryParty?.partyType&&(account.dealer_id??account.customer_id)===retryParty?.partyId)??null:selected;
+  const from=dateFrom,to=dateTo;
+  const body=retry?'':JSON.stringify({partyType:selected!.party_type,partyId:selected!.dealer_id??selected!.customer_id,entryType:entry.entryType,direction:entry.entryType==='ADJUSTMENT'?entry.direction:undefined,amount:Number(entry.amount),currency:entry.currency,sourceType:entry.sourceType.trim(),description:entry.description.trim(),dueAt:entry.entryType==='SALE'&&entry.dueAt?entry.dueAt:undefined});
   saving.current=true;setBusy(true);setMessage('');
   try{if(retry)await submission.retry();else await submission.send(body);if(!alive.current)return;
    setEntry(v=>({...v,amount:'',description:'',dueAt:''}));setMessage('Cari hareket kaydedildi. Güncel bakiye ve hareketler yenileniyor.');
-   await Promise.all([load(),open(target,from,to)]);
+   if(target)await Promise.all([load(),open(target,from,to)]);else await load();
   }catch(error){if(alive.current)setMessage(error instanceof Error?error.message:'Cari işlem sonucu doğrulanamadı.');}
   finally{saving.current=false;if(alive.current)setBusy(false);}
  }
  async function add(event:FormEvent){event.preventDefault();await post();}
  function choose(account:Account){
-  if(saving.current||paused||!readyRef.current)return;
+  if(saving.current||paused||expiredHold||!readyRef.current)return;
   if(!selected||key(selected)!==key(account)||entry.currency!==account.currency){
    setEntry(v=>({...v,currency:account.currency,amount:'',description:'',dueAt:''}));
    setMessage('Yeni hesap seçildi. Önceki hesaba ait tutar ve açıklama bu hesaba aktarılmadı.');
@@ -76,7 +81,8 @@ export default function CurrentAccounts(){
  return <main><AdminNav/><section className={styles.workspace}><h1>Cari Hesap Yönetimi</h1><button type="button" disabled={paused||listLoading} onClick={()=>void load()}>{listLoading?'Hesaplar yükleniyor…':'Hesapları Yenile'}</button>
  {accessError&&<div role="alert" className={styles.notice}>{accessError}<button type="button" onClick={()=>void refreshPermissions()}>Yetkileri Yenile</button></div>}
  {listError&&<p role="alert" className={styles.notice}>{listError} Yeni hareket kaydetmeden önce hesapları yenileyin.</p>}
- {submission.pending&&<section className={styles.card} aria-label="Sonucu doğrulanamayan cari hareket"><h2>Cari Hareketi Kontrol Edin</h2><p>Önceki işlemin sonucu doğrulanamadı. Aynı kaydı tekrar oluşturmadan asıl isteği kontrol edin. Sayfayı kapatırsanız önce hareket geçmişini inceleyin.</p><button type="button" disabled={busy||submission.busy||accessLoading||!permissions.currentCreate} onClick={()=>void post(true)}>Cari Hareketi Doğrula / Yeniden Dene</button></section>}{message&&<div className={styles.notice} role="status">{message}</div>}
+ {submission.pending&&<section className={styles.card} aria-label="Sonucu doğrulanamayan cari hareket"><h2>Cari Hareketi Kontrol Edin</h2><p>Önceki işlemin sonucu doğrulanamadı. Aynı kaydı bu sekmede geçici korunan anahtarla güvenle kontrol edebilirsiniz; yeni kayıt oluşturmadan asıl isteği tamamlayın.</p><button type="button" disabled={busy||submission.busy||accessLoading||!permissions.currentCreate} onClick={()=>void post(true)}>Cari Hareketi Doğrula / Yeniden Dene</button></section>}
+ <ExpiredWriteNotice expired={submission.recoveryExpired} acknowledged={submission.expiredAcknowledged} canAcknowledge={listReady&&Boolean(detail)&&!loading} onAcknowledge={submission.acknowledgeExpiredRecovery} itemName="Cari hesap hareketi" hint="Cari hesabı seçip hareket geçmişini açın; daha eski kayıtlar için tarih aralığını genişletin."/>{message&&<div className={styles.notice} role="status">{message}</div>}
  <article className={styles.card}><h2>Bayi Ve Müşteri Hesapları</h2><div className={styles.toolbar}>
  <label>Hesap Ara<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Ad, Firma Veya Kod"/></label>
  <label>Hesap Türü<select value={partyType} onChange={e=>setPartyType(e.target.value)}><option value="">Tüm Hesaplar</option><option value="DEALER">Bayiler</option><option value="CUSTOMER">Müşteriler</option></select></label>
@@ -98,6 +104,6 @@ export default function CurrentAccounts(){
  <label>Para Birimi<select disabled={busy} value={entry.currency} onChange={e=>setEntry(v=>({...v,currency:e.target.value,amount:''}))}><option value="TRY">TL</option><option value="EUR">EUR</option><option value="USD">USD</option></select></label>
  {entry.entryType==='SALE'&&<label>Vade Tarihi<input disabled={busy} type="date" value={entry.dueAt} onChange={e=>setEntry(v=>({...v,dueAt:e.target.value}))}/></label>}
  <label>Kaynak / Belge Türü<input disabled={busy} required value={entry.sourceType} onChange={e=>setEntry(v=>({...v,sourceType:e.target.value.toUpperCase()}))}/></label><label>Açıklama<textarea disabled={busy} required value={entry.description} onChange={e=>setEntry(v=>({...v,description:e.target.value}))}/></label>
- </div><footer className={styles.actions}><button disabled={paused||loading}>{busy?'Kaydediliyor…':'Cari Hareketi Kaydet'}</button></footer></fieldset></form>}
+ </div><footer className={styles.actions}><button disabled={paused||expiredHold||loading}>{busy?'Kaydediliyor…':'Cari Hareketi Kaydet'}</button></footer></fieldset></form>}
  </section></main>;
 }

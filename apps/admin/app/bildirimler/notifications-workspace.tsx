@@ -1,6 +1,7 @@
 'use client';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../components/admin-nav';
+import { ExpiredWriteNotice } from '../components/expired-write-notice';
 import { api } from '../lib/api';
 import { useOrderPermissions } from '../lib/use-order-permissions';
 import { useFinanceSubmission } from '../lib/use-finance-submission';
@@ -26,7 +27,7 @@ function validPage(value:History,snapshot:Filters){return Boolean(value&&Array.i
 
 export default function NotificationsWorkspace(){
   const {permissions,loading:accessLoading,error:accessError,refresh:refreshPermissions}=useOrderPermissions();
-  const submission=useFinanceSubmission('/admin/notifications/idempotent','id','Bildirim');
+  const submission=useFinanceSubmission('/admin/notifications/idempotent','id','Bildirim',{storageScope:'notification-create',restoreWhen:!accessLoading&&!accessError&&permissions.notificationCreate});
   const [items,setItems]=useState<Item[]>([]),[configuration,setConfiguration]=useState<Configuration|null>(null),[counts,setCounts]=useState<Counts|null>(null),[matchedCount,setMatchedCount]=useState(0),[next,setNext]=useState<string|null>(null);
   const [filters,setFilters]=useState<Filters>({...emptyFilters}),[applied,setApplied]=useState<Filters|null>(null);
   const [historyLoading,setHistoryLoading]=useState(true),[historyReady,setHistoryReady]=useState(false),[historyError,setHistoryError]=useState(''),[loadingOlder,setLoadingOlder]=useState(false),[olderError,setOlderError]=useState('');
@@ -35,7 +36,7 @@ export default function NotificationsWorkspace(){
   const [form,setForm]=useState({channel:'IN_APP' as Channel,recipient:'Yönetim',subject:'',body:''});
   const alive=useRef(true),historyGate=useRef(createRequestGate()),configurationGate=useRef(createRequestGate()),activeTicket=useRef(0),actionLock=useRef(createActionLock()),olderLock=useRef(false);
   const historyRef=useRef<{ready:boolean;filters:Filters;next:string|null}>({ready:false,filters:{...emptyFilters},next:null}),configurationRef=useRef(false);
-  const blocked=busy||submission.busy||Boolean(submission.pending);
+  const blocked=busy||submission.busy||Boolean(submission.pending),writeBlocked=blocked||submission.recoveryExpired&&!submission.expiredAcknowledged;
   const filtersChanged=!applied||!sameFilters(filters,applied);
   const selectedChannel=configuration?.channels.find(item=>item.channel===form.channel);
   function stopOldHistory(){activeTicket.current=historyGate.current.begin();olderLock.current=false;setHistoryLoading(false);setLoadingOlder(false);}
@@ -106,14 +107,15 @@ export default function NotificationsWorkspace(){
     {olderError&&<p className='notice' role='alert'>{olderError} Görünen kayıtlar korunuyor. Önceki Kayıtları Yükle düğmesiyle yeniden deneyebilirsiniz.</p>}
     {configurationError&&<p className='notice' role='alert'>{configurationError} Yeni bildirim için kanalları yeniden yükleyin.</p>}
     {submission.pending&&<section className='form-card'><h2>Bildirim Kaydını Kontrol Edin</h2><p>Önceki kaydın sonucu doğrulanamadı. Yeni bildirim girmeden asıl isteği kontrol edin. Sayfayı kapatırsanız önce kayıt geçmişini inceleyin.</p><button type='button' disabled={busy||submission.busy||accessLoading||!permissions.notificationCreate} onClick={()=>void saveRecord(true)}>Bildirimi Doğrula / Yeniden Dene</button></section>}
+    <ExpiredWriteNotice expired={submission.recoveryExpired} acknowledged={submission.expiredAcknowledged} canAcknowledge={historyReady&&!historyLoading} onAcknowledge={submission.acknowledgeExpiredRecovery} itemName='Bildirim'/>
     <div className={styles.metrics}><article><p>Tüm Kayıtlar</p><h2>{historyReady?counts?.total??'—':'—'}</h2></article><article><p>İletim Bekleyen</p><h2>{historyReady?counts?.pending??'—':'—'}</h2></article><article><p>Başarısız</p><h2>{historyReady?counts?.failed??'—':'—'}</h2></article><article><p>Sonucu Belirsiz</p><h2>{historyReady?counts?.unknown??'—':'—'}</h2></article></div>
     <section className='form-card'><h2>Bildirim Kanalları</h2><p className={styles.note}>{configurationLoading?'Kanal bilgileri yükleniyor…':configurationReady?(configuration?.simulated?'Test olarak işaretlenen kayıtlarda gerçek SMS veya e-posta gönderilmez.':'Her kaydın iletim türü ve sonucu kendi kartında gösterilir.'):'Kanal bilgileri henüz doğrulanmadı.'}</p>{configurationReady&&<div className={styles.channelList}>{configuration?.channels.map(item=><article key={item.channel}><strong>{channelNames[item.channel]}</strong><span className={[styles.badge,item.available?styles.sent:''].join(' ')}>{item.available?'Bilgiler Hazır':'Bağlantı Bekleniyor'}</span><p className={styles.note}>{item.reason}</p></article>)}</div>}</section>
-    {permissions.notificationCreate&&<form className='form-card' onSubmit={submit}><h2>Yeni Bildirim</h2><fieldset className={styles.fields} disabled={blocked||accessLoading||!configurationReady||!historyReady||historyLoading}>
+    {permissions.notificationCreate&&<form className='form-card' onSubmit={submit}><h2>Yeni Bildirim</h2><fieldset className={styles.fields} disabled={writeBlocked||accessLoading||!configurationReady||!historyReady||historyLoading}>
       <div className={styles.formGrid}><label>Kanal<select value={form.channel} onChange={event=>changeChannel(event.target.value as Channel)}>{Object.entries(channelNames).map(([channel,name])=><option key={channel} value={channel} disabled={!configuration?.channels.find(item=>item.channel===channel)?.available}>{name}</option>)}</select></label>
       <label>Alıcı<input required type={form.channel==='EMAIL'?'email':'text'} maxLength={320} value={form.recipient} onChange={event=>setForm(current=>({...current,recipient:event.target.value}))}/></label>
       <label>Başlık<input maxLength={300} value={form.subject} onChange={event=>setForm(current=>({...current,subject:event.target.value}))}/></label>
       <label className={styles.wide}>Mesaj<textarea required maxLength={10000} value={form.body} onChange={event=>setForm(current=>({...current,body:event.target.value}))}/></label></div>
-      <p className={styles.note}>{selectedChannel?.reason??'Hazır bir kanal seçin.'}</p><div className={styles.actions}><button disabled={blocked||!selectedChannel?.available}>{form.channel==='IN_APP'?'Uygulama İçinde Kaydet':configuration?.simulated?'Test Kaydı Oluştur':'Kaydet ve İletime Al'}</button></div>
+      <p className={styles.note}>{selectedChannel?.reason??'Hazır bir kanal seçin.'}</p><div className={styles.actions}><button disabled={writeBlocked||!selectedChannel?.available}>{form.channel==='IN_APP'?'Uygulama İçinde Kaydet':configuration?.simulated?'Test Kaydı Oluştur':'Kaydet ve İletime Al'}</button></div>
     </fieldset></form>}
     <section className={styles.filters} aria-label='Bildirim Filtreleri'><label className={styles.search}>Alıcı, Başlık veya Mesaj Ara<input maxLength={200} disabled={blocked} value={filters.q} onChange={event=>setFilters(current=>({...current,q:event.target.value}))}/></label><label>Kanal<select disabled={blocked} value={filters.channel} onChange={event=>setFilters(current=>({...current,channel:event.target.value}))}><option value=''>Tüm Kanallar</option>{Object.entries(channelNames).map(([channel,name])=><option key={channel} value={channel}>{name}</option>)}</select></label><label>Durum<select disabled={blocked} value={filters.status} onChange={event=>setFilters(current=>({...current,status:event.target.value}))}><option value=''>Tüm Durumlar</option>{Object.entries(statusNames).map(([status,name])=><option key={status} value={status}>{name}</option>)}</select></label><button type='button' disabled={blocked||historyLoading} onClick={()=>void loadHistory(filters)}>Filtreyi Uygula</button><button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>{setFilters({...emptyFilters});void loadHistory({...emptyFilters});}}>Filtreyi Temizle</button></section>
     {applied&&filtersChanged&&<p className='notice' role='status'>Listede önceki filtre sonuçları var. Yeni seçimi uygulamak için Filtreyi Uygula düğmesine basın.</p>}

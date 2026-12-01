@@ -29,6 +29,7 @@ if(typeof window!=='undefined')window.addEventListener('storage',event=>{
   if(boundSubject&&tokenSubject(event.newValue)!==boundSubject){sessionGeneration++;returnToLogin();}
 });
 export function getToken() { return typeof window === 'undefined' ? null : window.localStorage.getItem(tokenKey); }
+export function getTokenSubject() { return tokenSubject(getToken()); }
 export function setToken(token: string,resetBinding=true) {
   if(resetBinding)sessionGeneration++;
   boundSubject=resetBinding?tokenSubject(token):boundSubject??tokenSubject(token);

@@ -4,6 +4,7 @@ import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AdminNav } from "../components/admin-nav";
+import { ExpiredWriteNotice } from "../components/expired-write-notice";
 import { api } from "../lib/api";
 import { useOrderPermissions } from '../lib/use-order-permissions';
 import { useFinanceSubmission } from '../lib/use-finance-submission';
@@ -16,6 +17,7 @@ type Ticket = {
   ticket_number: string;
   status: string;
   priority: string;
+  live_chat: boolean;
   contact_name: string;
   contact_email: string | null;
   contact_phone: string | null;
@@ -58,7 +60,7 @@ type OrderOption = {
 };
 type Assignee = { id: string; email: string; role: string };
 type Workload = { email: string; open_count: number; overdue_count: number };
-type Summary = { open_count: string; urgent_count: string; overdue_count: string };
+type Summary = { open_count: string; new_count: string; urgent_count: string; overdue_count: string };
 const statuses: Record<string, string> = {
   OPEN: "Açık",
   IN_PROGRESS: "İşlemde",
@@ -109,15 +111,17 @@ function SupportPageContent() {
   const [listLoading,setListLoading]=useState(true),[listReady,setListReady]=useState(false),[listError,setListError]=useState(''),[auxError,setAuxError]=useState('');
   const [customerReady,setCustomerReady]=useState(false),[orderReady,setOrderReady]=useState(false),[loadedStatus,setLoadedStatus]=useState<string|null>(null);
   const [detailLoading,setDetailLoading]=useState(false),[detailReady,setDetailReady]=useState(false),[detailError,setDetailError]=useState('');
-  const ticketSubmission=useFinanceSubmission('/admin/support-tickets/idempotent','id','Destek talebi');
-  const messageSubmission=useFinanceSubmission(`/admin/support-tickets/${selected?.id??'unselected'}/messages/idempotent`,'id','Destek mesajı');
+  const ticketSubmission=useFinanceSubmission('/admin/support-tickets/idempotent','id','Destek talebi',{storageScope:'support-ticket-create',restoreWhen:!accessLoading&&!accessError&&permissions.supportCreate});
+  const messageSubmission=useFinanceSubmission(`/admin/support-tickets/${selected?.id??'unselected'}/messages/idempotent`,'id','Destek mesajı',{storageScope:'support-message',restoreWhen:!accessLoading&&!accessError&&permissions.supportMessage});
   const alive=useRef(true),listGate=useRef(createRequestGate()),detailGate=useRef(createRequestGate()),actionLock=useRef(createActionLock());
   const listReadyRef=useRef(false),detailReadyRef=useRef(false),selectedId=useRef<string|null>(null),messageTarget=useRef<string|null>(null);
   const drafts=useRef<Record<string,{reply:string;internal:boolean}>>({});
   const detailHeading=useRef<HTMLHeadingElement>(null);
   const appliedCustomer=useRef<string|null>(null),appliedOrder=useRef<string|null>(null);
+  useEffect(()=>{const endpoint=messageSubmission.pending?.endpoint,match=endpoint?.match(/^\/admin\/support-tickets\/([0-9a-f-]{36})\/messages\/idempotent$/i);if(match)messageTarget.current=match[1];},[messageSubmission.pending]);
   const pending=Boolean(ticketSubmission.pending||messageSubmission.pending);
-  const blocked=busy||ticketSubmission.busy||messageSubmission.busy||pending;
+  const expiredHold=(ticketSubmission.recoveryExpired&&!ticketSubmission.expiredAcknowledged)||(messageSubmission.recoveryExpired&&!messageSubmission.expiredAcknowledged);
+  const blocked=busy||ticketSubmission.busy||messageSubmission.busy||pending,writeBlocked=blocked||expiredHold;
   const openedTicketId = useRef<string | null>(null);
   async function load(afterWrite=false) {
     if(actionLock.current.isLocked()&&!afterWrite)return false;
@@ -194,6 +198,26 @@ function SupportPageContent() {
     if(selectedId.current)drafts.current[selectedId.current]={reply,internal};
     detailGate.current.invalidate();selectedId.current=null;detailReadyRef.current=false;setSelected(null);setDetailReady(false);setDetailLoading(false);setDetailError('');setReply('');setInternal(false);
   }
+  useEffect(()=>{
+    if(accessLoading||accessError)return;
+    let active=true,inFlight=false;
+    const refreshLiveSupport=async()=>{
+      if(!active||inFlight||document.visibilityState!=='visible'||actionLock.current.isLocked()||blocked||!listReadyRef.current)return;
+      inFlight=true;
+      try{
+        await load();
+        const id=selectedId.current;
+        if(active&&id&&detailReadyRef.current&&!detailLoading){
+          const ticket=detailGate.current.begin();
+          const result=await api<Detail>(`/admin/support-tickets/${id}`);
+          if(active&&detailGate.current.isCurrent(ticket)&&selectedId.current===id&&result?.id===id&&Array.isArray(result.messages)&&Array.isArray(result.activity))setSelected(result);
+        }
+      }catch{/* Destek kutusu sonraki aralıkta yeniden yenilenecek. */}
+      finally{inFlight=false;}
+    };
+    const timer=window.setInterval(()=>void refreshLiveSupport(),12000);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[status,accessLoading,accessError,blocked,detailLoading]);
   useEffect(()=>{if(selected){detailHeading.current?.focus({preventScroll:true});detailHeading.current?.scrollIntoView({behavior:'smooth',block:'start'});}},[selected?.id]);
   useEffect(() => {
     const ticketId = searchParams.get("ticket");
@@ -209,6 +233,7 @@ function SupportPageContent() {
   }, [rows, searchParams,blocked]);
   async function createRecord(retry=false) {
     if(!alive.current||accessLoading||!permissions.supportCreate||actionLock.current.isLocked()||messageSubmission.pending)return;
+    if(!retry&&ticketSubmission.recoveryExpired&&!ticketSubmission.expiredAcknowledged)return;
     if(!retry){
       if(!listReadyRef.current||ticketSubmission.pending)return;
       if(form.contactName.trim().length<2||form.subject.trim().length<3||form.message.trim().length<2){setMessage('Ad, konu ve mesaj alanlarını doldurun.');return;}
@@ -250,9 +275,11 @@ function SupportPageContent() {
   }
   async function sendRecord(retry=false) {
     if(!alive.current||accessLoading||!permissions.supportMessage||actionLock.current.isLocked()||ticketSubmission.pending)return;
+    if(!retry&&messageSubmission.recoveryExpired&&!messageSubmission.expiredAcknowledged)return;
     if(!retry&&(!selected||!detailReadyRef.current||selectedId.current!==selected.id||messageSubmission.pending))return;
     if(!retry&&reply.trim().length<2){setMessage('Mesaj en az iki karakter olmalıdır.');return;}
-    const target=retry?messageTarget.current:selected?.id;if(!target)return;
+    const pendingTarget=messageSubmission.pending?.endpoint.match(/^\/admin\/support-tickets\/([0-9a-f-]{36})\/messages\/idempotent$/i)?.[1];
+    const target=retry?messageTarget.current??pendingTarget:selected?.id;if(!target)return;
     if(!actionLock.current.acquire())return;
     messageTarget.current=target;listGate.current.invalidate();setListLoading(false);setBusy(true);setMessage('');
     try {
@@ -317,8 +344,8 @@ function SupportPageContent() {
     if(!listReady||listLoading||loadedStatus!==status||blocked||!shown.length)return;
     downloadXlsx('trex-destek-talepleri.xlsx','Destek Talepleri',[
       ['Durum Filtresi',statuses[status]??'Tümü'],['Arama',query.trim()],['Öncelik',priorities[priorityFilter]??'Tümü'],['Sorumlu',assigneeFilter||'Tümü'],['Yalnız Gecikenler',overdueOnly?'Evet':'Hayır'],[],
-      ['Talep No','Müşteri','E-posta','Telefon','Konu','Durum','Öncelik','Sipariş','Sorumlu','Oluşturulma','Yanıt Hedefi'],
-      ...shown.map(ticket=>[ticket.ticket_number,ticket.contact_name,ticket.contact_email,ticket.contact_phone,ticket.subject,statuses[ticket.status]??ticket.status,priorities[ticket.priority]??ticket.priority,ticket.order_number,ticket.assigned_email,new Date(ticket.created_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'}),new Date(ticket.due_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})])
+      ['Talep No','Canlı Yardım','Müşteri','E-posta','Telefon','Konu','Durum','Öncelik','Sipariş','Sorumlu','Oluşturulma','Yanıt Hedefi'],
+      ...shown.map(ticket=>[ticket.ticket_number,ticket.live_chat?'Evet':'Hayır',ticket.contact_name,ticket.contact_email,ticket.contact_phone,ticket.subject,statuses[ticket.status]??ticket.status,priorities[ticket.priority]??ticket.priority,ticket.order_number,ticket.assigned_email,new Date(ticket.created_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'}),new Date(ticket.due_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})])
     ]);
   }
   return (
@@ -327,14 +354,16 @@ function SupportPageContent() {
       <section className={styles.workspace}>
         <p>MÜŞTERİLER / DESTEK</p>
         <header className={styles.header}><h1>Müşteri Talepleri</h1><button type="button" className="secondary" disabled={blocked||listLoading} onClick={()=>void load()}>{listLoading?'Yükleniyor…':'Talepleri Yenile'}</button></header>
-        <p>Talep, mesaj, sorumlu ve yanıt hedefini tek ekrandan yönetin.</p>
+        <p>Canlı Yardım yazışmaları burada “Canlı Yardım” etiketiyle görünür. Bu ekran açıkken yeni mesajlar otomatik yenilenir.</p>
         <p>Özetler tüm talepleri; liste ve Excel seçili filtreleri gösterir.</p>
         {accessError&&<div role="alert"><p>{accessError}</p><button type="button" onClick={()=>void refreshPermissions()}>Yetkileri Yenile</button></div>}
         {listError&&<p className="notice" role="alert">{listError} Talep listesini yeniden yükleyin.</p>}
         {auxError&&<p className="notice" role="alert">{auxError} Alınabilen talep bilgileri gösteriliyor.</p>}
         {message && <p role="status">{message}</p>}
-        {ticketSubmission.pending&&<section className="form-card"><h2>Destek Talebini Kontrol Edin</h2><p>İşlemin sonucu doğrulanamadı. Yeni talep oluşturmadan aynı isteği kontrol edin. Sayfayı kapatırsanız önce talep geçmişini inceleyin.</p><button type="button" disabled={busy||accessLoading||!permissions.supportCreate} onClick={()=>void createRecord(true)}>Talebi Doğrula / Yeniden Dene</button></section>}
-        {messageSubmission.pending&&<section className="form-card"><h2>Destek Mesajını Kontrol Edin</h2><p>Mesajın sonucu doğrulanamadı. Aynı mesajı tekrar yazmadan asıl isteği kontrol edin. Sayfayı kapatırsanız önce mesaj geçmişini inceleyin.</p><button type="button" disabled={busy||accessLoading||!permissions.supportMessage} onClick={()=>void sendRecord(true)}>Mesajı Doğrula / Yeniden Dene</button></section>}
+        {ticketSubmission.pending&&<section className="form-card"><h2>Destek Talebini Kontrol Edin</h2><p>İşlemin sonucu doğrulanamadı. Gönderdiğiniz bilgiler bu sekmede geçici olarak korunuyor. Yeni talep oluşturmadan aynı isteği kontrol edin.</p><button type="button" disabled={busy||accessLoading||!permissions.supportCreate} onClick={()=>void createRecord(true)}>Talebi Doğrula / Yeniden Dene</button></section>}
+        {messageSubmission.pending&&<section className="form-card"><h2>Destek Mesajını Kontrol Edin</h2><p>Mesajın sonucu doğrulanamadı. Aynı mesaj bu sekmede geçici olarak korunuyor; yeni bir mesaj göndermeden önce asıl isteği kontrol edin.</p><button type="button" disabled={busy||accessLoading||!permissions.supportMessage} onClick={()=>void sendRecord(true)}>Mesajı Doğrula / Yeniden Dene</button></section>}
+        <ExpiredWriteNotice expired={ticketSubmission.recoveryExpired} acknowledged={ticketSubmission.expiredAcknowledged} canAcknowledge={listReady} onAcknowledge={ticketSubmission.acknowledgeExpiredRecovery} itemName="Destek talebi" hint="Talep listesini arayıp aynı konu ve alıcının kaydedilip kaydedilmediğini kontrol edin."/>
+        <ExpiredWriteNotice expired={messageSubmission.recoveryExpired} acknowledged={messageSubmission.expiredAcknowledged} canAcknowledge={listReady} onAcknowledge={messageSubmission.acknowledgeExpiredRecovery} itemName="Destek mesajı" hint="İlgili destek talebini açıp konuşma geçmişinde aynı mesajın bulunup bulunmadığını kontrol edin."/>
         {detailLoading&&<div role="status">Destek talebi açılıyor… <button type="button" className="secondary" disabled={blocked} onClick={close}>Açmayı İptal Et</button></div>}
         {detailError&&<section className="notice" role="alert"><p>{detailError}</p><button type="button" disabled={blocked||detailLoading} onClick={()=>{if(selectedId.current)void open(selectedId.current);}}>Talebi Yenile</button></section>}
         {summary && (
@@ -371,7 +400,7 @@ function SupportPageContent() {
         <div className={permissions.supportCreate?'two-columns':undefined}>
           {permissions.supportCreate&&<form className="form-card" onSubmit={create}>
             <h2>Yeni destek talebi</h2>
-            <fieldset className={styles.fields} disabled={blocked||accessLoading||!listReady||listLoading}>
+            <fieldset className={styles.fields} disabled={writeBlocked||accessLoading||!listReady||listLoading}>
             <label>
               Kayıtlı müşteri
               <select
@@ -499,7 +528,7 @@ function SupportPageContent() {
                 }
               />
             </label>
-            <button disabled={blocked||!listReady||listLoading}>Talebi Kaydet</button>
+            <button disabled={writeBlocked||!listReady||listLoading}>Talebi Kaydet</button>
             </fieldset>
           </form>}
           <div>
@@ -578,6 +607,7 @@ function SupportPageContent() {
                   >
                     <p>
                       {row.ticket_number} · {priorities[row.priority]}
+                      {row.live_chat&&<> · <span className={styles.liveChat}>Canlı Yardım</span></>}
                     </p>
                     <h2>{row.subject}</h2>
                     <p>
@@ -638,7 +668,7 @@ function SupportPageContent() {
               <label>
                 Sorumlu
                 <select
-                  disabled={blocked||accessLoading||!permissions.supportEdit||!detailReady}
+                  disabled={writeBlocked||accessLoading||!permissions.supportEdit||!detailReady}
                   value={selected.assigned_to ?? ""}
                   onChange={(event) =>
                     void update({ assignedTo: event.target.value || null })
@@ -656,7 +686,7 @@ function SupportPageContent() {
               <label>
                 Durum
                 <select
-                  disabled={blocked||accessLoading||!permissions.supportEdit||!detailReady}
+                  disabled={writeBlocked||accessLoading||!permissions.supportEdit||!detailReady}
                   value={selected.status}
                   onChange={(event) =>
                     void update({ status: event.target.value })
@@ -672,7 +702,7 @@ function SupportPageContent() {
               <label>
                 Öncelik
                 <select
-                  disabled={blocked||accessLoading||!permissions.supportEdit||!detailReady}
+                  disabled={writeBlocked||accessLoading||!permissions.supportEdit||!detailReady}
                   value={selected.priority}
                   onChange={(event) =>
                     void update({ priority: event.target.value })
@@ -691,14 +721,14 @@ function SupportPageContent() {
               <article className={`${styles.message} ${item.is_internal?styles.internal:''}`} key={item.id}>
                 <p>
                   <strong>{item.is_internal ? "İÇ NOT" : "MESAJ"}</strong> ·{" "}
-                  {item.created_by_email ?? "Sistem"} ·{" "}
+                  {item.created_by_email ?? (item.is_internal ? "Personel" : "Müşteri")} ·{" "}
                   {new Date(item.created_at).toLocaleString("tr-TR",{timeZone:'Europe/Istanbul'})}
                 </p>
                 <p className={styles.messageBody}>{item.body}</p>
               </article>
             ))}
             {permissions.supportMessage&&<form onSubmit={send}>
-              <fieldset className={styles.fields} disabled={blocked||accessLoading||!detailReady}>
+              <fieldset className={styles.fields} disabled={writeBlocked||accessLoading||!detailReady}>
               <label>
                 Yeni mesaj
                 <textarea
@@ -716,7 +746,7 @@ function SupportPageContent() {
                 />{" "}
                 Bu yalnızca personelin göreceği iç nottur
               </label>
-              <button disabled={blocked||!detailReady}>Mesajı Kaydet</button>
+              <button disabled={writeBlocked||!detailReady}>Mesajı Kaydet</button>
               </fieldset>
             </form>}
             <h3>İşlem geçmişi</h3>

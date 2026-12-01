@@ -1104,4 +1104,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .admin-header .nav-menu>.nav-menu-toggle:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
 @media(pointer:coarse){.admin-header .nav-menu>.nav-menu-toggle{flex-basis:40px;width:40px}}
 .dealer-level-badge{display:inline-flex;align-items:center;gap:9px;padding:9px 12px;margin:4px 0 8px;border:1px solid #b8cde5;border-radius:9px;background:#edf5ff;color:#21466b;max-width:100%}
+.nav-badge{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:#b42343;color:#fff;font-size:10px;font-weight:800;line-height:1;white-space:nowrap;vertical-align:middle}
+.nav-badge-error{background:#986411;color:#fff}
 .dealer-level-badge>span{display:grid;gap:3px;min-width:0}.dealer-level-badge small{font-size:11px}.dealer-level-badge strong{white-space:normal;overflow-wrap:anywhere}.dealer-level-badge svg{flex-shrink:0}

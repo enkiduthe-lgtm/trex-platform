@@ -9,6 +9,9 @@ import { notifyPanelError } from '../lib/panel-feedback';
 type Item = { id: string; product_name: string; sku: string; quantity: number };
 type ReturnRow = {
   payment_provider: string;
+  pre_shipment: boolean;
+  pre_shipment_full_order: boolean;
+  pre_shipment_partial_allowed: boolean;
   id: string;
   status: string;
   reason: string;
@@ -47,6 +50,8 @@ const actionLabels: Record<string, string> = {
   'return.rejected': 'Reddedildi',
   'return.received': 'Depoya teslim alındı',
   'return.inspected': 'Stok incelemesi tamamlandı',
+  'return.inspected_before_shipment': 'Gönderim öncesi iptal, stok rezervasyonu bırakıldı',
+  'return.cancelled_before_shipment': 'Tahsilat yokken gönderim öncesi iptal edildi',
   'return.refunded': 'İade kaydedildi',
   'return.shipping_fee.deducted': 'Kargo ücreti primden kesildi',
 };
@@ -224,11 +229,12 @@ export default function Returns() {
   async function act(id: string, action: string, body: unknown = {}) {
     const context=current.current;
     const permitted = action === 'approve' || action === 'reject' ? context.access.review
-      : action === 'refund' ? context.access.refund : ['receive','inspection'].includes(action)&&context.access.warehouse;
+      : action === 'refund' ? context.access.refund : ['receive','inspection','cancel-before-shipment'].includes(action)&&context.access.warehouse;
     if (!permitted) return;
     const row=context.rows.find(row=>row.id===id);
-    const stages:Record<string,string[]>={approve:['REQUESTED'],reject:['REQUESTED','APPROVED'],receive:['APPROVED'],inspection:['RECEIVED'],refund:['INSPECTED']};
+    const stages:Record<string,string[]>={approve:['REQUESTED'],reject:['REQUESTED','APPROVED'],receive:['APPROVED'],inspection:['RECEIVED'], 'cancel-before-shipment':['APPROVED'],refund:['INSPECTED']};
     if(!alive.current||context.loading||!context.listReady||context.optionsLoading||!row||!stages[action]?.includes(row.status))return;
+    if(action==='cancel-before-shipment'&&!row.pre_shipment)return;
     const input=body as {warehouseId?:string;accountId?:string;amount?:number};
     if(action==='inspection'&&!context.warehouses.some(warehouse=>warehouse.id===input.warehouseId)){const message='Güncel ve kullanılabilir bir iade deposu seçin.';setMessage(message);notifyPanelError(message,409);return;}
     if(action==='refund'&&row.payment_provider!=='dealer_commission'&&!context.accounts.some(account=>account.id===input.accountId&&account.currency===row.currency)){const message='İade para birimine uygun güncel bir ödeme hesabı seçin.';setMessage(message);notifyPanelError(message,409);return;}
@@ -346,6 +352,7 @@ export default function Returns() {
                       .join(", ") || `${row.item_count} ürün`}
                   </p>
                   <p>Neden: {row.reason}</p>
+                  {row.pre_shipment&&row.status!=='CANCELLED'&&<p>Gönderilmedi: Paket/kargo kaydı yok. İade gönderim öncesi tamamlandığında aktif stok rezervasyonu bırakılır; tahsil edilmişse finans iadesi ayrıca yapılır.</p>}
                   {row.last_action && <p>Son işlem: {actionLabels[row.last_action] ?? 'İade kaydı güncellendi'} · {row.last_action_actor_email ?? "Sistem"} · {row.last_action_at ? financeDateTime(row.last_action_at) : "—"}</p>}
                   {row.status === "REQUESTED" && access.review && (
                     <form
@@ -381,17 +388,16 @@ export default function Returns() {
                       </div>
                     </form>
                   )}
-                  {row.status === "APPROVED" && access.warehouse && (
-                    <button
-                      disabled={controlsDisabled}
-                      onClick={() =>
-                        void act(row.id, "receive", {
-                          notes: note(row.id) || undefined,
-                        })
-                      }
-                    >
-                      Depoya teslim al
+                  {row.status === "APPROVED" && access.warehouse && row.pre_shipment && (row.pre_shipment_full_order || row.pre_shipment_partial_allowed) && (
+                    <button disabled={controlsDisabled} onClick={() => void act(row.id,"cancel-before-shipment")}>
+                      {row.pre_shipment_full_order ? "Gönderilmeden iptali tamamla" : "Gönderim öncesi kısmi iadeyi tamamla"}
                     </button>
+                  )}
+                  {row.status === "APPROVED" && access.warehouse && row.pre_shipment && !row.pre_shipment_full_order && !row.pre_shipment_partial_allowed && (
+                    <p role="alert">Tahsil edilmemiş siparişte gönderim öncesi kısmi iade yapılamaz. İade kalemlerini kontrol edip tüm sipariş için iade kaydı açın.</p>
+                  )}
+                  {row.status === "APPROVED" && access.warehouse && !row.pre_shipment && (
+                    <button disabled={controlsDisabled} onClick={() => void act(row.id,"receive",{notes:note(row.id)||undefined})}>Depoya teslim al</button>
                   )}
                   {row.status === "RECEIVED" && access.warehouse && (
                     <form

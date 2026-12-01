@@ -120,6 +120,7 @@ const paymentMethod: Record<string, string> = {
   cash_on_delivery_cash: "Kapıda ödeme — nakit",
   cash_on_delivery: "Kapıda ödeme",
   cash: "Elden nakit",
+  trextea_site: "Trextea.tr Site Sipariş",
   dealer_commission: "Bayi prim bakiyesi",
   paytr: "PayTR",
 };
@@ -522,7 +523,7 @@ export default function OrderDetail() {
               {displayStatus === 'PENDING_PAYMENT' && <p className={styles.notice}>
                 Hazırlamaya geçmek için ödeme onayı bekleniyor.{' '}
                 {canViewTransfers && needsTransferMatching({status:displayStatus, payment_method:data.payments[0]?.provider, payment_status:data.payments[0]?.status}) &&
-                  <Link href={`/siparisler/havaleler?order=${encodeURIComponent(data.order_number)}`}>Havale eşleştirme ekranını aç</Link>}
+                  <Link href={`/siparisler/havaleler?order=${encodeURIComponent(data.order_number)}`}>{data.payments[0]?.provider==='trextea_site'?'Site siparişi ödeme eşleştirme ekranını aç':'Havale eşleştirme ekranını aç'}</Link>}
               </p>}
               {operationMessage && <p role="status">{operationMessage}</p>}
               <ol className={styles.flowGrid}>
@@ -569,7 +570,7 @@ export default function OrderDetail() {
               <div className={styles.cardActions}>
                 {!data.archived_at && canEdit && editableAdminChannels.includes(data.sales_channel) && !["CANCELLED", "REFUNDED", "CARRIER_RETURN"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/duzenle`}>Siparişi düzenle</Link>}
                 {canEdit && data.can_cancel && <button type="button" disabled={flowBusy || cancelling} onClick={() => void cancelOrder()}>{cancelling ? "İptal ediliyor…" : "Siparişi iptal et"}</button>}
-                {canEdit && role === "SUPER_ADMIN" && data.price_editable && ["PENDING_PAYMENT", "PROCESSING"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/fiyatlar`}>Sipariş fiyatlarını değiştir</Link>}
+                {canEdit && data.price_editable && ["PENDING_PAYMENT", "PROCESSING"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/fiyatlar`}>Sipariş fiyatlarını değiştir</Link>}
               </div>
             </section>
             <section className={styles.detailCard}>

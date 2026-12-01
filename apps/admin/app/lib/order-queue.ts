@@ -28,6 +28,6 @@ export function nextPreparationAction(order: QueueOrder & QueuePayment & {prepar
 }
 
 export function needsTransferMatching(order: QueueOrder & QueuePayment) {
-  return orderQueueStatus(order) === "PENDING_PAYMENT" && order.payment_method === "bank_transfer" &&
+  return orderQueueStatus(order) === "PENDING_PAYMENT" && ["bank_transfer", "trextea_site"].includes(order.payment_method ?? "") &&
     (order.payment_status === undefined || order.payment_status === "PENDING");
 }

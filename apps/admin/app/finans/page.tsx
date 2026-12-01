@@ -2,6 +2,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AdminNav } from "../components/admin-nav";
+import { ExpiredWriteNotice } from "../components/expired-write-notice";
 import { api } from "../lib/api";
 import { MetricChart } from '../components/metric-chart';
 import { currencyTotals } from "../lib/report-totals";
@@ -61,11 +62,12 @@ const kinds: Record<string, string> = {
 };
 export default function Finance() {
   const {permissions,loading:accessLoading,error:accessError,refresh:refreshPermissions}=useOrderPermissions();
-  const transactionSubmission=useFinanceSubmission(),transferSubmission=useFinanceSubmission('/admin/finance/transfers/idempotent','transferGroupId');
+  const transactionSubmission=useFinanceSubmission('/admin/finance/transactions/idempotent','id','Finans hareketi',{storageScope:'finance-transaction',restoreWhen:!accessLoading&&!accessError&&permissions.financeCreate}),transferSubmission=useFinanceSubmission('/admin/finance/transfers/idempotent','transferGroupId','Hesaplar arası transfer',{storageScope:'finance-transfer',restoreWhen:!accessLoading&&!accessError&&permissions.financeApprove});
   const actionLock=useRef(false),loadGate=useRef(createRequestGate()),alive=useRef(true);
   const [loading,setLoading]=useState(true),[ready,setReady]=useState(false),[accountsReady,setAccountsReady]=useState(false),[transactionsReady,setTransactionsReady]=useState(false),[loadError,setLoadError]=useState(''),[busy,setBusy]=useState('');
   const unresolved=!!(transactionSubmission.pending||transferSubmission.pending);
-  const controlsDisabled=loading||!ready||accessLoading||!!busy||unresolved;
+  const expiredHold=(transactionSubmission.recoveryExpired&&!transactionSubmission.expiredAcknowledged)||(transferSubmission.recoveryExpired&&!transferSubmission.expiredAcknowledged);
+  const controlsDisabled=loading||!ready||accessLoading||!!busy||unresolved||expiredHold;
   const [chartCurrency,setChartCurrency]=useState('TRY');
   const [accounts, setAccounts] = useState<Account[]>([]),
     [transactions, setTransactions] = useState<Transaction[]>([]),
@@ -230,8 +232,10 @@ export default function Finance() {
         <div className="button-row"><button type="button" disabled={loading||!!busy} onClick={()=>void load()}>{loading?'Finans Bilgileri Yükleniyor…':'Finans Bilgilerini Yenile'}</button></div>
         {accessError&&<div role="alert" className="notice"><p>{accessError}</p><button type="button" onClick={()=>void refreshPermissions()}>İşlem Yetkilerini Yenile</button></div>}
         {loadError&&<p role="alert" className="notice">{loadError} yüklenemedi. Alınabilen kayıtlar gösteriliyor. Hesap veya hareket listesi doğrulanamadıysa işlemler kapalıdır; Finans Bilgilerini Yenile düğmesini kullanın.</p>}
-        {transactionSubmission.pending&&<section className="form-card" role="status"><h2>Para hareketinin sonucunu kontrol edin</h2><p>Kayıt kaydedilmiş olabilir. Bu ekranı kapatmadan aynı işlemi doğrulayın; sonuç belli olana kadar yeni girişler kapalıdır.</p><button type="button" disabled={!!busy||loading||accessLoading||!permissions.financeCreate} onClick={()=>void retryTransaction()}>Para Hareketini Doğrula / Yeniden Dene</button></section>}
-        {transferSubmission.pending&&<section className="form-card" role="status"><h2>Transferin sonucunu kontrol edin</h2><p>Transfer kaydedilmiş olabilir. Aynı transferi doğrulayın; yeni bir transfer oluşturmayın.</p><button type="button" disabled={!!busy||loading||accessLoading||!permissions.financeApprove} onClick={()=>void retryTransfer()}>Transferi Doğrula / Yeniden Dene</button></section>}
+        {transactionSubmission.pending&&<section className="form-card" role="status"><h2>Para hareketinin sonucunu kontrol edin</h2><p>Kayıt kaydedilmiş olabilir. Aynı sekmede geçici saklanan istekle güvenle doğrulayın; sonuç belli olana kadar yeni girişler kapalıdır.</p><button type="button" disabled={!!busy||loading||accessLoading||!permissions.financeCreate} onClick={()=>void retryTransaction()}>Para Hareketini Doğrula / Yeniden Dene</button></section>}
+        <ExpiredWriteNotice expired={transactionSubmission.recoveryExpired} acknowledged={transactionSubmission.expiredAcknowledged} canAcknowledge={ready&&!loading} onAcknowledge={transactionSubmission.acknowledgeExpiredRecovery} itemName="Finans hareketi"/>
+        {transferSubmission.pending&&<section className="form-card" role="status"><h2>Transferin sonucunu kontrol edin</h2><p>Transfer kaydedilmiş olabilir. Aynı sekmede geçici saklanan istekle güvenle doğrulayın; yeni bir transfer oluşturmayın.</p><button type="button" disabled={!!busy||loading||accessLoading||!permissions.financeApprove} onClick={()=>void retryTransfer()}>Transferi Doğrula / Yeniden Dene</button></section>}
+        <ExpiredWriteNotice expired={transferSubmission.recoveryExpired} acknowledged={transferSubmission.expiredAcknowledged} canAcknowledge={ready&&!loading} onAcknowledge={transferSubmission.acknowledgeExpiredRecovery} itemName="Hesaplar arası transfer"/>
         {dashboard && (
           <div className="cards">
             <article>

@@ -81,7 +81,7 @@ export class AdminOrderService {
     const items = [...dto.items].sort((a,b) => a.productId.localeCompare(b.productId));
     const currency = dto.currency ?? 'TRY';
     if (!['TRY','EUR','USD'].includes(currency)) throw new BadRequestException('Geçersiz para birimi');
-    if (currency !== 'TRY' && !['TRANSFER','HAND_CASH'].includes(dto.paymentMethod)) throw new BadRequestException('Kapıda ödeme yalnız TL olabilir');
+    if (currency !== 'TRY' && !['TRANSFER','HAND_CASH','TREXTEA_SITE'].includes(dto.paymentMethod)) throw new BadRequestException('Kapıda ödeme yalnız TL olabilir');
     if (!dealerId && currency !== 'TRY' && items.some(item=>item.unitAmount===undefined)) throw new BadRequestException('Dövizli siparişte her ürünün birim fiyatını elle girin');
     if (new Set(items.map(item => item.productId)).size !== items.length) {
       throw new BadRequestException('Aynı ürün için tek satır kullanın');
@@ -174,7 +174,7 @@ export class AdminOrderService {
         const pick = await client.query<{ id:string }>("INSERT INTO picking_sessions(order_id,warehouse_id,status) VALUES ($1,$2,'OPEN') RETURNING id", [orderId,dto.warehouseId]);
         await client.query('INSERT INTO picking_items(picking_session_id,order_item_id,expected_quantity) SELECT $1,id,quantity FROM order_items WHERE order_id=$2', [pick.rows[0].id,orderId]);
       }
-      const provider = isCommission ? 'dealer_commission' : dto.paymentMethod === 'TRANSFER' ? 'bank_transfer' : dto.paymentMethod === 'HAND_CASH' ? 'cash' : dto.paymentMethod === 'COD_CARD' ? 'cash_on_delivery_card' : 'cash_on_delivery_cash';
+      const provider = isCommission ? 'dealer_commission' : dto.paymentMethod === 'TRANSFER' ? 'bank_transfer' : dto.paymentMethod === 'HAND_CASH' ? 'cash' : dto.paymentMethod === 'TREXTEA_SITE' ? 'trextea_site' : dto.paymentMethod === 'COD_CARD' ? 'cash_on_delivery_card' : 'cash_on_delivery_cash';
       const reference = `${provider}_${randomUUID()}`;
       const payment = await client.query<{ id: string }>("INSERT INTO payments(checkout_id,provider,provider_reference,amount,currency) VALUES ($1,$2,$3,$4,$5) RETURNING id", [checkoutId,provider,reference,total,currency]);
       await client.query('INSERT INTO payment_attempts(payment_id,provider_request_id) VALUES ($1,$2)', [payment.rows[0].id,reference]);
@@ -216,10 +216,10 @@ export class AdminOrderService {
       const financialChanged=changes.some(line=>line.quantity!==line.next.quantity||line.unit_amount!==line.next.unitAmount.toFixed(2));
       const priceChanged=changes.some(line=>line.unit_amount!==line.next.unitAmount.toFixed(2));
       if(fulfillmentHold&&financialChanged) throw new ConflictException('Onaylı iade sürecinde ürün adetleri ve fiyatları değiştirilemez. Müşteri ve teslimat bilgileri düzeltilebilir.');
-      if(priceChanged&&actor.role!=='SUPER_ADMIN') throw new ForbiddenException('Sipariş birim fiyatını yalnız ana yönetici değiştirebilir');
+      if(priceChanged&&!['SUPER_ADMIN','ADMIN'].includes(actor.role)) throw new ForbiddenException('Sipariş birim fiyatını yalnız yönetici veya Müdür değiştirebilir');
       const financialEditable=financialEditStatuses.includes(order.status)&&payments[0].status==='PENDING'&&manualPaymentProviders.includes(payments[0].provider)&&!collected&&!packing&&!hasInvoice&&picks.every(pick=>pick.status==='OPEN');
       if(financialChanged&&!financialEditable) throw new ConflictException('Fatura, tahsilat veya depo işlemi başlamış siparişte yalnız müşteri ve teslimat bilgileri düzeltilebilir');
-      const providerByMethod={TRANSFER:'bank_transfer',HAND_CASH:'cash',COD_CARD:'cash_on_delivery_card',COD_CASH:'cash_on_delivery_cash'} as const;
+      const providerByMethod={TRANSFER:'bank_transfer',HAND_CASH:'cash',TREXTEA_SITE:'trextea_site',COD_CARD:'cash_on_delivery_card',COD_CASH:'cash_on_delivery_cash'} as const;
       const requestedProvider=dto.paymentMethod?providerByMethod[dto.paymentMethod]:undefined;
       const paymentChanged=Boolean(requestedProvider&&requestedProvider!==payments[0].provider);
       if(fulfillmentHold&&paymentChanged) throw new ConflictException('Onaylı iade sürecinde ödeme yöntemi değiştirilemez. Müşteri ve teslimat bilgileri düzeltilebilir.');
@@ -283,7 +283,7 @@ export class AdminOrderService {
     });
   }
   async updatePrices(id:string,dto:UpdateAdminOrderPricesDto,actor:RequestUser) {
-    if(actor.role!=='SUPER_ADMIN') throw new ForbiddenException('Sipariş birim fiyatını yalnız Müdür değiştirebilir');
+    if(!['SUPER_ADMIN','ADMIN'].includes(actor.role)) throw new ForbiddenException('Sipariş fiyatını değiştirmek için Yönetici veya Müdür yetkisi gerekir');
     if(!dto.reason.trim()) throw new BadRequestException('Fiyat değişiklik nedeni gerekli');
     if(new Set(dto.items.map(item=>item.itemId)).size!==dto.items.length) throw new BadRequestException('Tekrarlanan sipariş satırı');
     return this.db.transaction(async client=>{
@@ -301,14 +301,24 @@ export class AdminOrderService {
       if(hasInvoice) throw new ConflictException('Paraşüt gönderimi başlayan siparişin fiyatı değiştirilemez');
       if(moneyCents(order.discount_amount??'0')>0n) throw new ConflictException('Kuponlu siparişin fiyatı değiştirilemez.');
       if(!editableAdminChannels.includes(order.sales_channel)||!financialEditStatuses.includes(order.status)) throw new ConflictException('Yalnız gönderilmemiş yönetici siparişinin fiyatı değiştirilebilir');
-      const payment=(await client.query<{id:string;status:string;provider:string}>(
-        'SELECT id,status,provider FROM payments WHERE checkout_id=$1 FOR UPDATE',[order.checkout_id])).rows[0];
+      const payment=(await client.query<{id:string;status:string;provider:string;provider_reference:string}>(
+        'SELECT id,status,provider,provider_reference FROM payments WHERE checkout_id=$1 FOR UPDATE',[order.checkout_id])).rows[0];
       if(!payment||payment.status!=='PENDING'||!manualPaymentProviders.includes(payment.provider)) throw new ConflictException('Tahsil edilmiş siparişin fiyatı değiştirilemez');
       const collection=await client.query('SELECT id FROM finance_transactions WHERE order_id=$1 AND approved_at IS NOT NULL LIMIT 1',[id]);
       if(collection.rowCount) throw new ConflictException('Kısmi tahsilat yapılmış siparişin fiyatı değiştirilemez');
       const packed=await client.query('SELECT pk.id FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=$1 AND pk.packed_at IS NOT NULL LIMIT 1',[id]);
       if(packed.rowCount) throw new ConflictException('Paketlenmiş siparişin fiyatı değiştirilemez');
-      const lines=(await client.query<{id:string;product_id:string;quantity:number;unit_amount:string}>('SELECT id,product_id,quantity,unit_amount FROM order_items WHERE order_id=$1 FOR UPDATE',[id])).rows;
+      const picking=(await client.query<{status:string}>('SELECT status FROM picking_sessions WHERE order_id=$1 FOR UPDATE',[id])).rows;
+      if(picking.some(session=>session.status!=='OPEN')) throw new ConflictException('Depo hazırlığı başlamış siparişin fiyatı değiştirilemez');
+      const packingStarted=await client.query('SELECT pk.id FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=$1 LIMIT 1',[id]);
+      if(packingStarted.rowCount) throw new ConflictException('Paketleme kaydı açılmış siparişin fiyatı değiştirilemez');
+      const shipmentStarted=await client.query('SELECT id FROM shipments WHERE order_id=$1 LIMIT 1',[id]);
+      if(shipmentStarted.rowCount) throw new ConflictException('Kargo kaydı olan siparişin fiyatı değiştirilemez');
+      const contact=(await client.query<{contact_name:string|null;contact_email:string|null}>('SELECT contact_name,contact_email FROM checkout_sessions WHERE id=$1 FOR UPDATE',[order.checkout_id])).rows[0];
+      const address=(await client.query<{recipient_name:string;phone:string;city:string;district:string;address_line:string;postal_code:string|null}>('SELECT recipient_name,phone,city,district,address_line,postal_code FROM order_addresses WHERE order_id=$1 FOR UPDATE',[id])).rows[0];
+      const lines=(await client.query<{id:string;product_id:string;quantity:number;unit_amount:string}>('SELECT id,product_id,quantity,unit_amount FROM order_items WHERE order_id=$1 ORDER BY product_id,id FOR UPDATE',[id])).rows;
+      if(!contact||!address)throw new ConflictException('Sipariş sürümü doğrulanamadı. Siparişi yeniden yükleyin.');
+      if(editVersion(contact,address,lines,payment.provider_reference)!==dto.version)throw new ConflictException('Sipariş başka bir işlemle değişmiş; ekranı yenileyip fiyatları yeniden kontrol edin.');
       if(lines.length!==dto.items.length||lines.some(line=>!dto.items.some(item=>item.itemId===line.id))) throw new BadRequestException('Siparişin bütün ürün satırları gerekli');
       const changes=lines.map(line=>({...line,newAmount:dto.items.find(item=>item.itemId===line.id)!.unitAmount.toFixed(2)}));
       const fee=moneyCents(order.cod_service_fee??'0');

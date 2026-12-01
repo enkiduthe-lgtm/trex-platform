@@ -60,10 +60,24 @@ export class ReturnsService {
       throw new ConflictException('İade nedeni ve en az bir farklı ürün satırı gerekli');
     }
     return this.db.transaction(async client => {
-      const order = await client.query(`SELECT o.id FROM orders o JOIN checkout_sessions cs ON cs.id=o.checkout_id
+      const order = await client.query<{id:string;checkout_id:string;status:string;has_shipment:boolean;has_packed_order:boolean;payment_status:string|null;has_approved_collection:boolean}>(`SELECT o.id,o.checkout_id,o.status::text AS status,
+        EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id) AS has_shipment,
+        EXISTS(SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL) AS has_packed_order,
+        (SELECT p.status::text FROM payments p WHERE p.checkout_id=o.checkout_id ORDER BY p.created_at,p.id LIMIT 1) AS payment_status,
+        EXISTS(SELECT 1 FROM finance_transactions t WHERE t.order_id=o.id AND t.kind='COLLECTION' AND t.payment_status='PAID' AND t.approved_at IS NOT NULL) AS has_approved_collection
+        FROM orders o JOIN checkout_sessions cs ON cs.id=o.checkout_id
         WHERE o.id=$1 AND o.archived_at IS NULL AND lower(cs.contact_email)=lower($2)
+          AND NOT EXISTS(SELECT 1 FROM payments paid WHERE paid.checkout_id=o.checkout_id AND paid.status='REFUNDED')
           AND o.status IN ('PAID','PROCESSING','SHIPPED','DELIVERED') FOR UPDATE OF o`, [dto.orderId,dto.contactEmail.trim()]);
       if (!order.rowCount) throw new NotFoundException('İade edilebilir sipariş bulunamadı');
+      const isPreShipment=['PAID','PROCESSING'].includes(order.rows[0].status)&&!order.rows[0].has_shipment&&!order.rows[0].has_packed_order;
+      if(isPreShipment){
+        const ordered=(await client.query<{id:string;quantity:number}>('SELECT id,quantity FROM order_items WHERE order_id=$1 ORDER BY id',[dto.orderId])).rows;
+        const requested=new Map(dto.items.map(item=>[item.orderItemId.toLowerCase(),item.quantity]));
+        const fullOrder=requested.size===ordered.length&&ordered.every(item=>requested.get(item.id.toLowerCase())===item.quantity);
+        if(!fullOrder&&order.rows[0].payment_status!=='SUCCEEDED'&&!order.rows[0].has_approved_collection)
+          throw new ConflictException('Gönderim öncesi kısmi iade yalnızca tahsilatı tamamlanmış siparişte yapılabilir; tahsil edilmemiş siparişin tamamını iptal edin');
+      }
       for (const item of dto.items) {
         const orderItem = await client.query<{ quantity: number }>('SELECT quantity FROM order_items WHERE id=$1 AND order_id=$2', [item.orderItemId, dto.orderId]);
         if (!orderItem.rows[0] || item.quantity > orderItem.rows[0].quantity) throw new ConflictException('İade miktarı sipariş miktarını aşıyor');
@@ -120,7 +134,11 @@ export class ReturnsService {
           (SELECT $4::boolean,r.requested_at,r.id FROM returns r WHERE r.id=$3)))
       ORDER BY ${openReturn} DESC,r.requested_at DESC,r.id DESC LIMIT $5
     )
-    SELECT (SELECT metadata->>'dealerId' FROM audit_logs WHERE entity_id=o.id::text AND entity_type='order' AND action='order.dealer.created' ORDER BY created_at LIMIT 1) AS dealer_id,p.provider AS payment_provider,r.id,r.status,r.reason,r.requested_at,r.received_at,r.approved_at,r.rejected_at,r.completed_at,o.id AS order_id,o.order_number,o.total_amount,o.currency,COALESCE(SUM(ri.quantity),0) AS item_count,COALESCE(SUM(ri.quantity*oi.unit_amount),0) AS refundable_amount,
+    SELECT (SELECT metadata->>'dealerId' FROM audit_logs WHERE entity_id=o.id::text AND entity_type='order' AND action='order.dealer.created' ORDER BY created_at LIMIT 1) AS dealer_id,p.provider AS payment_provider,r.id,r.status,r.reason,r.requested_at,r.received_at,r.approved_at,r.rejected_at,r.completed_at,o.id AS order_id,o.order_number,o.total_amount,o.currency,
+    (o.status IN ('PAID','PROCESSING') AND NOT EXISTS(SELECT 1 FROM shipments sh WHERE sh.order_id=o.id) AND NOT EXISTS(SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL)) AS pre_shipment,
+    (NOT EXISTS(SELECT 1 FROM order_items oi WHERE oi.order_id=o.id AND COALESCE((SELECT SUM(ri.quantity) FROM return_items ri WHERE ri.return_id=r.id AND ri.order_item_id=oi.id),0)<>oi.quantity)) AS pre_shipment_full_order,
+    (EXISTS(SELECT 1 FROM payments paid WHERE paid.checkout_id=o.checkout_id AND paid.status='SUCCEEDED') OR EXISTS(SELECT 1 FROM finance_transactions collected WHERE collected.order_id=o.id AND collected.kind='COLLECTION' AND collected.payment_status='PAID' AND collected.approved_at IS NOT NULL)) AS pre_shipment_partial_allowed,
+    COALESCE(SUM(ri.quantity),0) AS item_count,COALESCE(SUM(ri.quantity*oi.unit_amount),0) AS refundable_amount,
     CASE WHEN r.status='INSPECTED' THEN GREATEST(0,LEAST(COALESCE(SUM(ri.quantity*oi.unit_amount),0),available.amount))::text END AS available_refund_amount,
     COALESCE(json_agg(json_build_object('id',ri.id,'product_name',oi.product_name,'sku',oi.sku,'quantity',ri.quantity)) FILTER (WHERE ri.id IS NOT NULL),'[]'::json) AS items,
     rr.amount AS refund_amount,rr.currency AS refund_currency,fa.name AS refund_account_name,last_action.action AS last_action,last_action.created_at AS last_action_at,last_action.actor_email AS last_action_actor_email,${openReturn} AS page_open
@@ -154,6 +172,83 @@ export class ReturnsService {
   approve(id:string,notes:string|undefined,actorId:string){return this.transition(id,['REQUESTED'],'APPROVED',actorId,notes,'return.approved');}
   reject(id:string,notes:string|undefined,actorId:string){return this.transition(id,['REQUESTED','APPROVED'],'REJECTED',actorId,notes,'return.rejected');}
   receive(id:string,notes:string|undefined,actorId:string){return this.transition(id,['APPROVED'],'RECEIVED',actorId,notes,'return.received');}
+
+  async cancelBeforeShipment(returnId:string,actorId:string){
+    return this.db.transaction(async client=>{
+      const returned=(await client.query<{order_id:string;checkout_id:string;order_status:string;has_shipment:boolean;has_packed_order:boolean}>(`SELECT r.order_id,o.checkout_id,o.status::text AS order_status,
+        EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id) AS has_shipment,
+        EXISTS(SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL) AS has_packed_order
+        FROM returns r JOIN orders o ON o.id=r.order_id
+        WHERE r.id=$1 AND r.status='APPROVED' AND o.archived_at IS NULL
+        FOR UPDATE OF r,o`,[returnId])).rows[0];
+      if(!returned||!['PAID','PROCESSING'].includes(returned.order_status)||returned.has_shipment||returned.has_packed_order)
+        throw new ConflictException('Gönderim öncesi iptal yalnız paketlenmemiş ve kargo kaydı oluşmamış onaylı iadede kullanılabilir');
+      const competingReturn=await client.query("SELECT 1 FROM returns WHERE order_id=$1 AND id<>$2 AND status IN ('REQUESTED','APPROVED','RECEIVED','INSPECTED') LIMIT 1",[returned.order_id,returnId]);
+      if(competingReturn.rowCount)throw new ConflictException('Bu siparişte başka bir açık iade var; önce mevcut iade işlemini tamamlayın');
+
+      const orderItems=(await client.query<{id:string;product_id:string;quantity:number}>('SELECT id,product_id,quantity FROM order_items WHERE order_id=$1 ORDER BY id',[returned.order_id])).rows;
+      const returnItems=(await client.query<{order_item_id:string;product_id:string;quantity:number;ordered_quantity:number}>('SELECT ri.order_item_id,oi.product_id,ri.quantity,oi.quantity AS ordered_quantity FROM return_items ri JOIN order_items oi ON oi.id=ri.order_item_id WHERE ri.return_id=$1 AND oi.order_id=$2 ORDER BY oi.product_id,ri.order_item_id FOR UPDATE',[returnId,returned.order_id])).rows;
+      const returnedQuantities=new Map(returnItems.map(item=>[item.order_item_id.toLowerCase(),item.quantity]));
+      if(!orderItems.length||!returnItems.length||returnedQuantities.size!==returnItems.length||returnItems.some(item=>item.quantity>item.ordered_quantity)||returnItems.some(item=>!orderItems.some(ordered=>ordered.id.toLowerCase()===item.order_item_id.toLowerCase())))
+        throw new ConflictException('İade kalemleri sipariş miktarlarıyla eşleşmiyor');
+      const priorItems=(await client.query<{order_item_id:string;quantity:number}>('SELECT ri.order_item_id,ri.quantity FROM return_items ri JOIN returns prior ON prior.id=ri.return_id WHERE prior.order_id=$1 AND prior.id<>$2 AND prior.status IN (\'INSPECTED\',\'REFUNDED\') ORDER BY ri.order_item_id FOR UPDATE OF prior,ri',[returned.order_id,returnId])).rows;
+      const priorReturned=new Map<string,number>();for(const item of priorItems){const id=item.order_item_id.toLowerCase();priorReturned.set(id,(priorReturned.get(id)??0)+item.quantity);}
+      if(returnItems.some(item=>item.quantity+(priorReturned.get(item.order_item_id.toLowerCase())??0)>item.ordered_quantity))
+        throw new ConflictException('Daha önce tamamlanan iadeler nedeniyle siparişte bu kadar iade edilebilir adet kalmadı');
+      const fullOrder=orderItems.every(item=>(returnedQuantities.get(item.id.toLowerCase())??0)+(priorReturned.get(item.id.toLowerCase())??0)===item.quantity);
+
+      const payment=(await client.query<{id:string;status:string}>('SELECT id,status FROM payments WHERE checkout_id=$1 FOR UPDATE',[returned.checkout_id])).rows[0];
+      if(!payment)throw new ConflictException('Sipariş ödeme kaydı doğrulanamadı; iade durumu değiştirilmedi');
+      if(payment.status!=='PENDING'&&payment.status!=='SUCCEEDED')throw new ConflictException('Ödeme durumu gönderim öncesi iade için uygun değil');
+      const approvedCollection=((await client.query("SELECT 1 FROM finance_transactions WHERE order_id=$1 AND kind='COLLECTION' AND payment_status='PAID' AND approved_at IS NOT NULL LIMIT 1",[returned.order_id])).rowCount??0)>0;
+      const collected=payment.status==='SUCCEEDED'||approvedCollection;
+      if(!fullOrder&&!collected)throw new ConflictException('Tahsil edilmemiş siparişte gönderim öncesi kısmi iade yapılamaz');
+
+      const reservations=(await client.query<{id:string;product_id:string;warehouse_id:string;quantity:number}>(`SELECT id,product_id,warehouse_id,quantity FROM stock_reservations
+        WHERE reference_type='checkout' AND reference_id=$1 AND status='ACTIVE' ORDER BY product_id,warehouse_id,id FOR UPDATE`,[returned.checkout_id])).rows;
+      const expected=new Map<string,number>();for(const item of orderItems){const remaining=item.quantity-(priorReturned.get(item.id.toLowerCase())??0);if(remaining<0)throw new ConflictException('Önceki iadeler sipariş miktarını aşıyor; stok değiştirilmedi');if(remaining>0)expected.set(item.product_id,(expected.get(item.product_id)??0)+remaining);}
+      const reserved=new Map<string,number>();for(const item of reservations)reserved.set(item.product_id,(reserved.get(item.product_id)??0)+item.quantity);
+      if(reservations.length&&(expected.size!==reserved.size||[...expected].some(([productId,quantity])=>reserved.get(productId)!==quantity)))
+        throw new ConflictException('Aktif stok rezervasyonu sipariş kalemleriyle eşleşmiyor; stok değiştirilmedi');
+      if(!fullOrder&&!reservations.length)throw new ConflictException('Kısmi iade için kalan ürünlerin aktif stok rezervasyonu bulunamadı');
+      if(!fullOrder&&new Set(reservations.map(item=>item.warehouse_id)).size!==1)
+        throw new ConflictException('Kalan ürünler birden fazla depoda rezerve edilmiş; depolar arası sipariş bölünmeden kısmi iade tamamlanamaz');
+
+      const releaseByProduct=new Map<string,number>();
+      for(const item of returnItems)releaseByProduct.set(item.product_id,(releaseByProduct.get(item.product_id)??0)+item.quantity);
+      let releasedQuantity=0,releasedReservationCount=0;
+      for(const reservation of reservations){
+        const release=Math.min(reservation.quantity,releaseByProduct.get(reservation.product_id)??0);
+        if(release<=0)continue;
+        const inventory=await client.query('UPDATE inventory SET reserved_quantity=reserved_quantity-$1,updated_at=now() WHERE product_id=$2 AND warehouse_id=$3 AND reserved_quantity >= $1 RETURNING product_id',[release,reservation.product_id,reservation.warehouse_id]);
+        if(!inventory.rowCount)throw new ConflictException('Ayrılmış stok doğrulanamadı; iptal uygulanmadı');
+        if(release===reservation.quantity)await client.query("UPDATE stock_reservations SET status='RELEASED',released_at=now() WHERE id=$1",[reservation.id]);
+        else await client.query('UPDATE stock_reservations SET quantity=quantity-$1 WHERE id=$2 AND status=\'ACTIVE\'',[release,reservation.id]);
+        await client.query("INSERT INTO inventory_movements(product_id,warehouse_id,movement_type,quantity_delta,reference_type,reference_id,created_by) VALUES($1,$2,'RELEASE',0,'return_cancel_before_shipment',$3,$4)",[reservation.product_id,reservation.warehouse_id,returnId,actorId]);
+        releaseByProduct.set(reservation.product_id,(releaseByProduct.get(reservation.product_id)??0)-release);
+        releasedQuantity+=release;releasedReservationCount++;
+      }
+      if([...releaseByProduct.values()].some(quantity=>quantity>0))throw new ConflictException('İade edilen adetler aktif rezervasyonlarla eşleşmiyor; stok değiştirilmedi');
+      await client.query("UPDATE picking_sessions SET status='CANCELLED' WHERE order_id=$1 AND status IN ('OPEN','IN_PROGRESS','COMPLETED')",[returned.order_id]);
+      if(!collected){
+        await client.query("UPDATE payments SET status='FAILED' WHERE id=$1",[payment.id]);
+        await client.query("UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1",[payment.id]);
+        await client.query("UPDATE checkout_sessions SET status='EXPIRED' WHERE id=$1",[returned.checkout_id]);
+        await client.query("UPDATE orders SET status='CANCELLED' WHERE id=$1",[returned.order_id]);
+        await client.query("INSERT INTO order_status_history(order_id,status,actor_user_id) VALUES($1,'CANCELLED',$2)",[returned.order_id,actorId]);
+        await client.query("UPDATE returns SET status='CANCELLED',completed_at=now() WHERE id=$1 AND status='APPROVED'",[returnId]);
+        await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'return.cancelled_before_shipment','return',returnId,JSON.stringify({orderId:returned.order_id,releasedQuantity,releasedReservationCount})]);
+        await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'order.cancelled','order',returned.order_id,JSON.stringify({source:'return_cancel_before_shipment',releasedQuantity,releasedReservationCount})]);
+        return {returnId,status:'CANCELLED',orderId:returned.order_id,releasedQuantity,releasedReservationCount};
+      }
+      await client.query("UPDATE orders SET status='PAID' WHERE id=$1 AND status='PROCESSING'",[returned.order_id]);
+      const note=fullOrder?'Sipariş kargoya verilmeden iptal edildi; stok rezervasyonu bırakıldı. Finans iadesi ayrıca tamamlanmalıdır.':'Gönderim öncesi kısmi iade; iade edilen ürünlerin rezervasyonu bırakıldı, kalan ürünler finans iadesi tamamlanınca depo akışına devam edebilir.';
+      await client.query("UPDATE returns SET status='INSPECTED' WHERE id=$1 AND status='APPROVED'",[returnId]);
+      await client.query('INSERT INTO return_inspections(return_id,accepted,notes,inspected_by) VALUES($1,true,$2,$3)',[returnId,note,actorId]);
+      await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'return.inspected_before_shipment','return',returnId,JSON.stringify({orderId:returned.order_id,fullOrder,releasedQuantity,releasedReservationCount,note})]);
+      return {returnId,status:'INSPECTED',orderId:returned.order_id,releasedQuantity,releasedReservationCount,refundRequired:true};
+    });
+  }
 
   async inspect(returnId:string,dto:InspectReturnDto,actorId:string) {
     return this.db.transaction(async client=>{
@@ -213,7 +308,10 @@ export class ReturnsService {
         if(totalRefunded>cents(spend.amount))throw new ConflictException('Prim iadesi kalan prim ödemesini aşamaz');
         await client.query('INSERT INTO dealer_prim_refunds(dealer_id,order_id,return_id,amount,created_by) VALUES($1,$2,$3,$4,$5)',[spend.dealer_id,order.order_id,returnId,dto.amount,actorId]);
         await client.query('INSERT INTO return_refunds(return_id,payment_id,amount,currency,created_by) VALUES($1,$2,$3,$4,$5)',[returnId,walletPayment.id,dto.amount,order.currency,actorId]);
-        if(totalRefunded===cents(spend.amount))await client.query("UPDATE payments SET status='REFUNDED' WHERE id=$1",[walletPayment.id]);
+        if(totalRefunded===cents(spend.amount)){
+          await client.query("UPDATE payments SET status='REFUNDED' WHERE id=$1",[walletPayment.id]);
+          await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1",[walletPayment.id]);
+        }
         await client.query("UPDATE returns SET status='REFUNDED',completed_at=now() WHERE id=$1",[returnId]);
         await this.commissions?.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);
         await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'return.refunded','return',returnId,JSON.stringify({amount:dto.amount,source:'dealer_commission'})]);
@@ -231,7 +329,10 @@ export class ReturnsService {
       if(totalRefunded>confirmed || totalRefunded>cents(order.total_amount))throw new ConflictException('İade tutarı siparişin kalan tahsilatını aşamaz');
       const transaction=await client.query<{id:string}>(`INSERT INTO finance_transactions(account_id,order_id,kind,amount,payment_status,counterparty_name,reference_number,description,created_by) VALUES($1,$2,'REFUND',$3,'REFUNDED',$4,$5,$6,$7) RETURNING id`,[dto.accountId,order.order_id,dto.amount,order.order_number,dto.referenceNumber?.trim()||null,`${order.order_number} iade ödemesi`,actorId]);
       await client.query(`INSERT INTO return_refunds(return_id,payment_id,finance_transaction_id,amount,currency,created_by) VALUES($1,$2,$3,$4,$5,$6)`,[returnId,payment?.id??null,transaction.rows[0].id,dto.amount,order.currency,actorId]);
-      if(payment?.status==='SUCCEEDED' && totalRefunded===cents(payment.amount)) await client.query("UPDATE payments SET status='REFUNDED' WHERE id=$1",[payment.id]);
+      if(payment && totalRefunded===confirmed){
+        await client.query("UPDATE payments SET status='REFUNDED' WHERE id=$1",[payment.id]);
+        await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1",[payment.id]);
+      }
       await client.query("UPDATE returns SET status='REFUNDED',completed_at=now() WHERE id=$1",[returnId]);
       await this.commissions?.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);
       await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'return.refunded','return',returnId,JSON.stringify({amount:dto.amount,accountId:dto.accountId,transactionId:transaction.rows[0].id})]);

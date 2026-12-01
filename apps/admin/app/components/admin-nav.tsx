@@ -34,11 +34,16 @@ function NavIcon({ name }: { name: string }) {
   };
   return <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name] ?? paths.settings}</svg>;
 }
+function SupportBadge({count,error}:{count:number|null;error:boolean}){
+ if(error)return <span role="status" aria-label="Yeni destek mesajı sayısı alınamadı" className="nav-badge nav-badge-error" title="Yeni destek mesajı sayısı alınamadı">!</span>;
+ if(!count)return null;
+ return <span role="status" aria-label={`${count} yanıt bekleyen canlı yardım mesajı`} className="nav-badge" title={`${count} yanıt bekleyen müşteri mesajı`}>{count>99?'99+':count}</span>;
+}
 const ownerOnlyMenus = new Set(["FİNANS", "RAPORLAR", "AYARLAR"]);
 const navResources:Record<string,string>={"FİNANS":"FINANCE","RAPORLAR":"REPORTS","PRİMLER":"COMMISSIONS","STOK":"STOCK","SİPARİŞLER":"ORDERS","ÜRÜNLER":"PRODUCTS","BAYİLER":"DEALERS","MÜŞTERİLER":"CUSTOMERS","PAZARYERİ":"MARKETPLACE","KAMPANYALAR":"CAMPAIGNS","TASARIM":"CONTENT","ARAÇLAR":"NOTIFICATIONS"};
 const managerMenuKey: Record<string, string> = { "SİPARİŞLER": "ORDERS", "STOK": "STOCK", "ÜRÜNLER": "PRODUCTS", "PAZARYERİ": "MARKETPLACE", "KAMPANYALAR": "CAMPAIGNS", "BAYİLER": "CUSTOMERS", "MÜŞTERİLER": "CUSTOMERS", "TASARIM": "DESIGN", "ARAÇLAR": "TOOLS" };
 function active(pathname: string, menu: Menu) { return pathname === menu.href || (menu.href !== "/" && pathname.startsWith(menu.href + "/")) || menu.groups.some(g => g.entries.some(e => e.href.split("?")[0].split("#")[0] === pathname)); }
-function NavigationMenu({menu,current,open,onOpen,onClose}:{menu:Menu;current:boolean;open:boolean;onOpen:()=>void;onClose:()=>void}) {
+function NavigationMenu({menu,current,open,onOpen,onClose,supportCount,supportCountError}:{menu:Menu;current:boolean;open:boolean;onOpen:()=>void;onClose:()=>void;supportCount:number|null;supportCountError:boolean}) {
  const host=useRef<HTMLDivElement>(null);
  const [position,setPosition]=useState({left:12,top:100,width:240,maxHeight:400,above:false});
  const place=useCallback(()=>{
@@ -72,21 +77,23 @@ function NavigationMenu({menu,current,open,onOpen,onClose}:{menu:Menu;current:bo
   onKeyDown={event=>{
     if(event.key==='Escape'&&open){event.preventDefault();event.currentTarget.querySelector('button')?.focus();onClose();}
   }}>
-  <Link href={menu.href}><i><NavIcon name={menu.icon}/></i>{menu.label}</Link>
+  <Link href={menu.href}><i><NavIcon name={menu.icon}/></i>{menu.label}{menu.label==='MÜŞTERİLER'&&<SupportBadge count={supportCount} error={supportCountError}/>}</Link>
   <button type="button" className="nav-menu-toggle" aria-label={`${menu.label} alt menüsü`} aria-expanded={open} aria-controls={popupId}
     onClick={()=>{if(open){cancelClose();onClose();}else show();}}
     onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();show();requestAnimationFrame(()=>host.current?.querySelector<HTMLAnchorElement>('.nav-dropdown a')?.focus());}}}>⌄</button>
-  <div id={popupId} className="nav-dropdown" style={{position:'fixed',left:position.left,top:position.top,right:'auto',width:position.width,maxHeight:position.maxHeight,transform:position.above?'translateY(-100%)':'none',gridTemplateColumns:menu.groups.length>1?'repeat(2,minmax(0,1fr))':'1fr'}}>{menu.groups.map(group=><section key={group.title}><h3>{group.title}</h3>{group.entries.map(entry=><Link href={entry.href} key={entry.label} onClick={onClose}>{entry.label}</Link>)}</section>)}</div>
+  <div id={popupId} className="nav-dropdown" style={{position:'fixed',left:position.left,top:position.top,right:'auto',width:position.width,maxHeight:position.maxHeight,transform:position.above?'translateY(-100%)':'none',gridTemplateColumns:menu.groups.length>1?'repeat(2,minmax(0,1fr))':'1fr'}}>{menu.groups.map(group=><section key={group.title}><h3>{group.title}</h3>{group.entries.map(entry=><Link href={entry.href} key={entry.label} onClick={onClose}>{entry.label}{entry.href.split(/[?#]/)[0]==='/destek'&&<SupportBadge count={supportCount} error={supportCountError}/>}</Link>)}</section>)}</div>
  </div>;
 }
 function AdminNavContent() {
  const [accessProfile,setAccessProfile]=useState<{configured:boolean;grants:string[]|null}|null|undefined>(undefined);
  const [accessAttempt,setAccessAttempt]=useState(0);
+ const [managerMenuReady,setManagerMenuReady]=useState(false);
+ const [supportCount,setSupportCount]=useState<number|null>(null),[supportCountError,setSupportCountError]=useState(false);
  useEffect(()=>{let active=true;setAccessProfile(undefined);void api<{configured:boolean;grants:string[]|null}>('/admin/access/me').then(result=>{if(active)setAccessProfile(result);}).catch(()=>{if(active)setAccessProfile(null);});return()=>{active=false};},[accessAttempt]);
  const [openMenu,setOpenMenu]=useState<string|null>(null);
  const router=useRouter(); const pathname=usePathname(); const searchParams=useSearchParams(); const [busy,setBusy]=useState(false); const [error,setError]=useState(""); const [panelSearch,setPanelSearch]=useState(""); const [role,setRole]=useState(""); const [managerMenu,setManagerMenu]=useState<Record<string,boolean>>({}); const lock=useRef(false);
  useEffect(()=>{setOpenMenu(null);},[pathname,searchParams]);
- useEffect(()=>{let active=true;api<{user:{role:string}}>("/auth/me").then(async result=>{if(!active)return;setRole(result.user.role);if(result.user.role==="ADMIN"){try{const menu=await api<Record<string,boolean>>("/admin/settings/manager-menu");if(active)setManagerMenu(menu);}catch{if(active)setManagerMenu({});}}}).catch(()=>{if(active)setRole("")});return()=>{active=false};},[]);
+ useEffect(()=>{let active=true;setManagerMenuReady(false);api<{user:{role:string}}>("/auth/me").then(async result=>{if(!active)return;setRole(result.user.role);if(result.user.role==="ADMIN"){try{const menu=await api<Record<string,boolean>>("/admin/settings/manager-menu");if(active)setManagerMenu(menu);}catch{if(active)setManagerMenu({});}finally{if(active)setManagerMenuReady(true);}}else setManagerMenuReady(true);}).catch(()=>{if(active){setRole("");setManagerMenuReady(true);}});return()=>{active=false};},[]);
  useEffect(()=>{
   if(!role || role==='ADMIN' && accessProfile===undefined)return;
   if(role==='DEALER' && pathname!=='/bayi-portal'){router.replace('/bayi-portal');return;}
@@ -109,10 +116,28 @@ function AdminNavContent() {
   const key=managerMenuKey[menu.label];
   return role!=="ADMIN"||!key||managerMenu[key]!==false?[menu]:[];
  }),[role,managerMenu,accessProfile]);
+ const canViewSupport=role==='SUPER_ADMIN'||role==='ADMIN'&&accessProfile!==undefined&&accessProfile!==null&&(accessProfile.configured?!!accessProfile.grants?.includes('SUPPORT.VIEW'):managerMenuReady&&managerMenu.CUSTOMERS!==false);
+ useEffect(()=>{
+  if(!canViewSupport){setSupportCount(null);setSupportCountError(false);return;}
+  let active=true,inFlight=false;
+  const refresh=async()=>{
+   if(!active||inFlight||document.visibilityState!=='visible')return;inFlight=true;
+   try{
+    const summary=await api<{new_count:string|number}>('/admin/support-tickets/summary');
+    const count=typeof summary?.new_count==='number'?summary.new_count:/^\d+$/.test(String(summary?.new_count))?Number(summary.new_count):NaN;
+    if(!Number.isSafeInteger(count)||count<0)throw new Error('Destek sayısı doğrulanamadı.');
+    if(active){setSupportCount(count);setSupportCountError(false);}
+   }catch{if(active)setSupportCountError(true);}
+   finally{inFlight=false;}
+  };
+  const onVisible=()=>{if(document.visibilityState==='visible')void refresh();};
+  void refresh();const timer=window.setInterval(()=>void refresh(),15000);document.addEventListener('visibilitychange',onVisible);
+  return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
+ },[canViewSupport]);
  const showNotifications=role==='SUPER_ADMIN'||role==='ADMIN'&&accessProfile!=null&&(!accessProfile.configured||!!accessProfile.grants?.includes('NOTIFICATIONS.VIEW'));
  const searchEntries=useMemo(()=>[{label:"Ana sayfa",href:"/panel"},...visibleMenus.flatMap(m=>[{label:m.label,href:m.href},...m.groups.flatMap(g=>g.entries)])],[visibleMenus]);
  function submit(e:FormEvent){e.preventDefault(); const q=panelSearch.trim().toLocaleLowerCase("tr-TR"); const match=searchEntries.find(x=>x.label.toLocaleLowerCase("tr-TR").includes(q)); if(!q)return; if(!match){setError("Panel aramasında eşleşen bir bölüm bulunamadı.");return;} setError("");setPanelSearch("");router.push(match.href);}
  async function signOut(){if(lock.current)return;lock.current=true;setBusy(true);try{await logout();router.replace("/giris");router.refresh();}catch{setError("Çıkış tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin.");}finally{lock.current=false;setBusy(false);}}
- return <header className="admin-header"><div className="header-main"><Link className="header-brand" href="/panel"><img src="/brand/trex-tea-logo.png" alt="TREX Tea"/><span>YÖNETİM PANELİ</span></Link><form className="panel-search" onSubmit={submit}><input aria-label="Panelde ara" value={panelSearch} onChange={e=>setPanelSearch(e.target.value)} placeholder="Panelde ara"/><button type="submit" aria-label="Panelde ara"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg></button></form><div className="header-links"><a href="https://www.trextea.com.tr" target="_blank" rel="noreferrer">Siteyi görüntüle ↗</a>{showNotifications&&<Link href="/bildirimler">● Bildirimler</Link>}<button disabled={busy} onClick={()=>void signOut()}>{busy?"Çıkış yapılıyor…":"Çıkış"}</button></div></div>{error&&<p role="alert">{error}</p>}{role==="ADMIN"&&accessProfile===undefined&&<p role="status">Menü yetkileri kontrol ediliyor…</p>}{role==="ADMIN"&&accessProfile===null&&<div className="notice" role="alert"><p>Menü yetkileri doğrulanamadı. Yetkisiz bölümler gösterilmiyor; bağlantıyı yeniden kontrol edin.</p><button type="button" onClick={()=>{setAccessProfile(undefined);setAccessAttempt(value=>value+1);}}>Yetkileri Yeniden Kontrol Et</button></div>}<nav className="header-nav" aria-label="Yönetim menüsü"><Link className={pathname==="/panel"?"active":""} href="/panel"><i><NavIcon name="home"/></i> ANA SAYFA</Link>{visibleMenus.map(menu=><NavigationMenu key={menu.label} menu={menu} current={active(pathname,menu)} open={openMenu===menu.label} onOpen={()=>setOpenMenu(menu.label)} onClose={()=>setOpenMenu(value=>value===menu.label?null:value)}/>)}</nav></header>;
+ return <header className="admin-header"><div className="header-main"><Link className="header-brand" href="/panel"><img src="/brand/trex-tea-logo.png" alt="TREX Tea"/><span>YÖNETİM PANELİ</span></Link><form className="panel-search" onSubmit={submit}><input aria-label="Panelde ara" value={panelSearch} onChange={e=>setPanelSearch(e.target.value)} placeholder="Panelde ara"/><button type="submit" aria-label="Panelde ara"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg></button></form><div className="header-links"><a href="https://www.trextea.com.tr" target="_blank" rel="noreferrer">Siteyi görüntüle ↗</a>{showNotifications&&<Link href="/bildirimler">● Bildirimler</Link>}<button disabled={busy} onClick={()=>void signOut()}>{busy?"Çıkış yapılıyor…":"Çıkış"}</button></div></div>{error&&<p role="alert">{error}</p>}{role==="ADMIN"&&accessProfile===undefined&&<p role="status">Menü yetkileri kontrol ediliyor…</p>}{role==="ADMIN"&&accessProfile===null&&<div className="notice" role="alert"><p>Menü yetkileri doğrulanamadı. Yetkisiz bölümler gösterilmiyor; bağlantıyı yeniden kontrol edin.</p><button type="button" onClick={()=>{setAccessProfile(undefined);setAccessAttempt(value=>value+1);}}>Yetkileri Yeniden Kontrol Et</button></div>}<nav className="header-nav" aria-label="Yönetim menüsü"><Link className={pathname==="/panel"?"active":""} href="/panel"><i><NavIcon name="home"/></i> ANA SAYFA</Link>{visibleMenus.map(menu=><NavigationMenu key={menu.label} menu={menu} current={active(pathname,menu)} open={openMenu===menu.label} onOpen={()=>setOpenMenu(menu.label)} onClose={()=>setOpenMenu(value=>value===menu.label?null:value)} supportCount={supportCount} supportCountError={supportCountError}/>)}</nav></header>;
 }
 export function AdminNav(){return <Suspense fallback={<header className="admin-header" aria-label="Yönetim menüsü"/>}><AdminNavContent/></Suspense>;}

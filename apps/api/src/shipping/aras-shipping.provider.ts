@@ -16,7 +16,7 @@ export class ArasShippingProvider implements ShippingProvider {
     const orderReference = this.limit(input.orderNumber, 16);
     // Aras validates this identifier strictly and rejects lowercase characters.
     // Keeping it deterministic also makes a retry for the same order idempotent.
-    const integrationCode = this.limit(input.orderId.replaceAll('-', '').toUpperCase(), 32);
+    const integrationCode = this.integrationCodeFor(input.orderId);
     const requestBody = this.envelope({ username, password, orderReference, integrationCode, input });
     if (await this.verifyRegisteredShipment(integrationCode, input.packageBarcode)) {
       return {
@@ -90,11 +90,14 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
     if(rows.length!==1)throw new ConflictException('Aras Sorgusunda Birden Fazla Kayıt Döndü. Sipariş bağlantısı doğrulanamadı. Yeni gönderim yapılmadı.');
     const returnedReference=this.child(rows[0],'IntegrationCode');
     if(typeof returnedReference!=='string'||!returnedReference.trim())throw new ServiceUnavailableException('Aras Sorgu Yanıtında Entegrasyon Kodu Yok. Kayıt doğrulanamadı. Yeni gönderim yapılmadı.');
-    if(returnedReference!==reference)throw new ConflictException('Aras Entegrasyon Kodu Eşleşmiyor. Siparişin kayıtlı kodu ile Aras yanıtı farklı. Yeni gönderim yapılmadı.');
+    const expectedCode=this.normalizeIdentifier(reference),actualCode=this.normalizeIdentifier(returnedReference);
+    if(actualCode!==expectedCode)throw new ConflictException(`Aras Entegrasyon Kodu Eşleşmiyor. Beklenen: ${reference.trim()} · Aras yanıtı: ${returnedReference.trim()}. Yeni gönderim yapılmadı.`);
     const detail=this.child(this.child(rows[0],'PieceDetails'),'PieceDetail'),pieces=Array.isArray(detail)?detail:detail?[detail]:[];
-    if(barcode&&!pieces.some(piece=>String(this.child(piece,'BarcodeNumber'))===barcode))throw new ConflictException('Aras Paket Barkodu Eşleşmiyor');
+    if(barcode&&!pieces.some(piece=>this.normalizeIdentifier(String(this.child(piece,'BarcodeNumber')??''))===this.normalizeIdentifier(barcode)))throw new ConflictException('Aras Paket Barkodu Eşleşmiyor');
     return true;
   }
+  integrationCodeFor(orderId:string) { return this.limit(orderId.replaceAll('-', '').toUpperCase(), 32); }
+  private normalizeIdentifier(value:string) { return value.trim().toUpperCase(); }
   private xml(value: string) { return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'); }
   private decode(value: string) { return value.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'"); }
   private limit(value: string, max: number) { return value.trim().slice(0, max); }
