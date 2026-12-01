@@ -1,0 +1,39 @@
+{
+  "scope": "Director/manager order entry, order editing, pricing, and related dealer/order regressions",
+  "changes": [
+    "Creation options and read failures are keyed by sales channel and reload revision so old-channel products/customers hide before effects",
+    "Current verified creation/edit capability gates cached handlers while background permission checks preserve in-progress drafts",
+    "Creation validates current products, warehouses and customer selection; delivery, quantities, currency, custom prices, COD fees and total bounds are checked before posting",
+    "Unknown creation outcomes retain the exact serialized payload and idempotency key; changed drafts cannot silently become a new order until the prior intent is resolved",
+    "Explicit retry either opens the existing order or completes the original intent; definitive validation/stock errors remain editable without being mistaken for unknown outcomes",
+    "Creation acknowledgements require a valid order identity; confirmed orders cannot be posted again while navigation is pending or fails",
+    "Known saves remain visible as receipts when permission checks overlap the response instead of leaving a stuck busy form",
+    "Edit responses validate item identities, money, quantities, payment/address structure and current route identity",
+    "Empty price fields cannot silently become zero; protected return/coupon/order states independently prevent product or price changes while permitted address corrections remain available",
+    "Edit submits use the latest draft, preserve the existing backend version field, and scope late failures to the current order",
+    "Invalid edit reads expose a reload action; read/validation errors and uncertain creation outcomes use distinct red/amber notices",
+    "The existing admin list was inspected: without an explicit channel filter it includes DEALER_PORTAL orders and their dealer identity; no list-source change was needed"
+  ],
+  "validation": {
+    "admin_order_creation": "passed: real component with synthetic channel races, options recovery, grants, money, stock errors, exact retries, acknowledgement identity, navigation errors and disposal",
+    "order_edit_route_isolation": "passed: real edit/price components, route/role changes, permission rechecks, malformed snapshots, return holds, invalid values, saved receipts and disposal",
+    "manager_order_workspace": "passed",
+    "order_detail_refresh": "passed",
+    "order_detail_permission_loading": "passed",
+    "order_permission_refresh": "passed",
+    "dealer_wallet_database": "passed: isolated PostgreSQL creation, margins, fees, refunds, spending, cancellation, delivery confirmation and request ownership",
+    "dealer_order_detail": "passed",
+    "dealer_tracking_refresh": "passed",
+    "warehouse_queue_and_packing": "passed",
+    "panel_types": "passed: tsc --noEmit --incremental false",
+    "diff_whitespace": "passed"
+  },
+  "limitations": [
+    "Production build and signed-in browser visual/acceptance checks remain required before release; the previous full-build attempts encountered Windows EPERM",
+    "Creation intent retention lasts for the mounted page; this change does not add persistent cross-reload draft storage",
+    "Existing backend validation, role checks, stock locks, idempotency and edit versions remain authoritative; the dedicated price-update endpoint was not given a new concurrency/version contract",
+    "No real orders, stock reservations, payments, commissions or carrier operations were submitted"
+  ],
+  "new_changes_deployed": false,
+  "live_environment_modified": false
+}

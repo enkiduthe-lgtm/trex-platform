@@ -5,46 +5,54 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
 import { useOrderPermissions } from '../../lib/use-order-permissions';
-import { api } from '../../lib/api';
+import { api, apiInView, ApiError } from '../../lib/api';
+import { reviewAdminOrder, verifyAdminOrderOptions, type AdminOrderOptions as Options } from '../../lib/admin-order-review';
 import styles from '../orders.module.css';
 import { customerDeliveryFields } from '../../lib/customer-selection';
 import { matchesCustomer } from '../../lib/customer-search';
 
-type Options = {
-  products: { id:string; name:string; sku:string; amount:string|null; currency:string|null }[];
-  warehouses: { id:string; name:string }[];
-  customers: { id:string; email:string; first_name:string; last_name:string; phone:string|null }[];
-};
 const money = (value:number,currency='TRY') => value.toLocaleString('tr-TR',{style:'currency',currency});
+const emptyOrderForm={salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:''};
 export default function NewOrder() {
   const router = useRouter();
-  const { permissions, loading: accessLoading, error: accessError } = useOrderPermissions();
-  const [options,setOptions] = useState<Options|null>(null);
+  const { permissions, checking: accessLoading, error: accessError, accessRef, refresh:refreshAccess } = useOrderPermissions();
+  const [optionsRecord,setOptionsRecord] = useState<{key:string;value:Options}|null>(null);
   const [optionsRevision,setOptionsRevision]=useState(0);
-  const [optionsError,setOptionsError]=useState('');
-  const [optionsLoading,setOptionsLoading]=useState(false);
+  const [readState,setReadState]=useState({key:'',loading:false,error:''});
   const [message,setMessage] = useState('');
   const [customerSearch,setCustomerSearch] = useState('');
   const [recentCustomerId,setRecentCustomerId] = useState('');
   useEffect(() => {
     try { setRecentCustomerId(window.localStorage.getItem('trex_recent_order_customer') ?? ''); } catch { /* Tarayıcı depolaması kapalıysa müşteri araması çalışmaya devam eder. */ }
   }, []);
-  const matchedCustomers = options?.customers.filter(customer=>matchesCustomer(customer,customerSearch)).slice(0,8)??[];
-  const recentCustomer = options?.customers.find(customer => customer.id === recentCustomerId);
   const [busy,setBusy] = useState(false);
-  const lock = useRef(false);
-  const attempt = useRef<{ payload:string; key:string }|null>(null);
-  const [form,setForm] = useState({ salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:'' });
+  const lock = useRef(false),completed=useRef(false);
+  type Attempt={payload:string;key:string;channel:string;uncertain:boolean};
+  const attempt = useRef<Attempt|null>(null);
+  const [uncertain,setUncertain]=useState(false),[receipt,setReceipt]=useState<{id:string;channel:string}|null>(null);
+  const alive=useRef(false),lifetime=useRef(0);
+  const [form,setForm] = useState(emptyOrderForm);
   const [codServiceFee,setCodServiceFee] = useState('75');
   const [items,setItems] = useState([{ productId:'',quantity:1,unitAmount:'' }]);
+  const optionsKey=form.salesChannel+':'+optionsRevision;
+  const options=permissions.create&&optionsRecord?.key===optionsKey?optionsRecord.value:null;
+  const optionsError=readState.key===optionsKey?readState.error:'';
+  const optionsLoading=!!form.salesChannel&&permissions.create&&(readState.key!==optionsKey||readState.loading);
+  const matchedCustomers=options?.customers.filter(customer=>matchesCustomer(customer,customerSearch)).slice(0,8)??[];
+  const recentCustomer=options?.customers.find(customer=>customer.id===recentCustomerId);
+  const view={form,items,codServiceFee,options,optionsKey};const current=useRef(view);current.current=view;
+  const mayCreate=()=>accessRef.current.ready&&accessRef.current.permissions.create;
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;lifetime.current++;};},[]);
   useEffect(() => {
-    if (!permissions.create || !form.salesChannel) { setOptions(null);setOptionsLoading(false);setOptionsError(''); return; }
+    if (!permissions.create || !form.salesChannel) {setOptionsRecord(null);setReadState({key:'',loading:false,error:''});return;}
     let cancelled=false;
-    setOptions(null);setOptionsError('');setOptionsLoading(true);
-    api<Options>(`/admin/orders/creation-options?channel=${encodeURIComponent(form.salesChannel)}`).then(result=>{if(!cancelled)setOptions(result);}).catch(error => {if(!cancelled)setOptionsError(error instanceof Error ? error.message : 'Sipariş Bilgileri Yüklenemedi');}).finally(()=>{if(!cancelled)setOptionsLoading(false);});
+    setReadState({key:optionsKey,loading:true,error:''});
+    api<unknown>(`/admin/orders/creation-options?channel=${encodeURIComponent(form.salesChannel)}`).then(result=>{if(!cancelled)setOptionsRecord({key:optionsKey,value:verifyAdminOrderOptions(result)});}).catch(error => {if(!cancelled)setReadState({key:optionsKey,loading:false,error:error instanceof Error?error.message:'Sipariş bilgileri yüklenemedi.'});}).finally(()=>{if(!cancelled)setReadState(previous=>previous.key===optionsKey?{...previous,loading:false}:previous);});
     return ()=>{cancelled=true;};
   },[form.salesChannel,permissions.create,optionsRevision]);
   function chooseCustomer(id:string) {
+    if(!alive.current||!mayCreate()||lock.current||!current.current.options||current.current.optionsKey!==optionsKey)return;
+    if(id&&!current.current.options.customers.some(item=>item.id===id))return;
     const customer = options?.customers.find(item => item.id===id);
     if (customer) {
       setRecentCustomerId(customer.id);
@@ -54,29 +62,48 @@ export default function NewOrder() {
   }
   async function submit(event:FormEvent) {
     event.preventDefault();
-    if(lock.current || accessLoading || !permissions.create) return;
-    if(!options || optionsLoading || unavailable){setMessage('Ürün Ve Depo Bilgileri Hazır Olmadan Sipariş Oluşturulamaz.');return;}
-    lock.current=true; setBusy(true); setMessage('');
-    const payload = JSON.stringify({ ...form,codServiceFee:form.paymentMethod.startsWith('COD_')?Number(codServiceFee):undefined,priceChangeReason:form.priceChangeReason || undefined,customerId:form.customerId || undefined,items:items.map(item=>({...item,unitAmount:item.unitAmount===''?undefined:Number(item.unitAmount)})) });
-    if(attempt.current?.payload!==payload) attempt.current={ payload,key:crypto.randomUUID() };
-    try {
-      const result = await api<{ id:string }>('/admin/orders',{ method:'POST',headers:{ 'Idempotency-Key':attempt.current.key },body:payload });
-      router.push(`/siparisler/${result.id}`);
-    } catch(error) {
-      setMessage(error instanceof Error ? error.message : 'Sipariş oluşturulamadı');
-      lock.current=false; setBusy(false);
-    }
+    if(!alive.current||lock.current||completed.current||!mayCreate()||current.current.optionsKey!==optionsKey)return;
+    const latest=current.current;
+    if(!latest.options||optionsLoading||unavailable){setMessage('Ürün ve depo bilgileri hazır olmadan sipariş oluşturulamaz.');return;}
+    let payload:string;
+    try{payload=JSON.stringify(reviewAdminOrder(latest.form,latest.items,latest.codServiceFee,latest.options));}catch(error){setMessage(error instanceof Error?error.message:'Sipariş bilgilerini kontrol edin.');return;}
+    if(attempt.current?.uncertain&&attempt.current.payload!==payload){setMessage('Önceki siparişin sonucu belirsiz. Bilgileri değiştirip yeni kayıt göndermeden önce aşağıdaki düğmeyle aynı siparişi kontrol edin.');return;}
+    if(attempt.current?.payload!==payload)attempt.current={payload,key:crypto.randomUUID(),channel:latest.form.salesChannel,uncertain:false};
+    await sendAttempt(attempt.current);
   }
+  async function sendAttempt(intent:Attempt){
+    if(!alive.current||lock.current||completed.current||!mayCreate()||attempt.current!==intent)return;
+    const epoch=lifetime.current,active=()=>alive.current&&lifetime.current===epoch;
+    const inView=()=>active()&&current.current.form.salesChannel===intent.channel;
+    lock.current=true;setBusy(true);setMessage('');
+    let acknowledged=false;
+    try {
+      const result=await apiInView<{id:string}>(inView,'/admin/orders',{method:'POST',headers:{'Idempotency-Key':intent.key},body:intent.payload});
+      if(!active())return;
+      if(!result||typeof result.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.id))throw new Error('Sipariş kaydı yanıtı doğrulanamadı. Aynı işlem numarasıyla yeniden kontrol edin.');
+      acknowledged=true;intent.uncertain=false;completed.current=true;setUncertain(false);setReceipt({id:result.id,channel:intent.channel});
+      if(inView()&&mayCreate())router.push('/siparisler/'+result.id);
+    } catch(error) {
+      if(!active())return;
+      if(acknowledged){setMessage('Sipariş kaydedildi. Kaydedilen Siparişi Aç bağlantısını kullanın.');return;}
+      intent.uncertain=!(error instanceof ApiError&&error.status>=400&&error.status<500&&error.status!==408);setUncertain(intent.uncertain);
+      setMessage((error instanceof Error?error.message:'Sipariş oluşturulamadı.')+(intent.uncertain?' Kayıt sonucunu doğrulamak için aynı siparişi yeniden kontrol edin.':''));
+    }finally{if(active()){lock.current=false;setBusy(false);}}
+  }
+  function startNew(){if(!alive.current||lock.current||!mayCreate())return;completed.current=false;attempt.current=null;setReceipt(null);setUncertain(false);setMessage('');setForm(emptyOrderForm);setItems([{productId:'',quantity:1,unitAmount:''}]);setCodServiceFee('75');setCustomerSearch('');}
   const total = items.reduce((sum,item) => sum+Number(item.unitAmount!==''?item.unitAmount:(form.currency==='TRY'?options?.products.find(product => product.id===item.productId)?.amount:0) ?? 0)*item.quantity,0);
   const unavailable = !options || !options.warehouses.length || !options.products.some(product => product.amount!==null&&product.currency?.trim()==='TRY');
   return <main><AdminNav/><section className={styles.page}>{accessLoading ? <p role="status">İşlem Yetkileri Kontrol Ediliyor…</p> : (accessError || !permissions.create) && <p role="alert">{accessError || 'Yeni Sipariş Oluşturma Yetkiniz Yok.'}</p>}
     <Link href="/siparisler">← Siparişler</Link><h1>Yeni yönetici siparişi</h1>
     <p className={styles.notice}>Stok sipariş için ayrılır. Havale ve elden nakit siparişleri tahsilat onayını bekler. Elden nakit seçmek, para alındığı anlamına gelmez. Kapıda ödeme siparişleri depoya hazırlanmak üzere gönderilir; ödeme, teslimatta tahsil edilip finans tarafından onaylanana kadar bekliyor görünür.</p>
-    {message&&<p role="alert" className={styles.notice}>{message}</p>}
-    <section className={styles.notice}><label>Satış kanalı<select required value={form.salesChannel} disabled={busy} onChange={event=>{setMessage('');setForm({...form,salesChannel:event.target.value});setItems([{productId:'',quantity:1,unitAmount:''}]);}}><option value="">Kanal seçin</option><option value="RETAIL">Perakende Satış</option><option value="WHOLESALE">Toptan Satış</option><option value="PUBLIC_WEB">Site Satış</option><option value="INSTAGRAM">Instagram Satış</option><option value="DEALER_PORTAL">Bayi Satış</option><option value="MARKETPLACE">Pazaryeri Satış</option></select></label><p>Seçim, sipariş raporları ve kanal bazlı fiyatlandırmada kullanılır. Pazaryeri entegrasyonu bağlandığında kayıtlar otomatik bu kanala düşer.</p></section>
-    {optionsLoading&&<p role="status">Ürün Ve Depo Seçenekleri Yükleniyor…</p>}{optionsError&&<section className={styles.notice}><p role="alert">{optionsError}</p><button type="button" disabled={busy||optionsLoading} onClick={()=>setOptionsRevision(value=>value+1)}>Tekrar Dene</button></section>}
+    {message&&<p role={receipt?'status':'alert'} className={receipt?styles.notice:styles.errorNotice}>{message}</p>}
+    {uncertain&&<section className={styles.warningNotice} role="alert"><p>Önceki kaydın sonucu henüz doğrulanmadı. Kayıt varsa aynı sipariş açılır; yoksa önce gönderdiğiniz bilgilerle tamamlanır. Formda sonradan yapılan değişiklikler bu işlemde kullanılmaz.</p><div className="button-row"><button type="button" disabled={busy||accessLoading||!permissions.create} onClick={()=>{if(attempt.current)void sendAttempt(attempt.current);}}>Kaydı Kontrol Et / Tamamla</button><Link href="/siparisler">Sipariş Listesini Aç</Link></div></section>}
+    {receipt&&!accessLoading&&permissions.viewOrders&&<section className={styles.notice} role="status"><p>Sipariş kaydı oluşturuldu.</p><div className="button-row"><Link href={'/siparisler/'+receipt.id}>Kaydedilen Siparişi Aç</Link><button type="button" disabled={busy||!permissions.create} onClick={startNew}>Yeni Siparişe Başla</button></div></section>}
+    {accessError&&<button type="button" onClick={()=>void refreshAccess()}>Yetkileri Yeniden Kontrol Et</button>}
+    <section className={styles.notice}><label>Satış kanalı<select required value={form.salesChannel} disabled={busy||accessLoading||!permissions.create||!!receipt} onChange={event=>{setMessage('');setForm({...form,salesChannel:event.target.value});setItems([{productId:'',quantity:1,unitAmount:''}]);}}><option value="">Kanal seçin</option><option value="RETAIL">Perakende Satış</option><option value="WHOLESALE">Toptan Satış</option><option value="PUBLIC_WEB">Site Satış</option><option value="INSTAGRAM">Instagram Satış</option><option value="DEALER_PORTAL">Bayi Satış</option><option value="MARKETPLACE">Pazaryeri Satış</option></select></label><p>Seçim, sipariş raporları ve kanal bazlı fiyatlandırmada kullanılır. Pazaryeri entegrasyonu bağlandığında kayıtlar otomatik bu kanala düşer.</p></section>
+    {optionsLoading&&<p role="status">Ürün Ve Depo Seçenekleri Yükleniyor…</p>}{optionsError&&<section className={styles.errorNotice}><p role="alert">{optionsError}</p><button type="button" disabled={busy||optionsLoading||accessLoading||!permissions.create} onClick={()=>setOptionsRevision(value=>value+1)}>Tekrar Dene</button></section>}
     {options&&<form onSubmit={submit} className={styles.newOrder}>
-      <fieldset disabled={accessLoading||!permissions.create||busy||unavailable}><legend>Müşteri ve teslimat</legend><div className={styles.formGrid}>
+      <fieldset disabled={accessLoading||!permissions.create||busy||unavailable||!!receipt}><legend>Müşteri ve teslimat</legend><div className={styles.formGrid}>
         <div className="customer-picker">{recentCustomer && !form.customerId && <div className="customer-suggestions"><button type="button" onClick={()=>chooseCustomer(recentCustomer.id)}><small>Son Kullanılan Müşteri</small><strong>{recentCustomer.first_name} {recentCustomer.last_name}</strong><span>{recentCustomer.email} · {recentCustomer.phone??'Telefon Yok'}</span><small>Bu Müşteriyi Siparişe Ata</small></button></div>}<label>Kayıtlı Müşteri Ara<input value={customerSearch} onChange={event=>setCustomerSearch(event.target.value)} placeholder="Ad, Telefon Veya E-Posta" autoComplete="off" /></label>{customerSearch.trim() && <div className="customer-suggestions">{!matchedCustomers.length&&<p role="status">Eşleşen Müşteri Bulunamadı.</p>}{matchedCustomers.map(customer=><button type="button" key={customer.id} onClick={()=>{chooseCustomer(customer.id);setCustomerSearch('');}}><strong>{customer.first_name} {customer.last_name}</strong><span>{customer.email} · {customer.phone??'Telefon Yok'}</span><small>Bu Müşteriyi Siparişe Ata</small></button>)}</div>}<label>Seçilen Müşteri<select value={form.customerId} onChange={event=>chooseCustomer(event.target.value)}><option value="">Yeni / Misafir Müşteri</option>{options.customers.map(customer=><option key={customer.id} value={customer.id}>{customer.first_name} {customer.last_name} · {customer.email}</option>)}</select></label></div>
         <label>Depo<select required value={form.warehouseId} onChange={event=>setForm({...form,warehouseId:event.target.value})}><option value="">Depo seçin</option>{options.warehouses.map(warehouse=><option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}</select></label>
         <label>Alıcı adı<input required maxLength={160} value={form.recipientName} onChange={event=>setForm({...form,recipientName:event.target.value})}/></label>
