@@ -2,6 +2,12 @@ import { ConflictException, Injectable, ServiceUnavailableException } from '@nes
 import { parseXML } from '@aws-sdk/xml-builder';
 import { ShippingProvider, ShippingProviderInput, ShippingProviderResult } from './shipping-provider.interface';
 type ArasResult = { code: string; message: string; trackingNumber: string | null };
+/** SetOrder may have reached Aras even when its response or read-after-write lookup is missing. */
+export class ArasSubmissionUncertainException extends ConflictException {
+  constructor(readonly integrationCode: string, message: string) {
+    super(message);
+  }
+}
 /** Contract implementation for Aras Kargo's SetOrder SOAP service. */
 @Injectable()
 export class ArasShippingProvider implements ShippingProvider {
@@ -30,12 +36,24 @@ export class ArasShippingProvider implements ShippingProvider {
       headers: { 'content-type': 'text/xml; charset=utf-8', SOAPAction: '"http://tempuri.org/SetOrder"' },
       body: requestBody,
       signal: AbortSignal.timeout(15_000), redirect:'error',
-    }).catch(() => { throw new ServiceUnavailableException('Aras Kargo Servisine Ulaşılamadı'); });
-    const payload = await response.text();
-    if (!response.ok) throw new ServiceUnavailableException(`Aras Kargo İsteği Başarısız (${response.status})`);
-    const result = this.parse(payload);
+    }).catch(() => { throw new ArasSubmissionUncertainException(integrationCode, 'Aras gönderim isteğinin yanıtı alınamadı. Gönderi durumu doğrulanmadan yeniden gönderilmeyecek.'); });
+    let payload: string;
+    try { payload = await response.text(); }
+    catch { throw new ArasSubmissionUncertainException(integrationCode, 'Aras gönderim yanıtı tamamlanamadı. Gönderi durumu doğrulanmadan yeniden gönderilmeyecek.'); }
+    if (!response.ok) throw new ArasSubmissionUncertainException(integrationCode, `Aras gönderim isteğine ${response.status} yanıtı verdi. Kayıt doğrulanmadan yeniden gönderilmeyecek.`);
+    let result: ArasResult;
+    try { result = this.parse(payload); }
+    catch { throw new ArasSubmissionUncertainException(integrationCode, 'Aras gönderim yanıtı okunamadı. Kayıt doğrulanmadan yeniden gönderilmeyecek.'); }
     if (result.code !== '0') throw new ConflictException(`Aras Gönderi Kaydı Reddedildi: ${result.message || result.code}`);
-    if(!await this.verifyRegisteredShipment(integrationCode,input.packageBarcode))throw new ConflictException('Aras Gönderi Kaydı Sorguda Bulunamadı');
+    try {
+      if (!await this.verifyRegisteredShipment(integrationCode, input.packageBarcode)) {
+        throw new ArasSubmissionUncertainException(integrationCode, 'Aras gönderim isteğini kabul etti ancak kayıt sorguda henüz görünmüyor. Durum tekrar doğrulanana kadar yeni gönderim yapılmayacak.');
+      }
+    } catch (error) {
+      if (error instanceof ArasSubmissionUncertainException) throw error;
+      const detail = error instanceof Error ? error.message : 'Doğrulama yanıtı alınamadı';
+      throw new ArasSubmissionUncertainException(integrationCode, `Aras gönderim isteğini kabul etti ancak kayıt doğrulanamadı: ${detail}. Yeni gönderim yapılmayacak.`);
+    }
     return {
       reference: integrationCode,
       trackingNumber: result.trackingNumber,
@@ -83,6 +101,7 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
     if(this.child(body,'Fault'))throw new ServiceUnavailableException('Aras Kayıt Sorgusunu Reddetti');
     const result=this.child(this.child(body,'GetOrderWithIntegrationCodeResponse'),'GetOrderWithIntegrationCodeResult');
     if(result===undefined)throw new ServiceUnavailableException('Aras Kayıt Sorgu Yanıtı Geçersiz');
+    if (this.isNotFound(this.child(result, 'ResultMessage')) || this.isNotFound(this.child(result, 'ResultCode'))) return false;
     const value=this.child(result,'Order'),rows=Array.isArray(value)?value:value?[value]:[];
     if(!rows.length)return false;
     // An ambiguous or incomplete reply is not evidence that no shipment exists.
@@ -90,6 +109,10 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
     if(rows.length!==1)throw new ConflictException('Aras Sorgusunda Birden Fazla Kayıt Döndü. Sipariş bağlantısı doğrulanamadı. Yeni gönderim yapılmadı.');
     const returnedReference=this.child(rows[0],'IntegrationCode');
     if(typeof returnedReference!=='string'||!returnedReference.trim())throw new ServiceUnavailableException('Aras Sorgu Yanıtında Entegrasyon Kodu Yok. Kayıt doğrulanamadı. Yeni gönderim yapılmadı.');
+    // Some Aras responses put the not-found message in the IntegrationCode
+    // node itself, after echoing the requested value. That is absence, not a
+    // different integration code, and must never be treated as a match.
+    if (this.isNotFound(returnedReference)) return false;
     const expectedCode=this.normalizeIdentifier(reference),actualCode=this.normalizeIdentifier(returnedReference);
     if(actualCode!==expectedCode)throw new ConflictException(`Aras Entegrasyon Kodu Eşleşmiyor. Beklenen: ${reference.trim()} · Aras yanıtı: ${returnedReference.trim()}. Yeni gönderim yapılmadı.`);
     const detail=this.child(this.child(rows[0],'PieceDetails'),'PieceDetail'),pieces=Array.isArray(detail)?detail:detail?[detail]:[];
@@ -98,6 +121,7 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
   }
   integrationCodeFor(orderId:string) { return this.limit(orderId.replaceAll('-', '').toUpperCase(), 32); }
   private normalizeIdentifier(value:string) { return value.trim().toUpperCase(); }
+  private isNotFound(value:unknown) { return typeof value==='string' && value.toLocaleUpperCase('tr-TR').includes('KAYIT BULUNAMADI'); }
   private xml(value: string) { return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'); }
   private decode(value: string) { return value.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'"); }
   private limit(value: string, max: number) { return value.trim().slice(0, max); }

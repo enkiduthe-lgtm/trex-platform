@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { MockShippingProvider } from './mock-shipping.provider';
-import { ArasShippingProvider } from './aras-shipping.provider';
+import { ArasShippingProvider, ArasSubmissionUncertainException } from './aras-shipping.provider';
 import { ShippingProvider, ShippingProviderResult } from './shipping-provider.interface';
 import { assertMockIntegrationAllowed } from '../config/mock-integration-policy';
 import { UpdateShipmentStatusDto } from './dto/update-shipment-status.dto';
@@ -88,13 +88,26 @@ export class ShippingService {
     const result = await this.db.transaction(async client => {
       const locked = await client.query<{locked:boolean}>(`SELECT pg_try_advisory_xact_lock(hashtextextended('trex.shipment:' || $1::uuid::text,0)) AS locked`,[orderId]);
       if (!locked.rows[0]?.locked) throw new ConflictException('Bu Siparişin Kargo Kaydı Şu Anda İşleniyor.');
-      const existing = await client.query<{ id: string; status: string; sales_status?:string;fulfillment_hold?:boolean; tracking_number: string | null;provider:string;provider_reference:string;package_barcode:string|null;order_number:string;tracking_direction_code:string|null }>(`SELECT s.id,s.status,s.tracking_number,s.provider,s.provider_reference,s.tracking_direction_code,o.order_number,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,(SELECT pk.package_barcode FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL ORDER BY pk.packed_at DESC LIMIT 1) AS package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`, [orderId]);
+      const existing = await client.query<{ id: string; status: string; sales_status?:string;fulfillment_hold?:boolean; tracking_number: string | null;provider:string;provider_reference:string|null;provider_payload:unknown;package_barcode:string|null;order_number:string;order_status:string;tracking_direction_code:string|null }>(`SELECT s.id,s.status,s.tracking_number,s.provider,s.provider_reference,s.provider_payload,s.tracking_direction_code,o.order_number,o.status AS order_status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,(SELECT pk.package_barcode FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL ORDER BY pk.packed_at DESC LIMIT 1) AS package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`, [orderId]);
       if(existing.rows[0]?.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş için kargo kaydı oluşturulamaz.');
       if(existing.rows[0]?.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan yeni kargo kaydı oluşturulamaz.');
       if (existing.rows[0]?.tracking_direction_code === '3') throw new ConflictException('Aras tarafından iade bildirilen gönderi yeniden kaydedilemez. İade işlemlerini kontrol edin.');
       if (existing.rows[0]?.status === 'CREATED') {
         const row=existing.rows[0];
-        if(row.provider!=='aras'||(row.provider_reference&&row.package_barcode&&await this.aras.verifyRegisteredShipment(row.provider_reference,row.package_barcode)))return {value:{shipmentId:row.id,trackingNumber:row.tracking_number===row.order_number?null:row.tracking_number,replayed:true}};
+        if(row.provider!=='aras')return {value:{shipmentId:row.id,trackingNumber:row.tracking_number===row.order_number?null:row.tracking_number,replayed:true}};
+        if(!row.provider_reference||!row.package_barcode)throw new ConflictException('Aras gönderi kaydı mevcut ancak doğrulama bilgisi eksik. Yeni gönderim yapılmadı.');
+        if(await this.aras.verifyRegisteredShipment(row.provider_reference,row.package_barcode))return {value:{shipmentId:row.id,trackingNumber:row.tracking_number===row.order_number?null:row.tracking_number,replayed:true}};
+        throw new ConflictException('Aras gönderi kaydı sorguda henüz görünmüyor. Mevcut kayıt korundu; yeni gönderim yapılmadı.');
+      }
+      if(existing.rows[0]?.status==='FAILED'&&existing.rows[0].provider==='aras'&&this.isRegistrationPending(existing.rows[0].provider_payload)){
+        const row=existing.rows[0];
+        if(row.order_status!=='PROCESSING')throw new ConflictException('Aras gönderim denemesi doğrulanmayı bekliyor ancak sipariş hazırlık durumunda değil. Yeni gönderim yapılmadı.');
+        if(!row.provider_reference||!row.package_barcode)throw new ConflictException('Aras gönderim denemesi belirsiz. Önce MÖK ve paket barkodunu kontrol edin; yeni gönderim yapılmadı.');
+        if(!await this.aras.verifyRegisteredShipment(row.provider_reference,row.package_barcode))throw new ConflictException('Aras gönderim yanıtı belirsiz ve kayıt henüz sorguda görünmüyor. Durum yeniden kontrol edilmeli; yeni gönderim yapılmadı.');
+        await client.query("UPDATE shipments SET status='CREATED',failure_reason=NULL,provider_payload=COALESCE(provider_payload,'{}'::jsonb)||$2::jsonb,updated_at=now() WHERE id=$1",[row.id,JSON.stringify({registrationPending:false,registrationVerified:true})]);
+        await client.query("INSERT INTO shipment_events(shipment_id,status,provider_event_id,description) VALUES($1,'CREATED',$2,$3) ON CONFLICT(shipment_id,provider_event_id) DO NOTHING",[row.id,`aras-verified:${row.provider_reference}`,'Aras gönderi kaydı yeniden sorgulanarak doğrulandı']);
+        await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[userId??null,'shipment.aras.registration_recovered','shipment',row.id,JSON.stringify({orderId,reference:row.provider_reference,packageBarcode:row.package_barcode})]);
+        return {value:{shipmentId:row.id,trackingNumber:row.tracking_number===row.order_number?null:row.tracking_number,replayed:true}};
       }
       if(existing.rows[0]&&!['CREATED','FAILED'].includes(existing.rows[0].status))throw new ConflictException('Bu Gönderi Durumunda Yeni Kargo Kaydı Oluşturulamaz');
       const order = await client.query<{ id: string; order_number:string; sales_status?:string;fulfillment_hold?:boolean; total_amount:string; currency:string; payment_provider:string }>(`SELECT o.id,o.order_number,o.total_amount,o.currency,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,(SELECT p.provider FROM payments p WHERE p.checkout_id=o.checkout_id ORDER BY p.created_at DESC,id DESC LIMIT 1) AS payment_provider FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PROCESSING' FOR UPDATE OF o`, [orderId]); if (!order.rows[0]) throw new NotFoundException('Kargolanabilir sipariş bulunamadı. Sipariş önce paketleme adımını tamamlamalıdır.');
@@ -109,7 +122,10 @@ export class ShippingService {
         created = await configured.client.createShipment({ paymentProvider:order.rows[0].payment_provider, totalAmount:order.rows[0].total_amount, currency:order.rows[0].currency, orderId, orderNumber:order.rows[0].order_number, recipientName: address.rows[0].recipient_name, phone: address.rows[0].phone, city: address.rows[0].city, district: address.rows[0].district, addressLine: address.rows[0].address_line, postalCode:address.rows[0].postal_code, packageBarcode: packed.rows[0].package_barcode });
       } catch (error) {
         const message=error instanceof Error ? error.message : 'Bilinmeyen kargo sağlayıcı hatası';
-        await client.query("INSERT INTO shipments (order_id,provider,status,failure_reason) VALUES ($1,$2,'FAILED',$3) ON CONFLICT (order_id) DO UPDATE SET failure_reason=EXCLUDED.failure_reason,updated_at=now() WHERE shipments.status IN ('CREATED','FAILED')", [orderId,configured.name,message]);
+        const uncertain=error instanceof ArasSubmissionUncertainException&&configured.name==='aras';
+        const providerReference=uncertain?error.integrationCode:null;
+        const providerPayload=uncertain?JSON.stringify({registrationPending:true,packageBarcode:packed.rows[0].package_barcode,registrationAttemptedAt:new Date().toISOString()}):null;
+        await client.query("INSERT INTO shipments (order_id,provider,status,failure_reason,provider_reference,provider_payload) VALUES ($1,$2,'FAILED',$3,$4,$5) ON CONFLICT (order_id) DO UPDATE SET failure_reason=EXCLUDED.failure_reason,provider_reference=COALESCE(EXCLUDED.provider_reference,shipments.provider_reference),provider_payload=COALESCE(EXCLUDED.provider_payload,shipments.provider_payload),updated_at=now() WHERE shipments.status IN ('CREATED','FAILED')", [orderId,configured.name,message,providerReference,providerPayload]);
         await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)',[userId??null,'shipment.creation_failed','order',orderId,JSON.stringify({provider:configured.name,error:message})]);
         return {error};
       }
@@ -121,5 +137,10 @@ export class ShippingService {
     });
     if ('error' in result) throw result.error;
     return result.value;
+  }
+  private isRegistrationPending(value:unknown):boolean{
+    let parsed=value;
+    if(typeof parsed==='string'){try{parsed=JSON.parse(parsed);}catch{return false;}}
+    return Boolean(parsed&&typeof parsed==='object'&&(parsed as {registrationPending?:unknown}).registrationPending===true);
   }
 }
