@@ -1,0 +1,28 @@
+{
+  "scope": "Order, dealer, manager and commission administration; current batch focuses on role-safe management commissions and net payable calculations",
+  "changes": [
+    "Staff commission page now requires the current COMMISSIONS.VIEW permission and isolates cached month data across role changes",
+    "Manager-only commission settings, rates, finance account reads and payout actions are restricted to the current SUPER_ADMIN session",
+    "Commission input rejects blank, malformed, excessive and over-precision amounts while allowing an explicit zero commission",
+    "Commission recipients, active users, product/rate data, account choices and ledger entries are validated before use",
+    "API exposes each confirmed earning's remaining payable commission after all reversals, including reversals entered in another month",
+    "Fully reversed earnings cannot be submitted for payment; page and spreadsheet show paid amount separately from the current payable balance",
+    "Commission write failures are shown as definite validation errors or an uncertain outcome with no automatic repeat",
+    "Marketplace orders are asserted to map to retail commission channel rates"
+  ],
+  "validation": {
+    "management_commission_handlers": "passed: current access before effects, role switch isolation, settings/rate validation, invalid rates, cached clicks, unknown writes, finance accounts, payable balance and disposal",
+    "management_commission_markup": "passed: manager privacy, account failure, role-gated payout and zero/unknown balance disabled",
+    "staff_pool_database": "passed: delivery-based rates and allocations, cross-month returns/net payable, fully reversed no-payment, marketplace retail mapping, idempotency and role privacy",
+    "permission_tests": "passed: 18 role/grant cases",
+    "admin_typecheck": "passed",
+    "api_typecheck": "passed",
+    "whitespace": "passed"
+  },
+  "limitations": [
+    "Next production build and signed-in browser appearance review remain before release",
+    "No production orders or payment entries were changed"
+  ],
+  "deployed": false,
+  "live_environment_modified": false
+}

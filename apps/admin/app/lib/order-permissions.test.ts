@@ -143,3 +143,13 @@ test('campaign creation and activation approval require distinct grants',()=>{
  assert.equal(orderPermissions('ADMIN',{configured:true,grants:['CAMPAIGNS.APPROVE']}).campaignApprove,false);
  assert.equal(orderPermissions('DEALER').campaignCreate,false);
 });
+
+test('commission views require their own access and never grant other actions',()=>{
+ const view=orderPermissions('ADMIN',{configured:true,grants:['COMMISSIONS.VIEW']});
+ assert.equal(view.viewCommissions,true);assert.equal(view.viewOrders,false);assert.equal(view.financeApprove,false);
+ assert.equal(orderPermissions('ADMIN',{configured:true,grants:['COMMISSIONS.APPROVE']}).viewCommissions,false);
+ assert.equal(orderPermissions('ADMIN',{configured:true,grants:['ORDERS.VIEW']}).viewCommissions,false);
+ assert.equal(orderPermissions('SUPER_ADMIN').viewCommissions,true);assert.equal(orderPermissions('FINANCE').viewCommissions,true);
+ assert.equal(orderPermissions('ADMIN',{configured:false,grants:null}).viewCommissions,true);
+ assert.equal(orderPermissions('WAREHOUSE').viewCommissions,false);assert.equal(orderPermissions('DEALER').viewCommissions,false);
+});

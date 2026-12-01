@@ -2,21 +2,24 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'..'),ts=require(path.join(root,'node_modules/typescript'));
 const compile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-function helper(name){const box={exports:{},require:module=>module.startsWith('.')?helper(path.join(path.dirname(name),module)):require(module)};vm.runInNewContext(compile(fs.readFileSync(path.join(root,'apps/admin/app/lib',name+'.ts'),'utf8')),box);return box.exports;}
-const entry={id:'earned',order_item_id:'item',recipient_user_id:'executive',staff_role:'EXECUTIVE',staff_channel_group:'RETAIL',staff_unit_amount:'6.00',staff_share_count:3,amount:'12.00',currency:'TRY',status:'CONFIRMED',entry_kind:'EARN',created_at:'2026-11-21T10:00:00Z',paid_at:null,staff_paid_amount:null,note:null,order_number:'NOV-ORDER',product_name:'Test Tea',sku:'tea',quantity:2,recipient_email:'private@example.test'};
-const pool=(number='NOV-ORDER',own=false)=>({canManage:!own,canSeeAll:!own,settings:own?null:{executive_count:3,executive_ids:['a','b','c'],director_id:'director'},rates:[],users:[],products:[],entries:[{...entry,order_number:number}]});
+function helper(name){const box={exports:{},Error,require:module=>module.startsWith('.')?helper(path.join(path.dirname(name),module)):require(module)};vm.runInNewContext(compile(fs.readFileSync(path.join(root,'apps/admin/app/lib',name+'.ts'),'utf8')),box);return box.exports;}
+const entry={id:'earned',order_item_id:'item',recipient_user_id:'executive',staff_role:'EXECUTIVE',staff_channel_group:'RETAIL',staff_unit_amount:'6.00',staff_share_count:3,amount:'12.00',currency:'TRY',status:'CONFIRMED',entry_kind:'EARN',created_at:'2026-11-21T10:00:00Z',paid_at:null,staff_paid_amount:null,staff_payable_amount:'12.00',note:null,order_number:'NOV-ORDER',product_name:'Test Tea',sku:'tea',quantity:2,recipient_email:'private@example.test'};
+const pool=(number='NOV-ORDER',own=false)=>({canManage:!own,canSeeAll:!own,settings:own?null:{executive_count:3,executive_ids:['a','b','c'],director_id:'director'},rates:[],users:own?[]:['a','b','c','d','director'].map(id=>({id,email:id+'@example.test'})),products:own?[]:[{id:'tea',name:'Test Tea',sku:'tea'}],entries:[{...entry,order_number:number}]});
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const nodes=tree=>!tree||typeof tree!=='object'?[]:Array.isArray(tree)?tree.flatMap(nodes):[tree,...nodes(tree.props?.children)];
 const text=tree=>typeof tree==='string'||typeof tree==='number'?String(tree):!tree?'':Array.isArray(tree)?tree.map(text).join(''):text(tree.props?.children);
 const button=(tree,label)=>nodes(tree).find(node=>node.type==='button'&&text(node)===label);
-function mount(){
+class ApiError extends Error{constructor(message,status){super(message);this.status=status;}}
+function mount(role='SUPER_ADMIN'){
+ const access={role,loading:false,checking:false,permissions:{viewCommissions:true},error:'',accessRef:{current:{ready:true,role,permissions:{viewCommissions:true}}},refresh(){}};
  const states=[],refs=[],effects=[],requests=[],downloads=[];let stateIndex,refIndex,effectIndex,pending,tree,disposed=false;
  const react={useState(initial){const n=stateIndex++;if(!(n in states))states[n]=n===1?'2026-11':typeof initial==='function'?initial():initial;return [states[n],value=>{assert(!disposed,'Disposed page received a late state update');states[n]=typeof value==='function'?value(states[n]):value;}];},useRef(initial){const n=refIndex++;return refs[n]??(refs[n]={current:initial});},useEffect(callback,deps){const n=effectIndex++,old=effects[n];if(!old||deps.some((value,index)=>!Object.is(value,old.deps[index])))pending.push({n,callback,deps});}};
  const box={exports:{},Error,Intl,Date,document:{getElementById:()=>({scrollIntoView(){}})},require(name){
   if(name==='react')return react;if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};
   if(name==='next/link')return {default:'a'};if(name.endsWith('/admin-nav'))return {AdminNav:()=>null};if(name.endsWith('/metric-chart'))return {MetricChart:()=>null};
   if(name.endsWith('.css'))return {default:new Proxy({},{get:(_,key)=>String(key)})};
-  if(name.endsWith('/api'))return {api:(route,init)=>new Promise((resolve,reject)=>requests.push({route,init,resolve,reject}))};
+  if(name.endsWith('/api'))return {ApiError,api:(route,init)=>new Promise((resolve,reject)=>requests.push({route,init,resolve,reject})),apiInView:(current,route,init)=>new Promise((resolve,reject)=>requests.push({route,init,resolve,reject,current}))};
+  if(name.endsWith('/use-order-permissions'))return {useOrderPermissions:()=>access};
   if(name.endsWith('/xlsx'))return {downloadXlsx:(...args)=>downloads.push(args)};
   if(name.startsWith('../../lib/'))return helper(name.slice('../../lib/'.length));throw Error(name);
  }};
@@ -25,11 +28,15 @@ function mount(){
  function changeMonth(month,commit=true){const input=nodes(tree).find(node=>node.type==='input'&&node.props['aria-label']==='Hakediş Ayı');assert(input);input.props.onChange({target:{value:month}});return render(commit);}
  function submitSettings(){const form=nodes(tree).find(node=>node.type==='form');assert(form);form.props.onSubmit({preventDefault(){}});}
  function editCount(value){const input=nodes(tree).find(node=>node.type==='input'&&node.props.max==='100');assert(input);input.props.onChange({target:{value:String(value)}});render();}
+ function toggleUser(id){const label=nodes(tree).find(node=>node.type==='label'&&text(node)===id+'@example.test');assert(label);nodes(label).find(node=>node.type==='input').props.onChange({target:{checked:true}});render();}
+ function editRate(values){const form=nodes(tree).find(node=>node.props?.id==='rate-form');assert(form);for(const [index,value] of Object.entries(values)){const fields=nodes(form).filter(node=>['input','select'].includes(node.type));fields[Number(index)].props.onChange({target:{value}});}render();}
+ function submitRate(){nodes(tree).find(node=>node.props?.id==='rate-form').props.onSubmit({preventDefault(){}});}
+ function setAccount(value){const select=nodes(tree).find(node=>node.type==='label'&&text(node).startsWith('Ödeme Hesabı'));nodes(select).find(node=>node.type==='select').props.onChange({target:{value}});render();}
  function dispose(){for(const effect of effects)effect?.cleanup?.();disposed=true;}
- render();return {requests,downloads,render,changeMonth,submitSettings,editCount,dispose,get tree(){return tree;},get writes(){return requests.filter(request=>request.init?.method==='POST');}};
+ render();return {access,requests,downloads,render,changeMonth,submitSettings,editCount,toggleUser,editRate,submitRate,setAccount,dispose,get tree(){return tree;},get writes(){return requests.filter(request=>request.init?.method==='POST');}};
 }
 async function settle(h,request,data=pool(),finance={accounts:[{id:'tl',name:'TL Account',currency:'TRY'},{id:'eur',name:'Euro',currency:'EUR'}]}){
- request.resolve(data);await flush();if(data.canSeeAll){const account=h.requests.at(-1);assert.equal(account.route,'/admin/commissions');finance instanceof Error?account.reject(finance):account.resolve(finance);await flush();}h.render();
+ request.resolve(data);await flush();if(data.canSeeAll&&h.access.role==='SUPER_ADMIN'){const account=h.requests.at(-1);assert.equal(account.route,'/admin/commissions');finance instanceof Error?account.reject(finance):account.resolve(finance);await flush();}h.render();
 }
 async function main(){
  const app=mount();await settle(app,app.requests[0],pool(),new Error('Finance unavailable'));assert(text(app.tree).includes('NOV-ORDER'));assert(text(app.tree).includes('Ürün Ve Kanal Prim Tutarları'));assert(text(app.tree).includes('Finance unavailable'));
@@ -40,9 +47,9 @@ async function main(){
  const before=app.requests.length;app.changeMonth('2026-10',false);assert(!text(app.tree).includes('NOV-ORDER'));cachedExport();cachedSave({preventDefault(){}});assert.equal(app.downloads.length,0);assert.equal(app.requests.length,before);
  app.render();app.requests.at(-1).reject(new Error('October unavailable'));await flush();app.render();assert(!text(app.tree).includes('NOV-ORDER'));assert(text(app.tree).includes('October unavailable'));
  // A restricted own-only response never initiates finance lookup or exposes director settings.
- const own=mount();await settle(own,own.requests[0],pool('OWN-ORDER',true));assert.equal(own.requests.length,1);assert(!text(own.tree).includes('Ürün Ve Kanal Prim Tutarları'));
+ const own=mount('ADMIN');await settle(own,own.requests[0],pool('OWN-ORDER',true));assert.equal(own.requests.length,1);assert(!text(own.tree).includes('Ürün Ve Kanal Prim Tutarları'));
  // Same-period failed writes preserve the draft; repeated clicks never overlap.
- const retry=mount();await settle(retry,retry.requests[0]);retry.editCount(4);retry.submitSettings();retry.submitSettings();assert.equal(retry.writes.length,1);retry.writes[0].reject(new Error('Save failed'));await flush();retry.render();assert(text(retry.tree).includes('Save failed'));assert.equal(nodes(retry.tree).find(node=>node.type==='input'&&node.props.max==='100').props.value,4);
+ const retry=mount();await settle(retry,retry.requests[0]);retry.editCount(4);retry.toggleUser('d');retry.submitSettings();retry.submitSettings();assert.equal(retry.writes.length,1);retry.writes[0].reject(new ApiError('Save failed',400));await flush();retry.render();assert(text(retry.tree).includes('Save failed'));assert.equal(nodes(retry.tree).find(node=>node.type==='input'&&node.props.max==='100').props.value,4);
  retry.submitSettings();assert.equal(retry.writes.length,2);retry.writes[1].resolve({});await flush();const followup=retry.requests.at(-1);assert(!followup.init);followup.reject(new Error('Refresh offline'));await flush();retry.render();assert(text(retry.tree).includes('Kaydedildi.'));assert(text(retry.tree).includes('Refresh offline'));assert(text(retry.tree).includes('tekrar göndermeyin'));
  // A late old-period write cannot update the new period or trigger another load.
  for(const fails of [false,true]){
@@ -56,6 +63,24 @@ async function main(){
  const closed=mount();await settle(closed,closed.requests[0]);closed.submitSettings();const length=closed.requests.length;closed.dispose();closed.writes[0].resolve({});await flush();assert.equal(closed.requests.length,length);
  const reading=mount();reading.dispose();reading.requests[0].resolve(pool());await flush();assert.equal(reading.requests.length,1,'Disposed pool responses must not start a finance request');
  const finance=mount();finance.requests[0].resolve(pool());await flush();finance.dispose();finance.requests[1].resolve({accounts:[{id:'stale',currency:'TRY'}]});await flush();
+ // Current access is checked even by cached handlers before another render.
+ const guarded=mount();await settle(guarded,guarded.requests[0]);const cachedSettings=nodes(guarded.tree).find(node=>node.type==='form').props.onSubmit,cachedReport=button(guarded.tree,"Excel'e Aktar").props.onClick;
+ guarded.editCount(4);guarded.toggleUser('d');guarded.access.accessRef.current.ready=false;guarded.access.checking=true;cachedSettings({preventDefault(){}});cachedReport();assert.equal(guarded.writes.length,0);assert.equal(guarded.downloads.length,0);guarded.render();assert.equal(nodes(guarded.tree).find(node=>node.type==='input'&&node.props.max==='100').props.value,4);assert(button(guarded.tree,'Prim Tutarlarını Kaydet').props.disabled);
+ guarded.access.accessRef.current={ready:true,role:'ADMIN',permissions:{viewCommissions:true}};cachedSettings({preventDefault(){}});assert.equal(guarded.writes.length,0);guarded.access.role='ADMIN';guarded.access.checking=false;guarded.render(false);assert(!text(guarded.tree).includes('NOV-ORDER'));guarded.render();await settle(guarded,guarded.requests.at(-1),pool('OWN-AFTER-DEMOTION',true));assert(!text(guarded.tree).includes('Prim Tutarlarını Kaydet'));guarded.dispose();
+ // Invalid rates never turn an empty field into zero; explicit zero is valid.
+ const rates=mount();await settle(rates,rates.requests[0]);rates.editRate({0:'tea',2:'',3:'7.00'});rates.submitRate();assert.equal(rates.writes.length,0);assert(text(rates.render()).includes('Her iki prim tutarını girin'));
+ for(const invalid of ['1e2','1.001','-1','NaN','10000000000.00']){rates.editRate({2:invalid});rates.submitRate();assert.equal(rates.writes.length,0);rates.render();}
+ rates.editRate({2:'0',3:'7.25'});rates.submitRate();rates.submitRate();assert.equal(rates.writes.length,1);assert.equal(JSON.parse(rates.writes[0].init.body).executiveAmount,0);assert.equal(JSON.parse(rates.writes[0].init.body).directorAmount,7.25);rates.dispose();rates.writes[0].resolve({});await flush();
+ // Invalid sharing selections are rejected before a write.
+ const sharing=mount();await settle(sharing,sharing.requests[0]);for(const invalid of [0,1.5,101,4]){sharing.editCount(invalid);sharing.submitSettings();assert.equal(sharing.writes.length,0);}sharing.dispose();
+ // Net payment amount comes from the full history, independently of the report month.
+ const pay=mount();await settle(pay,pay.requests[0],{...pool(),entries:[{...entry,staff_payable_amount:'5.00'}]});pay.setAccount('tl');assert(text(pay.tree).includes('Kesinti Sonrası Ödenebilir:'));const oldPay=button(pay.tree,'Ödendi Kaydet').props.onClick;oldPay();oldPay();assert.equal(pay.writes.length,1);assert.equal(JSON.parse(pay.writes[0].init.body).accountId,'tl');pay.writes[0].resolve({});await flush();await settle(pay,pay.requests.at(-1),{...pool(),entries:[{...entry,status:'PAID',staff_paid_amount:'5.00',paid_at:'2026-11-23T10:00:00Z',staff_payable_amount:'5.00'}]});oldPay();assert.equal(pay.writes.length,1,'Old payment handler cannot use the previous snapshot');pay.dispose();
+ for(const payable of ['0.00',undefined]){const none=mount();await settle(none,none.requests[0],{...pool(),entries:[{...entry,staff_payable_amount:payable}]});none.setAccount('tl');const action=button(none.tree,'Ödendi Kaydet');assert(action.props.disabled);action.props.onClick();assert.equal(none.writes.length,0);none.dispose();}
+ const readonly=mount('FINANCE');await settle(readonly,readonly.requests[0],{...pool('FINANCE-ORDER',true),canSeeAll:true});assert.equal(readonly.requests.length,1);assert(!button(readonly.tree,'Ödendi Kaydet'));assert(text(readonly.tree).includes('FINANCE-ORDER'));readonly.dispose();
+ // Unknown outcomes only trigger a GET, while a confirmed save during access checking keeps a receipt.
+ const unknown=mount();await settle(unknown,unknown.requests[0]);unknown.submitSettings();unknown.writes[0].reject(new Error('Network lost'));await flush();assert.equal(unknown.requests.at(-1).init,undefined);await settle(unknown,unknown.requests.at(-1));assert(text(unknown.tree).includes('otomatik tekrarlanmadı'));assert.equal(unknown.writes.length,1);unknown.dispose();
+ const overlap=mount();await settle(overlap,overlap.requests[0]);overlap.submitSettings();overlap.access.accessRef.current.ready=false;overlap.access.checking=true;overlap.writes[0].resolve({});await flush();overlap.render();assert(text(overlap.tree).includes('Kaydedildi.'));assert(!nodes(overlap.tree).some(node=>node.type==='form'));overlap.access.accessRef.current.ready=true;overlap.access.checking=false;overlap.render();button(overlap.tree,'Tekrar Dene').props.onClick();await settle(overlap,overlap.requests.at(-1));assert.equal(overlap.writes.length,1);overlap.dispose();
+ for(const invalid of [{...pool(),entries:[{...entry,amount:'NaN'}]},{...pool(),entries:[{...entry,staff_payable_amount:'13.00'}]},{...pool(),entries:[entry,entry]}]){const malformed=mount();malformed.requests[0].resolve(invalid);await flush();malformed.render();assert(text(malformed.tree).includes('doğrulanamadı'));assert(!text(malformed.tree).includes('NOV-ORDER'));malformed.dispose();}
  app.dispose();own.dispose();retry.dispose();
  console.log('Management commission loading passed: month-bound records/export/write guards, own-only finance privacy, isolated account retry, preserved failed drafts, recorded-success/read-failure receipts, late-write isolation and disposal. No live writes.');
 }

@@ -46,5 +46,6 @@ export function orderPermissions(role: string, profile?: AccessProfile) {
     notificationRetry: allowed('NOTIFICATIONS', 'CREATE', ['ADMIN']),
     campaignCreate: allowed('CAMPAIGNS', 'CREATE', ['ADMIN']),
     campaignApprove: allowed('CAMPAIGNS', 'APPROVE', ['ADMIN']),
+    viewCommissions: allowed('COMMISSIONS', 'VIEW', ['ADMIN', 'FINANCE']),
   };
 }

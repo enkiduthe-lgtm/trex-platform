@@ -59,6 +59,12 @@ async function main(){
  const returned=uuid(60);await db.query('INSERT INTO return_items VALUES($1,$2,1)',[returned,newItem]);await commissions.reverseForOrder(newOrder,master.id,'Partial Return',undefined,returned);
  assert.equal((await commissions.reverseForOrder(newOrder,master.id,'Retry',undefined,returned)).reversed,0);
  const newDirector=(await db.query("SELECT id FROM commission_entries WHERE order_id=$1 AND staff_role='DIRECTOR' AND entry_kind='EARN'",[newOrder])).rows[0];
+ // The selected earning month must include reductions recorded in a later month.
+ await db.query("UPDATE commission_entries SET created_at=CASE WHEN entry_kind='EARN' THEN '2026-10-15'::timestamptz ELSE '2026-11-15'::timestamptz END WHERE order_id=$1",[newOrder]);
+ const october=await service.view(master,'2026-10'),octoberEntry=october.entries.find(entry=>entry.id===newDirector.id);
+ assert.equal(octoberEntry.amount,'400.00');assert.equal(octoberEntry.staff_payable_amount,'200.00');
+ assert(october.entries.every(entry=>entry.entry_kind==='EARN'),'A later-month reversal need not be in this report for the payable amount to be correct');
+ const ownOctober=await service.view({id:director,role:'ADMIN'},'2026-10');assert.equal(ownOctober.entries.length,1);assert.equal(ownOctober.entries[0].staff_payable_amount,'200.00');
  await commissions.pay(newDirector.id,{accountId:account},master);await commissions.pay(newDirector.id,{accountId:account},master);
  assert.equal((await db.query('SELECT count(*)::int AS n,SUM(amount)::text AS amount FROM finance_transactions')).rows[0].n,1);assert.equal((await db.query('SELECT amount FROM finance_transactions')).rows[0].amount,'200.00');
  assert.equal((await db.query('SELECT staff_paid_amount FROM commission_entries WHERE id=$1',[newDirector.id])).rows[0].staff_paid_amount,'200.00');
@@ -77,6 +83,11 @@ async function main(){
  const roundingNet=(await db.query("SELECT staff_role,SUM(amount)::text AS amount FROM commission_entries WHERE order_id=$1 GROUP BY staff_role",[roundingOrder])).rows;
  assert.equal(roundingNet.length,2);
  assert(roundingNet.every(row=>row.amount==='0.00'));
+ const fullyReversed=(await service.view(master)).entries.filter(entry=>entry.order_number==='ROUNDING'&&entry.entry_kind==='EARN');
+ assert(fullyReversed.length>0);assert(fullyReversed.every(entry=>Number(entry.staff_payable_amount)===0));
+ await assert.rejects(()=>commissions.pay(fullyReversed[0].id,{accountId:account},master),/Tamamı Kesilmiş/);
+ const marketplaceOrder=uuid(90),marketplaceItem=uuid(91);await db.query("INSERT INTO orders VALUES($1,'MARKETPLACE','MARKETPLACE','DELIVERED','TRY',now()+interval '1 minute')",[marketplaceOrder]);await db.query("INSERT INTO order_items VALUES($1,$2,$3,'Tea','TEA',5,'TRY')",[marketplaceItem,marketplaceOrder,product]);await commissions.awardForDeliveredOrder(marketplaceOrder,master.id);
+ const marketplace=(await service.view(master)).entries.filter(entry=>entry.order_number==='MARKETPLACE');assert.equal(marketplace.length,3);assert(marketplace.every(entry=>entry.staff_channel_group==='RETAIL'&&entry.quantity===5));
  const {FinanceService}=load(path.join(root,'apps/api/src/finance/finance.service.ts')),finance=new FinanceService(db);
  await pg.exec(`ALTER TABLE finance_transactions ADD transfer_group_id uuid,ADD approved_at timestamptz;CREATE TABLE marketplace_settlements(finance_transaction_id uuid);CREATE TABLE carrier_settlements(finance_transaction_id uuid);CREATE TABLE return_refunds(finance_transaction_id uuid);CREATE TABLE dealer_prim_requests(finance_transaction_id uuid);`);
  assert.equal((await finance.listTransactions(executive)).length,0);
