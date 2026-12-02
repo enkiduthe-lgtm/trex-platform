@@ -28,6 +28,7 @@ import { CurrentAccountsModule } from './current-accounts/current-accounts.modul
 import { PurchasingModule } from './purchasing/purchasing.module';
 import { SupportModule } from './support/support.module';
 import { SettingsModule } from './settings/settings.module';
+import { MarketplaceModule } from './marketplace/marketplace.module';
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, JobsModule, HealthModule, AuthModule, ProductsModule, CatalogModule, PricingModule, InventoryModule, CartModule, CheckoutModule, PaymentsModule, ShippingModule, DealersModule, ReturnsModule, CommissionsModule, NotificationsModule, ContentModule, WarehouseModule, AssetsModule, CustomersModule, CampaignsModule, FinanceModule, OrdersModule, SearchModule, CurrentAccountsModule, PurchasingModule, SupportModule, SettingsModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, JobsModule, HealthModule, AuthModule, ProductsModule, CatalogModule, PricingModule, InventoryModule, CartModule, CheckoutModule, PaymentsModule, ShippingModule, DealersModule, ReturnsModule, CommissionsModule, NotificationsModule, ContentModule, WarehouseModule, AssetsModule, CustomersModule, CampaignsModule, FinanceModule, OrdersModule, SearchModule, CurrentAccountsModule, PurchasingModule, SupportModule, SettingsModule, MarketplaceModule] })
 export class AppModule {}

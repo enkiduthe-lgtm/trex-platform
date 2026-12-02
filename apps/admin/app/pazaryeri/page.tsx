@@ -14,6 +14,17 @@ type Order = {
   shipping_cost_amount: string;
 };
 type Account = { id: string; name: string; account_type: string };
+type MarketplaceProvider = "HEPSIBURADA" | "N11";
+type MarketplaceConnection = {
+  provider: MarketplaceProvider;
+  status: "NOT_CONFIGURED" | "CREDENTIALS_SAVED_UNVERIFIED" | "NOT_TESTED" | "CONNECTED" | "INVALID_CREDENTIALS" | "RATE_LIMITED" | "PROVIDER_ERROR" | "REQUEST_REJECTED" | "TIMEOUT";
+  environment: "sandbox" | "production" | null;
+  configuredFields: string[];
+  updatedAt: string | null;
+  checkedAt: string | null;
+  httpStatus: number | null;
+  connected: boolean;
+};
 type Settlement = {
   id: string;
   marketplace_name: string;
@@ -27,12 +38,46 @@ type Settlement = {
 const money = (value: number) =>
   value.toLocaleString("tr-TR", { style: "currency", currency: "TRY" });
 const csv = (value: string) => `"${value.replaceAll('"', '""')}"`;
+const marketplaceFields: Record<MarketplaceProvider, { key: string; label: string; required: boolean }[]> = {
+  HEPSIBURADA: [
+    { key: "merchantId", label: "Mağaza / Merchant ID", required: true },
+    { key: "username", label: "API kullanıcı adı", required: true },
+    { key: "password", label: "API şifresi", required: true },
+    { key: "integratorServiceKey", label: "Entegratör servis anahtarı", required: false },
+    { key: "clientId", label: "OAuth Client ID (varsa)", required: false },
+    { key: "clientSecret", label: "OAuth Client Secret (varsa)", required: false },
+  ],
+  N11: [
+    { key: "apiKey", label: "API Key", required: true },
+    { key: "apiSecret", label: "API Secret", required: true },
+  ],
+};
+const connectionLabels: Record<MarketplaceConnection["status"], string> = {
+  NOT_CONFIGURED: "Bağlantı kurulmadı",
+  CREDENTIALS_SAVED_UNVERIFIED: "Kimlik bilgileri kayıtlı · Bağlantı doğrulanmadı",
+  NOT_TESTED: "Bağlantı henüz denenmedi",
+  CONNECTED: "API bağlantısı doğrulandı",
+  INVALID_CREDENTIALS: "Kimlik bilgileri kabul edilmedi",
+  RATE_LIMITED: "İstek sınırına ulaşıldı · Daha sonra tekrar deneyin",
+  PROVIDER_ERROR: "Pazaryeri servisi yanıt vermedi",
+  REQUEST_REJECTED: "İstek kabul edilmedi · API yetkilerini kontrol edin",
+  TIMEOUT: "Bağlantı zaman aşımına uğradı",
+};
 
 export default function Marketplace() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [message, setMessage] = useState("");
+  const [connections, setConnections] = useState<MarketplaceConnection[]>([]);
+  const [canManageConnections, setCanManageConnections] = useState(false);
+  const [connectionLoading, setConnectionLoading] = useState(true);
+  const [connectionBusy, setConnectionBusy] = useState(false);
+  const [checkingProvider, setCheckingProvider] = useState<MarketplaceProvider | null>(null);
+  const [connectionMessage, setConnectionMessage] = useState("");
+  const [connectionProvider, setConnectionProvider] = useState<MarketplaceProvider>("HEPSIBURADA");
+  const [connectionEnvironment, setConnectionEnvironment] = useState<"sandbox" | "production">("sandbox");
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [settlementFilter, setSettlementFilter] = useState("ALL");
   const [form, setForm] = useState({
     accountId: "",
@@ -74,6 +119,75 @@ export default function Marketplace() {
   useEffect(() => {
     void load();
   }, []);
+  useEffect(() => {
+    let active = true;
+    void api<MarketplaceConnection[]>("/admin/marketplace-connections")
+      .then((result) => {
+        if (!active) return;
+        setConnections(result);
+        setCanManageConnections(true);
+      })
+      .catch(() => {
+        if (active) setCanManageConnections(false);
+      })
+      .finally(() => {
+        if (active) setConnectionLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+  async function refreshConnections() {
+    const result = await api<MarketplaceConnection[]>("/admin/marketplace-connections");
+    setConnections(result);
+  }
+  async function checkMarketplaceConnection(provider: MarketplaceProvider) {
+    if (connectionBusy || !canManageConnections) return;
+    setConnectionBusy(true);
+    setCheckingProvider(provider);
+    setConnectionMessage("");
+    try {
+      const result = await api<MarketplaceConnection>(`/admin/marketplace-connections/${provider}/check`, { method: "POST" });
+      setConnections((current) => [...current.filter((item) => item.provider !== provider), result]);
+      setConnectionMessage(`${provider === "HEPSIBURADA" ? "Hepsiburada" : "n11"}: ${connectionLabels[result.status]}. Bu kontrol salt okunurdur; sipariş, ürün veya stok eşitlemesi başlatmaz.`);
+    } catch (error) {
+      setConnectionMessage(error instanceof Error ? error.message : "Bağlantı kontrolü tamamlanamadı.");
+    } finally {
+      setConnectionBusy(false);
+      setCheckingProvider(null);
+    }
+  }
+  async function saveMarketplaceCredentials(event: FormEvent) {
+    event.preventDefault();
+    if (connectionBusy || !canManageConnections) return;
+    setConnectionBusy(true);
+    setConnectionMessage("");
+    try {
+      const configured = await api<MarketplaceConnection>(`/admin/marketplace-connections/${connectionProvider}`, {
+        method: "PUT",
+        body: JSON.stringify({ environment: connectionEnvironment, credentials }),
+      });
+      setCredentials({});
+      setConnectionMessage("Kimlik bilgileri şifreli olarak kaydedildi. Mağaza bağlantısı henüz test edilmedi ve senkronizasyon açılmadı.");
+      setConnections((current) => [...current.filter((item) => item.provider !== configured.provider), configured]);
+    } catch (error) {
+      setConnectionMessage(error instanceof Error ? error.message : "Mağaza ayarları kaydedilemedi.");
+    } finally {
+      setConnectionBusy(false);
+    }
+  }
+  async function removeMarketplaceCredentials(provider: MarketplaceProvider) {
+    if (connectionBusy || !canManageConnections || !window.confirm("Bu mağazanın kaydedilmiş API kimlik bilgileri silinsin mi?")) return;
+    setConnectionBusy(true);
+    setConnectionMessage("");
+    try {
+      await api(`/admin/marketplace-connections/${provider}`, { method: "DELETE" });
+      await refreshConnections();
+      setConnectionMessage("Kaydedilmiş mağaza kimlik bilgileri silindi.");
+    } catch (error) {
+      setConnectionMessage(error instanceof Error ? error.message : "Mağaza kimlik bilgileri silinemedi.");
+    } finally {
+      setConnectionBusy(false);
+    }
+  }
   const totals = useMemo(
     () =>
       orders.reduce(
@@ -189,6 +303,54 @@ export default function Marketplace() {
           tahsilatı seçtiğiniz pazar yeri finans hesabına işler.
         </p>
         {message && <p role="status">{message}</p>}
+        <section className="form-card" aria-labelledby="marketplace-setup-title">
+          <h2 id="marketplace-setup-title">Mağaza bağlantısını başlatın</h2>
+          <ol>
+            <li>Bağlantı formunda Hepsiburada veya N11 mağazasını seçin.</li>
+            <li>Seçtiğiniz mağazanın satıcı panelinden API erişim bilgilerini alın. N11 için yol: <strong>Hesabım → API Hesapları</strong>.</li>
+            <li>Bilgileri bu ekrana yazıp şifreli kaydedin; ardından mağaza kartındaki <strong>Bağlantıyı dene</strong> düğmesine basın.</li>
+          </ol>
+          <p>API şifresi veya anahtarını destek mesajına göndermeyin. Bağlantı testi salt okunurdur; siparişleri içeri aktarmaz ve stok/fiyat değiştirmez. Senkronizasyon, bağlantı doğrulanıp ürün eşleştirmesi hazırlandıktan sonra ayrı adımda açılacak.</p>
+          <p>Bilgileri kaydederken güvenli şifreleme anahtarı uyarısı çıkarsa, önce TREX API servisinin Render gizli ayarlarına <code>MARKETPLACE_CREDENTIALS_ENCRYPTION_KEY</code> anahtarı eklenmelidir.</p>
+        </section>
+        <section className="form-card" aria-labelledby="marketplace-connection-status">
+          <h2 id="marketplace-connection-status">Mağaza bağlantıları</h2>
+          <div className="cards">
+            {(["HEPSIBURADA", "N11"] as const).map((provider) => {
+              const connection = connections.find((item) => item.provider === provider);
+              return <article key={provider}>
+                <p>{provider === "HEPSIBURADA" ? "Hepsiburada" : "N11"}</p>
+                <strong>{connection ? connectionLabels[connection.status] : connectionLabels.NOT_CONFIGURED}</strong>
+                <p>{connection?.environment ? `Ortam: ${connection.environment === "sandbox" ? "Test" : "Canlı"}` : "API sipariş ve ürün senkronizasyonu henüz etkin değil."}</p>
+                {connection?.checkedAt && <p>Son kontrol: {new Date(connection.checkedAt).toLocaleString("tr-TR")}</p>}
+                {canManageConnections && connection?.configuredFields.length > 0 && <div className="button-row">
+                  <button type="button" className="secondary" disabled={connectionBusy} onClick={() => void checkMarketplaceConnection(provider)}>{checkingProvider === provider ? "Kontrol ediliyor…" : "Bağlantıyı dene"}</button>
+                  <button type="button" className="secondary" disabled={connectionBusy} onClick={() => void removeMarketplaceCredentials(provider)}>Kimlik bilgilerini sil</button>
+                </div>}
+                {provider === "HEPSIBURADA"
+                  ? <a href="https://developers.hepsiburada.com/tr/" target="_blank" rel="noreferrer">Resmî geliştirici dokümanı</a>
+                  : <a href="https://magazadestek.n11.com/sss?contentId=4924&amp;openTicket=true" target="_blank" rel="noreferrer">API anahtarı ve mağaza desteği</a>}
+              </article>;
+            })}
+          </div>
+          <p>
+            Bu ekrandaki pazaryeri tahsilatları elle kaydedilir. Ürün, stok ve
+            sipariş gönderimi mağaza API bağlantıları tamamlanana kadar yapılmaz.
+          </p>
+          {connectionLoading && <p role="status">Mağaza ayarları yükleniyor…</p>}
+          {!connectionLoading && !canManageConnections && <p role="note">Bağlantı ayarları yüklenemedi. Müdür hesabıyla giriş yaptığınızı ve API erişiminin kullanılabildiğini kontrol edin.</p>}
+          {connectionMessage && <p role="status">{connectionMessage}</p>}
+          {canManageConnections && <form className="form-card" onSubmit={saveMarketplaceCredentials}>
+            <h3>Mağaza API bilgilerini güvenli kaydet</h3>
+            <p>Bilgiler API tarafında şifrelenerek saklanır; kayıttan sonra tekrar gösterilmez. Kaydetmek mağazaya bağlanmaz. Sonrasında salt okunur bağlantı denemesi yapabilirsiniz; otomatik gönderim açılmaz.</p>
+            <div className="form-grid">
+              <label>Mağaza<select value={connectionProvider} disabled={connectionBusy} onChange={(event) => { const provider = event.target.value as MarketplaceProvider; setConnectionProvider(provider); setConnectionEnvironment(provider === "N11" ? "production" : "sandbox"); setCredentials({}); }}><option value="HEPSIBURADA">Hepsiburada</option><option value="N11">N11</option></select></label>
+              <label>Ortam<select value={connectionEnvironment} disabled={connectionBusy || connectionProvider === "N11"} onChange={(event) => setConnectionEnvironment(event.target.value as "sandbox" | "production")}><option value="sandbox">Test</option><option value="production">Canlı</option></select>{connectionProvider === "N11" && <small>n11 API için yalnızca canlı ortam destekleniyor.</small>}</label>
+              {marketplaceFields[connectionProvider].map((field) => <label key={field.key}>{field.label}{field.required ? " *" : ""}<input type="password" autoComplete="new-password" required={field.required} maxLength={1000} value={credentials[field.key] ?? ""} disabled={connectionBusy} onChange={(event) => setCredentials((current) => ({ ...current, [field.key]: event.target.value }))} /></label>)}
+            </div>
+            <button type="submit" disabled={connectionBusy}>{connectionBusy ? "Kaydediliyor…" : "Kimlik bilgilerini şifreli kaydet"}</button>
+          </form>}
+        </section>
         <div className="cards">
           <article>
             <p>Sipariş brüt satış</p>
