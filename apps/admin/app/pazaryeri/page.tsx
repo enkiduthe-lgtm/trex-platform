@@ -323,7 +323,7 @@ export default function Marketplace() {
                 <strong>{connection ? connectionLabels[connection.status] : connectionLabels.NOT_CONFIGURED}</strong>
                 <p>{connection?.environment ? `Ortam: ${connection.environment === "sandbox" ? "Test" : "Canlı"}` : "API sipariş ve ürün senkronizasyonu henüz etkin değil."}</p>
                 {connection?.checkedAt && <p>Son kontrol: {new Date(connection.checkedAt).toLocaleString("tr-TR")}</p>}
-                {canManageConnections && connection?.configuredFields.length > 0 && <div className="button-row">
+                {canManageConnections && (connection?.configuredFields?.length ?? 0) > 0 && <div className="button-row">
                   <button type="button" className="secondary" disabled={connectionBusy} onClick={() => void checkMarketplaceConnection(provider)}>{checkingProvider === provider ? "Kontrol ediliyor…" : "Bağlantıyı dene"}</button>
                   <button type="button" className="secondary" disabled={connectionBusy} onClick={() => void removeMarketplaceCredentials(provider)}>Kimlik bilgilerini sil</button>
                 </div>}
