@@ -15,6 +15,13 @@ interface SessionRow { id: string; user_id: string; family_id: string; email: st
 
 @Injectable()
 export class AuthService {
+  async profile(id:string){
+    return (await this.db.query('SELECT panel_avatar AS avatar,panel_display_name AS name,email FROM users WHERE id=$1',[id])).rows[0];
+  }
+  async saveProfile(id:string,avatar:number,name:string){
+    await this.db.query("UPDATE users SET panel_avatar=$2,panel_display_name=NULLIF(trim($3),'') WHERE id=$1",[id,avatar,name]);
+    return this.profile(id);
+  }
   constructor(private readonly db: DatabaseService, private readonly jwt: JwtService, private readonly mfa: MfaService, @Optional() private readonly notifications?: NotificationsService) {}
   private hashToken(token: string) { return createHash('sha256').update(token).digest('hex'); }
   private async accessToken(user: Pick<UserRow, 'id' | 'email' | 'role'>, sessionId: string) { return this.jwt.signAsync({ sub: user.id, email: user.email, role: user.role, sid: sessionId } satisfies JwtClaims); }

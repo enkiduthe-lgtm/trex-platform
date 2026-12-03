@@ -168,7 +168,7 @@ export class SupportService {
           'SELECT id,ticket_number,status,subject,created_at,updated_at FROM support_tickets WHERE id=$1 AND public_token_hash=$2',[previous,tokenHash]);
         if(!saved.rows[0])throw new ConflictException('Önceki canlı destek kaydı doğrulanamadı.');
         const messages=await client.query<{id:string;body:string;created_at:string;sender:'CUSTOMER'|'STAFF'}>(
-          "SELECT m.id,m.body,m.created_at,CASE WHEN m.created_by IS NULL THEN 'CUSTOMER' ELSE 'STAFF' END AS sender FROM support_ticket_messages m WHERE m.ticket_id=$1 AND m.is_internal=false ORDER BY m.created_at",[previous]);
+          "SELECT m.id,m.body,m.created_at,CASE WHEN m.created_by IS NULL THEN 'CUSTOMER' ELSE 'STAFF' END AS sender,u.panel_display_name AS staff_name,u.panel_avatar AS staff_avatar FROM support_ticket_messages m LEFT JOIN users u ON u.id=m.created_by WHERE m.ticket_id=$1 AND m.is_internal=false ORDER BY m.created_at",[previous]);
         return {...saved.rows[0],messages:messages.rows,replayed:true};
       }
       const sequence=await client.query<{value:number}>("SELECT nextval('support_ticket_number_seq')::int AS value");
@@ -193,7 +193,7 @@ export class SupportService {
       'SELECT id,ticket_number,status,subject,created_at,updated_at FROM support_tickets WHERE id=$1 AND public_token_hash=$2',[id,tokenHash]);
     if(!ticket.rows[0])throw new NotFoundException('Canlı destek konuşması bulunamadı.');
     const messages=await this.db.query<{id:string;body:string;created_at:string;sender:'CUSTOMER'|'STAFF'}>(
-      "SELECT m.id,m.body,m.created_at,CASE WHEN m.created_by IS NULL THEN 'CUSTOMER' ELSE 'STAFF' END AS sender FROM support_ticket_messages m WHERE m.ticket_id=$1 AND m.is_internal=false ORDER BY m.created_at",[id]);
+      "SELECT m.id,m.body,m.created_at,CASE WHEN m.created_by IS NULL THEN 'CUSTOMER' ELSE 'STAFF' END AS sender,u.panel_display_name AS staff_name,u.panel_avatar AS staff_avatar FROM support_ticket_messages m LEFT JOIN users u ON u.id=m.created_by WHERE m.ticket_id=$1 AND m.is_internal=false ORDER BY m.created_at",[id]);
     return {...ticket.rows[0],messages:messages.rows};
   }
   async publicRecover(token:string){

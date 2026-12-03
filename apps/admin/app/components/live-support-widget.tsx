@@ -4,7 +4,8 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import styles from './live-support-widget.module.css';
 
-type Message={id:string;body:string;created_at:string;sender:'CUSTOMER'|'STAFF'};
+import {icons} from "./account-profile";
+type Message={staff_name?:string;staff_avatar?:number;id:string;body:string;created_at:string;sender:'CUSTOMER'|'STAFF'};
 type Conversation={id:string;ticket_number:string;status:string;subject:string;messages:Message[]};
 type CreateBody={contactName:string;contactEmail?:string;contactPhone?:string;subject:string;message:string;conversationToken:string;website:string};
 type PendingCreate={key:string;body:CreateBody;createdAt:number};
@@ -158,7 +159,7 @@ export function LiveSupportWidget(){
    {pendingCreate&&<div className={styles.warning} role="alert"><p>İlk mesajın sonucu henüz doğrulanmadı. Yeni talep oluşturulmadı; aynı güvenli kayıt anahtarıyla kontrol et.</p><button type="button" disabled={busy} onClick={()=>void sendCreateAttempt(pendingCreate,saved!)}>{busy?'Kontrol Ediliyor…':'Talebi Doğrula / Yeniden Dene'}</button></div>}
    {saved?.id&&conversation&&<>
     <div className={styles.conversationInfo}><strong>{conversation.subject}</strong><span>Yanıtlar yaklaşık birkaç saniyede bir güncellenir.</span></div>
-    <div className={styles.messages} ref={messagesRef} aria-live="polite" aria-label="Mesaj geçmişi">{conversation.messages.map(item=><article key={item.id} className={item.sender==='CUSTOMER'?styles.customerMessage:styles.staffMessage}>{item.sender==='STAFF'?<div className={styles.staffIdentity}><Image src="/support/trex-customer-service.svg" width={24} height={24} alt=""/><strong>Müşteri Hizmetleri</strong></div>:<strong>Siz</strong>}<p>{item.body}</p><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}</time></article>)}</div>
+    <div className={styles.messages} ref={messagesRef} aria-live="polite" aria-label="Mesaj geçmişi">{conversation.messages.map(item=><article key={item.id} className={item.sender==='CUSTOMER'?styles.customerMessage:styles.staffMessage}>{item.sender==='STAFF'?<div className={styles.staffIdentity}><Image src="/support/trex-customer-service.svg" width={24} height={24} alt=""/><strong>{icons[item.staff_avatar??0]} {item.staff_name||"Müşteri Hizmetleri"}</strong></div>:<strong>Siz</strong>}<p>{item.body}</p><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}</time></article>)}</div>
     {conversationNotFound?null:pendingMessage?<div className={styles.warning} role="alert"><p>Mesajın sonucu belirsiz. Yeni mesaj göndermeden önce aynı mesajı kontrol et.</p><button type="button" disabled={busy} onClick={()=>void sendMessageAttempt(saved,pendingMessage)}>Mesajı Doğrula / Yeniden Dene</button></div>:<form className={styles.reply} onSubmit={sendReply}><label htmlFor="live-support-reply">Yanıtınız</label><textarea id="live-support-reply" minLength={2} maxLength={5000} required rows={3} value={reply} onChange={event=>setReply(event.target.value)}/><button type="submit" disabled={busy||!reply.trim()}>{busy?'Gönderiliyor…':'Mesajı Gönder'}</button></form>}
    </>}
   </section>}

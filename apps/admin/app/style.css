@@ -1107,3 +1107,29 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .nav-badge{display:inline-flex;flex:none;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;border-radius:999px;background:#b42343;color:#fff;font-size:10px;font-weight:800;line-height:1;white-space:nowrap;vertical-align:middle}
 .nav-badge-error{background:#986411;color:#fff}
 .dealer-level-badge>span{display:grid;gap:3px;min-width:0}.dealer-level-badge small{font-size:11px}.dealer-level-badge strong{white-space:normal;overflow-wrap:anywhere}.dealer-level-badge svg{flex-shrink:0}
+
+.header-nav :is(a,button):is(:hover,:focus-visible){background:#dceee2;color:#492660;cursor:pointer}
+
+.account-profile{position:relative;color:#44255a;background:#edf6ef;border-radius:10px;padding:6px 10px}.account-profile summary{cursor:pointer}.account-profile form{position:absolute;z-index:100;right:0;top:100%;width:min(270px,85vw);padding:14px;display:grid;gap:8px;background:white;box-shadow:0 4px 18px #39224533}.account-profile button[aria-pressed=true]{outline:2px solid #55336a}
+
+.admin-header .nav-menu :is(a,button):is(:hover,:focus-visible){background:#dceee2;color:#492660}
+.admin-header .nav-menu-toggle:is(:hover,:focus-visible){color:#4c755a}
+.account-profile summary{min-height:30px;display:flex;align-items:center;gap:6px}
+.account-profile fieldset{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.account-profile fieldset button{padding:4px;min-width:0}
+
+@media (hover:hover) and (pointer:fine){
+  .admin-header .header-nav :is(a,button):not(:disabled):hover,
+  nav[aria-label="Bayi Paneli Bölümleri"] button:not(:disabled):hover{
+    cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='28' viewBox='0 0 24 28'%3E%3Cpath d='M3 2v21l5-5 4 8 4-2-4-8h9z' fill='%23cce7cf' stroke='%23563272' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2,pointer;
+  }
+}
+
+.order-delivery-table td{vertical-align:top;overflow-wrap:anywhere}
+@media(max-width:720px){
+  .order-delivery-table{display:block;width:100%;min-width:0!important}
+  .order-delivery-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .order-delivery-table tbody,.order-delivery-table tr{display:block}
+  .order-delivery-table td{display:grid;grid-template-columns:minmax(6em,32%) minmax(0,1fr);gap:8px;white-space:normal}
+  .order-delivery-table td:before{content:attr(data-label);font-weight:650;color:#563270}
+}

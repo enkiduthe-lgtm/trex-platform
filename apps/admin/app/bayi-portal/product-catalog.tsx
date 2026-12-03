@@ -34,18 +34,18 @@ export function ProductCatalog({products,currency,busy,onSingle,onPack}:{
           <div className={styles.productContent}>
             <h3>{product.name}</h3><small>{product.sku}</small>
             {product.available_quantity!==undefined&&<p className={styles.stockLabel}>{hasStock?product.available_quantity+' adet stokta':'Stokta yok'}</p>}
-            <div className={styles.priceChoices}>
-              <div><span>Tekli alım</span><strong>{product.amount===null?'Fiyat tanımlanmamış':money(product.amount,priceCurrency)}</strong>
-                <button type="button" disabled={busy||product.amount===null||!hasStock} onClick={()=>onSingle(product)}>1 Adet Ekle</button>
-              </div>
+            <div className={styles.table}><table aria-label="Seviyene özel alım fiyatları"><thead><tr><th>Alım</th><th>Fiyat</th><th>İşlem</th></tr></thead><tbody>
+              <tr><th scope="row">Tekli alım</th><td><strong>{product.amount===null?'Fiyat tanımlanmamış':money(product.amount,priceCurrency)}</strong></td><td>
+                <button type="button" disabled={busy||product.amount===null||!hasStock} onClick={()=>onSingle(product)}>1 Adet Ekle</button></td>
+              </tr>
               {[2,3,5].map(size=>{
                 const pack=product.packs?.find(row=>row.size===size);
                 const advantage=pack?dealerPackSummary({...pack,currency:priceCurrency},product.amount!==null?{amount:product.amount,currency:priceCurrency}:undefined,size):null;
-                return <div key={size}><span>{size}’li paket toplamı</span><strong>{pack?money(pack.amount,priceCurrency):'Fiyat tanımlanmamış'}</strong>
+                return <tr key={size}><th scope="row">{size}’li paket</th><td><strong>{pack?money(pack.amount,priceCurrency):'Fiyat tanımlanmamış'}</strong>
                   {advantage&&<small>Adet başına {advantage.unitPrice}{advantage.saving&&<><br/>{advantage.saving} tasarruf</>}</small>}
-                  {pack&&<button type="button" disabled={busy||product.amount===null||!hasStock||product.available_quantity!==undefined&&product.available_quantity<size} onClick={()=>onPack(product,size)}>{size}’li Paketi Seç</button>}
-                </div>;
-              })}
+                  </td><td>{pack&&<button type="button" disabled={busy||product.amount===null||!hasStock||product.available_quantity!==undefined&&product.available_quantity<size} onClick={()=>onPack(product,size)}>{size}’li Paketi Seç</button>}
+                </td></tr>;
+              })}</tbody></table>
             </div>
             {product.amount===null&&<p className={styles.stockLabel}>Sipariş için tekli bayi seviye fiyatı da tanımlanmalıdır. Fiyat tanımı için yöneticiyle iletişime geçin.</p>}
             <details className={styles.productDescription}><summary>Ürün bilgileri</summary><p>{product.description?.trim()||'Bu ürün için açıklama eklenmemiş.'}</p></details>

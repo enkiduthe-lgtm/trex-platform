@@ -57,7 +57,29 @@ export class PaymentsService {
       return { paymentId: payment.rows[0].id, providerReference: reference, status: 'PENDING', orderId: order.orderId, orderNumber: order.orderNumber, method, replayed: false };
     });
   }
-  private async initializePaytr(checkoutId:string, amount:string, currency:string, userIp:string) { if (!this.paytr) throw new ConflictException('PayTR sağlayıcısı hazır değil'); const details=await this.db.query<{contact_email:string;contact_name:string;phone:string;address_line:string;city:string;district:string}>(`SELECT s.contact_email,s.contact_name,a.phone,a.address_line,a.city,a.district FROM checkout_sessions s JOIN checkout_addresses a ON a.checkout_id=s.id WHERE s.id=$1`,[checkoutId]); const data=details.rows[0]; if(!data?.contact_email) throw new ConflictException('PayTR için müşteri e-postası gerekli'); const items=await this.db.query<{product_name:string;quantity:number;unit_amount:string}>(`SELECT product_name,quantity,unit_amount FROM checkout_items WHERE checkout_id=$1`,[checkoutId]); const basket=Buffer.from(JSON.stringify(items.rows.map(i=>[i.product_name,i.unit_amount,i.quantity]))).toString('base64'); return this.paytr.initialize({amount,currency,reference:checkoutId,email:data.contact_email,name:data.contact_name,phone:data.phone,address:`${data.address_line}, ${data.district}/${data.city}`,basket,userIp}); }
+  private async initializePaytr(checkoutId:string, amount:string, currency:string, userIp:string, panelReference?:string) { if (!this.paytr) throw new ConflictException('PayTR sağlayıcısı hazır değil'); const details=await this.db.query<{contact_email:string;contact_name:string;phone:string;address_line:string;city:string;district:string}>(`SELECT s.contact_email,s.contact_name,a.phone,a.address_line,a.city,a.district FROM checkout_sessions s JOIN checkout_addresses a ON a.checkout_id=s.id WHERE s.id=$1`,[checkoutId]); const data=details.rows[0]; if(!data?.contact_email) throw new ConflictException('PayTR için müşteri e-postası gerekli'); const items=await this.db.query<{product_name:string;quantity:number;unit_amount:string}>(`SELECT product_name,quantity,unit_amount FROM checkout_items WHERE checkout_id=$1`,[checkoutId]); const basket=Buffer.from(JSON.stringify(items.rows.map(i=>[i.product_name,i.unit_amount,i.quantity]))).toString('base64'); return this.paytr.initialize({amount,currency,panel:!!panelReference,reference:panelReference??checkoutId,email:data.contact_email,name:data.contact_name,phone:data.phone,address:`${data.address_line}, ${data.district}/${data.city}`,basket,userIp}); }
+  async openPanelPayment(orderId:string, userIp:string, dealerUserId?:string) {
+    const row = await this.db.transaction(async client => {
+      const result = await client.query<{id:string;checkout_id:string;amount:string;currency:string;provider_reference:string;status:string}>(`SELECT p.id,p.checkout_id,p.amount,p.currency,p.provider_reference,p.status
+        FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id
+        WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PENDING_PAYMENT' AND p.provider='paytr'
+        AND p.status IN ('PENDING','FAILED') AND p.amount=o.total_amount AND p.currency=o.currency
+        AND EXISTS(SELECT 1 FROM audit_logs a WHERE a.entity_id=o.id::text AND a.entity_type='order'
+          AND a.action IN ('order.admin.created','order.dealer.created') AND ($2::uuid IS NULL OR EXISTS(
+          SELECT 1 FROM dealer_user_accounts u JOIN dealers d ON d.id=u.dealer_id WHERE u.user_id=$2
+          AND d.id::text=a.metadata->>'dealerId' AND d.archived_at IS NULL AND d.status='ACTIVE')))
+        FOR UPDATE OF o,p`,[orderId,dealerUserId??null]);
+      const item=result.rows[0];
+      if(!item)throw new NotFoundException('Ödemeye açık sipariş bulunamadı.');
+      if(item.status==='FAILED'){
+        item.provider_reference=randomUUID().replace(/-/g,'');
+        await client.query("UPDATE payments SET status='PENDING',provider_reference=$2 WHERE id=$1",[item.id,item.provider_reference]);
+        await client.query('INSERT INTO payment_attempts(payment_id,provider_request_id) VALUES ($1,$2)',[item.id,item.provider_reference]);
+      }
+      return item;
+    });
+    return this.initializePaytr(row.checkout_id,row.amount,row.currency,userIp,row.provider_reference);
+  }
   async receivePaytrCallback(dto: PaytrCallbackDto) {
     const key = process.env.PAYTR_MERCHANT_KEY; const salt = process.env.PAYTR_MERCHANT_SALT;
     if (!key || !salt) throw new ConflictException('PayTR gizli ayarları eksik');
@@ -66,14 +88,29 @@ export class PaymentsService {
     if (received.length !== calculated.length || !timingSafeEqual(received, calculated)) throw new ConflictException('Geçersiz PayTR bildirimi');
     return this.db.transaction(async client => {
       await client.query(`INSERT INTO payment_callbacks(provider,event_id,payload) VALUES ('paytr',$1,$2) ON CONFLICT (provider,event_id) DO NOTHING`, [dto.merchant_oid, JSON.stringify(dto)]);
-      const payment = await client.query<{ id: string; status: string }>(`SELECT id,status FROM payments WHERE provider='paytr' AND provider_reference=$1 FOR UPDATE`, [dto.merchant_oid]);
+      const payment = await client.query<{ id: string; status: string; has_order:boolean }>(`SELECT p.id,p.status,EXISTS(SELECT 1 FROM orders o WHERE o.checkout_id=p.checkout_id) AS has_order FROM payments p WHERE provider='paytr' AND provider_reference=$1 FOR UPDATE`, [dto.merchant_oid]);
+      if (!payment.rowCount && dto.status==='failed'){
+        const previous=await client.query("SELECT 1 FROM payment_attempts a JOIN payments p ON p.id=a.payment_id WHERE a.provider_request_id=$1 AND a.status='FAILED' AND p.provider='paytr'",[dto.merchant_oid]);
+        if(previous.rowCount)return {response:'OK',matched:true,replayed:true};
+      }
       if (!payment.rowCount) throw new ConflictException('PayTR bildirimi ödeme kaydıyla eşleşmedi; yeniden denenmeli');
+      if (payment.rows[0].status !== 'PENDING' && payment.rows[0].status !== (dto.status==='success'?'SUCCEEDED':'FAILED')) throw new ConflictException('PayTR ödeme durumu ile bildirim uyuşmuyor.');
       if (payment.rows[0].status !== 'PENDING') return { response: 'OK', accepted: true, matched: true, replayed: true };
       if (dto.status === 'failed') {
         await client.query(`UPDATE payments SET status='FAILED' WHERE id=$1 AND status='PENDING'`, [payment.rows[0].id]);
         await client.query(`UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1 AND status='PENDING'`, [payment.rows[0].id]);
         await client.query('INSERT INTO audit_logs(action,entity_type,entity_id) VALUES ($1,$2,$3)', ['payment.failed','payment',payment.rows[0].id]);
         return { response: 'OK', accepted: true, matched: true };
+      }
+      if(payment.rows[0].has_order){
+      const existing=await client.query<{id:string;status:string;amount:string;archived_at:Date|null}>(`SELECT o.id,o.status,o.archived_at,p.amount FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id WHERE p.id=$1 FOR UPDATE OF o`,[payment.rows[0].id]);
+      const order=existing.rows[0];
+        if(!order || order.archived_at || order.status!=='PENDING_PAYMENT' || !/^\d+$/.test(dto.total_amount) || BigInt(dto.total_amount)!==cents(order.amount))throw new ConflictException('PayTR tutarı veya sipariş durumu doğrulanamadı.');
+        await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);
+        await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND provider_request_id=$2",[payment.rows[0].id,dto.merchant_oid]);
+        await client.query("UPDATE orders SET status='PAID' WHERE id=$1",[order.id]);
+        await client.query("INSERT INTO order_status_history(order_id,status) VALUES ($1,'PAID')",[order.id]);
+        return { response:'OK', accepted:true, matched:true, orderId:order.id };
       }
       const completed = await this.completeSuccessfulPayment(client, payment.rows[0].id, undefined, { allowExpiredCheckout: true });
       return { response: 'OK', accepted: true, matched: true, ...completed };
@@ -82,7 +119,7 @@ export class PaymentsService {
   async verify(paymentId: string) {
     assertMockIntegrationAllowed('PAYMENT_PROVIDER');
     return this.db.transaction(async (client: PoolClient) => {
-      const payment = await client.query<{ id: string; checkout_id: string; provider_reference: string; status: string }>('SELECT id,checkout_id,provider_reference,status FROM payments WHERE id=$1 FOR UPDATE', [paymentId]);
+      const payment = await client.query<{ id: string; checkout_id: string; provider_reference: string; status: string }>("SELECT id,checkout_id,provider_reference,status FROM payments WHERE id=$1 AND provider='mock' FOR UPDATE", [paymentId]);
       if (!payment.rows[0]) throw new NotFoundException('Payment not found');
       if (payment.rows[0].status === 'SUCCEEDED') return { status: 'SUCCEEDED', replayed: true };
       const result = await this.provider.verify(payment.rows[0].provider_reference);

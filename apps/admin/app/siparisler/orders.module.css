@@ -87,3 +87,5 @@
 .status_CARRIER_RETURN{background:#fff0d9;color:#78480a}
 .errorNotice{padding:12px 14px;border:1px solid #e3a6af;border-left:4px solid #b4233a;border-radius:8px;background:#fff1f2;color:#842638;line-height:1.6;overflow-wrap:anywhere}
 .warningNotice{padding:12px 14px;border:1px solid #e7c37b;border-left:4px solid #bd861c;border-radius:8px;background:#fff8e8;color:#785116;line-height:1.6;overflow-wrap:anywhere}
+
+.page .headerActions{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));width:min(100%,520px)} .page .headerActions>a{display:flex;align-items:center;justify-content:center;height:44px;text-align:center;background:#e1f2e8;color:#44255a;border:1px solid #a9ccb7}

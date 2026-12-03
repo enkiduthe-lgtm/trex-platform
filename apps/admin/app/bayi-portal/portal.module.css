@@ -46,3 +46,11 @@
 .page .fieldError{color:#a32232;font-size:13px;line-height:1.5}
 .page input[aria-invalid=true],.page textarea[aria-invalid=true]{border-color:#b42336;box-shadow:0 0 0 1px #b42336}
 .grid>p{min-width:0;overflow-wrap:anywhere;line-height:1.6}
+
+.header{background:white;border:1px solid #cbbcd2;border-inline-start:5px solid #714487;border-radius:14px;padding:18px;align-items:flex-start}
+.header table{border-collapse:collapse;width:100%;margin:10px 0}
+.header :is(th,td){text-align:start;padding:7px 10px;border-bottom:1px solid #d6e4da;overflow-wrap:anywhere}
+.header th{background:#edf5ef;color:#3f5044}
+.header :global(.account-profile form){left:0;right:auto}
+.page .tabs button:is(:hover,:focus-visible){background:#dceee2;color:#47225a}
+.page .table :is(th,td){border-bottom:1px solid #d4dcd6}

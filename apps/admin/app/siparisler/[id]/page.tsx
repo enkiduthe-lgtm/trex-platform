@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { DealerLevelBadge } from "../../components/dealer-level-badge";
 import { AdminNav } from "../../components/admin-nav";
+import {OnlinePayment} from '../../components/online-payment';
 import { api } from "../../lib/api";
 import { financeDateTime } from "../../lib/finance-report";
 import { createActionLock } from "../../lib/async-controls";
@@ -577,12 +578,12 @@ export default function OrderDetail() {
               {data.dealer_id && <div className={styles.cardActions}><strong>Siparişi Veren Bayi: {data.dealer_name || 'Bayi'}</strong><DealerLevelBadge name={data.dealer_level_name}/>{canViewDealer && <Link className={styles.secondaryAction} href={`/bayiler/${data.dealer_id}`}>Bayi Kartını Aç</Link>}</div>}
               <div id="musteri" className={styles.cardHeader}><h2>Müşteri Ve Teslimat</h2><span>Müşteri Kartı</span></div>
               {canViewCustomer && data.customer_id && <div className={styles.cardActions}><Link className={styles.secondaryAction} href={`/musteriler?customer=${encodeURIComponent(data.customer_id)}`}>Müşteri Kartı Ve Geçmiş Siparişleri Aç</Link></div>}
-              <div className={styles.tableWrap}><table><thead><tr><th>Müşteri</th><th>E-Posta</th><th>Alıcı</th><th>Telefon</th><th>Teslimat Adresi</th></tr></thead><tbody><tr>
-                <td>{data.contact_name ?? data.address?.recipient_name ?? 'Belirtilmedi'}</td>
-                <td>{data.customer_email ?? 'Belirtilmedi'}</td>
-                <td>{data.address?.recipient_name ?? 'Belirtilmedi'}</td>
-                <td>{data.address?.phone ?? 'Belirtilmedi'}</td>
-                <td>{data.address ? `${data.address.address_line}, ${data.address.district} / ${data.address.city} ${data.address.postal_code ?? ''}` : 'Teslimat Adresi Yok. Gönderim Yapmayın.'}</td>
+              <div className={styles.tableWrap}><table className="order-delivery-table"><thead><tr><th>Müşteri</th><th>E-Posta</th><th>Alıcı</th><th>Telefon</th><th>Teslimat Adresi</th></tr></thead><tbody><tr>
+                <td data-label="Müşteri">{data.contact_name ?? data.address?.recipient_name ?? 'Belirtilmedi'}</td>
+                <td data-label="E-posta">{data.customer_email ?? 'Belirtilmedi'}</td>
+                <td data-label="Alıcı">{data.address?.recipient_name ?? 'Belirtilmedi'}</td>
+                <td data-label="Telefon">{data.address?.phone ?? 'Belirtilmedi'}</td>
+                <td data-label="Teslimat adresi">{data.address ? `${data.address.address_line}, ${data.address.district} / ${data.address.city} ${data.address.postal_code ?? ''}` : 'Teslimat Adresi Yok. Gönderim Yapmayın.'}</td>
               </tr></tbody></table></div>
             </section>
             <section className={`${styles.detailCard} ${styles.detailWide}`}>
@@ -642,6 +643,7 @@ export default function OrderDetail() {
                 </tbody>
               </table>
             </div>
+            {data.status==='PENDING_PAYMENT'&&data.payments.some(p=>p.provider==='paytr')&&<OnlinePayment orderId={id}/>}
             {data.payments.length === 0 && <p className={styles.emptyNote}>Ödeme kaydı bulunamadı.</p>}
             </section>
             {role === "SUPER_ADMIN" && (

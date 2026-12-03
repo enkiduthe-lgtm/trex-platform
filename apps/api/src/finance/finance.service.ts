@@ -169,7 +169,7 @@ export class FinanceService {
     });
   }
   async pendingCollections() {
-    return (await this.db.query(`SELECT t.*, a.name AS account_name, a.currency FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE ${pendingCollection} ORDER BY t.occurred_at ASC, t.id`)).rows;
+    return (await this.db.query(`SELECT t.*, a.name AS account_name,a.currency,ARRAY(SELECT o.order_number FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id WHERE o.archived_at IS NULL AND o.status<>'CANCELLED' AND (${reportOrderStatus})<>'REFUNDED' AND o.currency=a.currency AND p.currency=a.currency AND p.status='PENDING' AND p.provider IN ('bank_transfer','trextea_site','cash','cash_on_delivery_cash','cash_on_delivery_card','cash_on_delivery') AND o.total_amount=t.amount+(SELECT COALESCE(sum(prior.amount),0) FROM finance_transactions prior JOIN finance_accounts acct ON acct.id=prior.account_id WHERE prior.order_id=o.id AND acct.currency=a.currency AND prior.kind='COLLECTION' AND prior.payment_status='PAID' AND prior.approved_at IS NOT NULL) ORDER BY o.order_number) AS candidates FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE ${pendingCollection} ORDER BY t.occurred_at ASC, t.id`)).rows;
   }
   async updatePendingCollection(id:string,dto:UpdatePendingCollectionDto,actor:RequestUser) {
     const description=dto.description.trim();
@@ -366,6 +366,7 @@ export class FinanceService {
       const collectionAmount = cents(collection.rows[0].amount);
       const orderTotal = cents(order.rows[0].total_amount);
       const newCollectedTotal = alreadyCollected + collectionAmount;
+      if (dto.exactMatch && newCollectedTotal !== orderTotal) throw new BadRequestException('Havale tutarı sipariş tutarıyla tam eşleşmeli.');
       if (newCollectedTotal > orderTotal) throw new BadRequestException('Bu havale siparişin kalan bakiyesinden yüksek');
       await client.query(`UPDATE finance_transactions SET order_id=$1,payment_status='PAID',approved_by=$2,approved_at=now() WHERE id=$3`, [orderId, actor.id, id]);
       const collectedTotal = Number(newCollectedTotal) / 100;

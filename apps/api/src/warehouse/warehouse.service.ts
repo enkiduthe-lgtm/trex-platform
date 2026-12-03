@@ -17,7 +17,7 @@ function assertPickingAvailable(order: FulfillmentState) {
 
 function quantitiesMatch(items: ProductQuantity[], reservations: ProductQuantity[]) {
   const remaining = new Map<string, number>();
-  for (const item of items) remaining.set(item.product_id, (remaining.get(item.product_id) ?? 0) + item.quantity);
+  for (const item of items) remaining.set(item.product_id, (remaining.get(item.product_id) ?? 0) + Number(item.quantity));
   for (const reservation of reservations) {
     const quantity = remaining.get(reservation.product_id) ?? 0;
     if (reservation.quantity > quantity) return false;

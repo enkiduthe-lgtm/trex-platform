@@ -21,7 +21,7 @@ export class CreateAdminOrderDto {
   @IsString() @MinLength(1) @MaxLength(500) addressLine!: string;
   @IsOptional() @IsString() @MaxLength(20) postalCode?: string;
   @ValidateIf((_object,value)=>value!==undefined) @IsNumber({maxDecimalPlaces:2}) @Min(0) @Max(9999999999.99) codServiceFee?: number;
-  @IsIn(['TRANSFER', 'COD_CARD', 'COD_CASH', 'HAND_CASH', 'TREXTEA_SITE', 'COMMISSION']) paymentMethod!: 'TRANSFER' | 'COD_CARD' | 'COD_CASH' | 'HAND_CASH' | 'TREXTEA_SITE' | 'COMMISSION';
+  @IsIn(['TRANSFER', 'COD_CARD', 'COD_CASH', 'HAND_CASH', 'TREXTEA_SITE', 'PAYTR', 'COMMISSION']) paymentMethod!: 'TRANSFER' | 'COD_CARD' | 'COD_CASH' | 'HAND_CASH' | 'TREXTEA_SITE' | 'COMMISSION' | 'PAYTR';
   @ValidateIf((_object,value)=>value!==undefined) @IsIn(['TRY','EUR','USD']) currency?: 'TRY' | 'EUR' | 'USD';
   @IsOptional() @IsString() @MinLength(1) @MaxLength(500) priceChangeReason?: string;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100)

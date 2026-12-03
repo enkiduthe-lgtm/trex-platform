@@ -25,7 +25,7 @@ export function reviewAdminOrder(form:AdminOrderForm,items:AdminOrderLine[],fee:
   const normalized=normalizeDealerDelivery(form),errors=Object.values(dealerDeliveryErrors(normalized));
   if(errors.length)throw new Error(errors[0]);
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized.contactEmail))throw new Error('Geçerli bir e-posta adresi girin.');
-  if(!['TRY','EUR','USD'].includes(form.currency)||!['TRANSFER','HAND_CASH','COD_CARD','COD_CASH'].includes(form.paymentMethod))throw new Error('Ödeme yöntemini ve para birimini kontrol edin.');
+  if(!['TRY','EUR','USD'].includes(form.currency)||!['TRANSFER','PAYTR','TREXTEA_SITE','HAND_CASH','COD_CARD','COD_CASH'].includes(form.paymentMethod))throw new Error('Ödeme yöntemini ve para birimini kontrol edin.');
   const cod=form.paymentMethod.startsWith('COD_');
   if(cod&&form.currency!=='TRY')throw new Error('Kapıda ödeme yalnız TL olabilir.');
   if(cod&&!validDealerMoney(fee))throw new Error('Geçerli bir kapıda ödeme hizmet bedeli girin.');

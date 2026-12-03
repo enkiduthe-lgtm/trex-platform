@@ -3,4 +3,5 @@ import { MockPaymentProvider } from './mock-payment.provider';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { PaytrPaymentProvider } from './paytr-payment.provider';
-@Module({ controllers: [PaymentsController], providers: [PaymentsService, MockPaymentProvider, PaytrPaymentProvider] }) export class PaymentsModule {}
+import {DealerPaymentController,StaffPaymentController} from './panel-payment.controller';
+@Module({ controllers: [PaymentsController,DealerPaymentController,StaffPaymentController], providers: [PaymentsService, MockPaymentProvider, PaytrPaymentProvider] }) export class PaymentsModule {}

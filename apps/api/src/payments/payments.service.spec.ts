@@ -53,6 +53,26 @@ describe('PaymentsService', () => {
     await expect(service.initialize('checkout','guest-key')).resolves.toEqual({ paymentId: 'payment', providerReference: 'mock_ref', status: 'PENDING' });
   });
 
+  it.each([
+    ['12500', true], ['12499', false]
+  ] as const)('checks the signed panel payment amount %s before releasing the existing order', async (amount, valid) => {
+    const env = {...process.env};
+    process.env.PAYTR_MERCHANT_KEY='panel-key';
+    process.env.PAYTR_MERCHANT_SALT='panel-salt';
+    const query=jest.fn().mockResolvedValue({rows:[],rowCount:1})
+      .mockResolvedValueOnce({rowCount:1})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING',has_order:true}]})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'existing-order',status:'PENDING_PAYMENT',amount:'125.00',archived_at:null}]});
+    const service=new PaymentsService({transaction:(work:Function)=>work({query})} as never,{} as never);
+    const hash=createHmac('sha256','panel-key').update('panel-orderpanel-saltsuccess'+amount).digest('base64');
+    try{
+      const result=service.receivePaytrCallback({merchant_oid:'panel-order',status:'success',total_amount:amount,hash});
+      if(valid) await expect(result).resolves.toMatchObject({orderId:'existing-order'});
+      else await expect(result).rejects.toThrow('tutarı');
+      expect(query.mock.calls.some(([sql])=>sql.includes("UPDATE orders SET status='PAID'"))).toBe(valid);
+      expect(query.mock.calls.some(([sql])=>sql.includes('INSERT INTO orders'))).toBe(false);
+    }finally{process.env=env;}
+  });
   it('rejects a PayTR callback whose signature is not valid', async () => {
     const previousKey = process.env.PAYTR_MERCHANT_KEY; const previousSalt = process.env.PAYTR_MERCHANT_SALT;
     process.env.PAYTR_MERCHANT_KEY = 'test-key'; process.env.PAYTR_MERCHANT_SALT = 'test-salt';

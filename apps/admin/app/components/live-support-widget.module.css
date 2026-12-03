@@ -25,3 +25,5 @@
 .customerMessage{align-self:flex-end;background:#f1e6f7!important}.staffMessage{align-self:flex-start}
 .reply{display:grid;gap:8px;padding:12px 14px;border-top:1px solid #eee5f1;background:#fff}
 @media(max-width:540px){.launcher{right:14px;bottom:14px;padding:11px 14px}.whatsappLauncher{right:14px;bottom:70px;padding:10px 14px}.panel{right:12px;bottom:130px;height:min(70dvh,calc(100dvh - 154px));width:calc(100vw - 24px)}}
+
+.launcher,.whatsappLauncher{position:static;display:inline-flex;margin:8px}.panel{bottom:12px;right:12px}

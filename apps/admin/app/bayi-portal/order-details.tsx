@@ -3,6 +3,7 @@
 import { currencyTotals } from '../lib/report-totals';
 import { financeDateTime } from '../lib/finance-report';
 import { paymentLabel } from '../lib/payment-label';
+import {OnlinePayment} from '../components/online-payment';
 import styles from './portal.module.css';
 
 export type DealerOrderDetail = {
@@ -53,17 +54,17 @@ export function OrderDetails({order,onClose,onTrack,onOpenCommissions,onUseDeliv
       <td>{money(order.total_amount,order.currency)}</td><td>{money(order.cod_service_fee??'0',order.currency)}</td>
       <td>{money(order.refunded_amount??'0',order.currency)}</td><td>{money(order.net_amount??order.total_amount,order.currency)}</td>
     </tr></tbody></table></div>
-    <h3>Ödeme</h3>
+    <h3>Ödeme</h3>{order.payment_method==='paytr'&&order.status==='PENDING_PAYMENT'&&<OnlinePayment orderId={order.id} dealer/>}
     <div className={styles.table}><table><thead><tr><th>Ödeme yöntemi</th><th>Durum</th><th>Tutar</th><th>Doğrulama zamanı</th></tr></thead><tbody><tr>
       <td>{paymentLabel(order.payment_method)}</td><td>{order.payment_status?paymentStatuses[order.payment_status]??order.payment_status:'Ödeme kaydı yok'}</td>
       <td>{order.payment_amount!==undefined&&order.payment_amount!==null?money(order.payment_amount,order.payment_currency??order.currency):'—'}</td>
       <td>{order.payment_verified_at?financeDateTime(order.payment_verified_at):'—'}</td>
     </tr></tbody></table></div>
     <h3>Teslimat bilgileri</h3>
-    {order.address?<div className={styles.grid}>
-      <p><b>Alıcı</b><br/>{order.address.recipient_name}</p><p><b>Telefon</b><br/>{order.address.phone}</p>
-      <p><b>Adres</b><br/>{order.address.address_line}, {order.address.district} / {order.address.city} {order.address.postal_code}</p>
-    </div>:<p>Teslimat bilgisi bulunamadı.</p>}
+    {order.address?<div className={styles.table}><table><tbody>
+      <tr><th>Alıcı</th><td>{order.address.recipient_name}</td></tr><tr><th>Telefon</th><td>{order.address.phone}</td></tr>
+      <tr><th>Adres</th><td>{order.address.address_line}, {order.address.district} / {order.address.city} {order.address.postal_code}</td></tr>
+    </tbody></table></div>:<p>Teslimat bilgisi bulunamadı.</p>}
     <h3>Ürünler</h3>
     <div className={styles.table}><table><thead><tr><th>Ürün</th><th>SKU</th><th>Adet</th><th>Sipariş birim fiyatı</th><th>Satır toplamı</th></tr></thead><tbody>
       {order.items.map(item=><tr key={item.id}><td>{item.product_name}</td><td>{item.sku}</td><td>{item.quantity}</td><td>{money(item.unit_amount,order.currency)}</td><td>{money(item.line_total,order.currency)}</td></tr>)}

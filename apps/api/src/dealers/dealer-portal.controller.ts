@@ -12,6 +12,9 @@ import { AdminOrderService } from '../orders/admin-order.service';
 import { CreateAdminOrderDto } from '../orders/dto/create-admin-order.dto';
 import { dealerWallet } from '../commissions/dealer-wallet';
 
+import { DealersService } from './dealers.service';
+import { CreateDealerBankAccountDto } from './dto/dealer-commercial.dto';
+
 type UserRequest = Request & { user: RequestUser };
 
 const dealerOwnsOrder = `EXISTS (
@@ -36,8 +39,15 @@ const dealerOwnsOrder = `EXISTS (
 @UseGuards(JwtAuthGuard, RolesGuard)
 @RequireRoles(Roles.DEALER)
 export class DealerPortalController {
-  constructor(private readonly db: DatabaseService, private readonly orders: OrdersService, private readonly adminOrders: AdminOrderService) {}
+  constructor(private readonly db: DatabaseService, private readonly orders: OrdersService, private readonly adminOrders: AdminOrderService, private readonly dealers?: DealersService) {}
 
+  @Post('bank-account')
+  async saveBankAccount(@Req() req: UserRequest, @Body() dto: CreateDealerBankAccountDto) {
+    const account = await this.db.query<{id:string}>(
+      "SELECT d.id FROM dealers d JOIN dealer_user_accounts u ON u.dealer_id=d.id WHERE u.user_id=$1 AND d.status='ACTIVE' AND d.archived_at IS NULL", [req.user.id]);
+    if (!account.rows[0] || !this.dealers) throw new NotFoundException('Bayi hesabı bulunamadı');
+    return this.dealers.addBankAccount(account.rows[0].id,{...dto,isPrimary:true},req.user);
+  }
   @Get('summary')
   async summary(@Req() req: UserRequest) {
     const result = await this.db.query<{
@@ -47,7 +57,9 @@ export class DealerPortalController {
       EXISTS(SELECT 1 FROM dealer_bank_accounts b WHERE b.dealer_id=d.id AND b.is_primary=true) AS has_primary_iban,
       COALESCE((SELECT SUM(CASE WHEN direction='DEBIT' THEN amount ELSE -amount END)
         FROM dealer_ledger_entries WHERE dealer_id=d.id AND currency='TRY'),0)::text AS dealer_balance,
-      (SELECT count(*) FROM orders o WHERE o.archived_at IS NULL AND ${dealerOwnsOrder})::text AS order_count
+      (SELECT count(*) FROM orders o WHERE o.archived_at IS NULL AND ${dealerOwnsOrder})::text AS order_count,
+      (SELECT count(*) FROM orders o WHERE o.archived_at IS NULL AND o.status='DELIVERED' AND ${dealerOwnsOrder})::text AS delivered_count,
+      (SELECT COALESCE(sum(${netOrderAmount}),0) FROM orders o WHERE o.archived_at IS NULL AND o.status='DELIVERED' AND o.currency='TRY' AND ${dealerOwnsOrder})::text AS delivered_try
       FROM dealer_user_accounts dua JOIN dealers d ON d.id=dua.dealer_id
       LEFT JOIN dealer_levels level ON level.id=d.dealer_level_id
       WHERE dua.user_id=$1 AND d.status='ACTIVE' AND d.archived_at IS NULL`, [req.user.id]);
