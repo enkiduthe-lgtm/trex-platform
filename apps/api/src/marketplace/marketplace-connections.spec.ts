@@ -12,17 +12,28 @@ describe('Marketplace product matches', () => {
     return {service,query};
   }
 
-  it('uses the Hepsiburada test listing endpoint and the saved developer username', async () => {
+  it('uses the Hepsiburada test catalog endpoint and the saved developer username', async () => {
     const {service} = setup('sandbox',{merchantId:'shop-id',username:'test-user',password:'test-password',userAgent:'trex_dev'});
     const fetchMock = jest.fn().mockResolvedValue(new Response(JSON.stringify({
-      listings:[{merchantSku:'TEA-01',hepsiburadaSku:'HB-01'}],totalCount:65,
+      success:true,data:[{merchantSku:'TEA-01',hbSku:'HB-01'}],totalElements:65,
     }),{status:200}));
     global.fetch = fetchMock;
     const result = await service.catalog('HEPSIBURADA',0);
     const [request, options] = fetchMock.mock.calls[0];
-    expect(String(request)).toBe('https://listing-external-sit.hepsiburada.com/listings/merchantid/shop-id?limit=50&offset=0');
+    expect(String(request)).toBe('https://mpop-sit.hepsiburada.com/product/api/products/products-by-merchant-and-status?merchantId=shop-id&productStatus=MATCHED&version=1&page=0&size=50');
     expect(options.headers['User-Agent']).toBe('trex_dev');
     expect(result).toMatchObject({environment:'sandbox',products:[{sku:'TEA-01',externalId:'HB-01'}],hasNext:true});
+  });
+
+  it('checks subsequent SIT catalog pages when the requested SKU is not on the first page',async()=>{
+    const {service} = setup('sandbox',{merchantId:'shop-id',username:'test-user',password:'test-password'});
+    const reply = (merchantSku:string)=>new Response(JSON.stringify({success:true,data:[{merchantSku}],totalElements:101}),{status:200});
+    const fetchMock=jest.fn().mockResolvedValueOnce(reply('OTHER')).mockResolvedValueOnce(reply('TEA-01'));
+    global.fetch=fetchMock;
+    const result=await service.catalog('HEPSIBURADA',0,'TEA-01');
+    expect(result.products).toEqual([{sku:'TEA-01',name:'TEA-01',barcode:null,externalId:null}]);
+    expect(String(fetchMock.mock.calls[1][0])).toContain('page=1&size=100');
+    expect(result.hasNext).toBe(false);
   });
 
   it('prevents saving an n11 SKU absent from the selected store', async () => {
@@ -50,7 +61,7 @@ describe('Marketplace product matches', () => {
   it('saves and removes a match scoped to the selected store and environment', async () => {
     const {service,query} = setup('sandbox',{merchantId:'shop-id',username:'test-user',password:'test-password'});
     global.fetch = jest.fn().mockImplementation(async () => new Response(JSON.stringify({
-      listings:[{merchantSku:'TEA-01'}],totalCount:1,
+      success:true,data:[{merchantSku:'TEA-01'}],totalElements:1,
     }),{status:200}));
     const {revision} = await service.catalog('HEPSIBURADA',0);
     const actor = {id:'director-id'} as never;

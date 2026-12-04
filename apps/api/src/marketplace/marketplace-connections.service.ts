@@ -166,16 +166,35 @@ export class MarketplaceConnectionsService {
   }
 
   private async fetchProducts(connection: Awaited<ReturnType<MarketplaceConnectionsService['getConnection']>>, page: number, size: number, sku?: string) {
+    const signal = AbortSignal.timeout(8000);
+    if (!sku || connection.provider !== 'HEPSIBURADA' || connection.environment !== 'sandbox') {
+      return this.fetchProductPage(connection,page,size,signal,sku);
+    }
+    // SIT catalog pagination has no merchant-SKU filter. Inspect the returned rows for an exact match.
+    for (let catalogPage=0;;catalogPage++) {
+      const result=await this.fetchProductPage(connection,catalogPage,100,signal);
+      const products=result.products.filter(product=>product.sku===sku);
+      if (result.status!=='CONNECTED' || products.length || !result.hasNext) return {...result,products,hasNext:false};
+    }
+  }
+
+  private async fetchProductPage(connection: Awaited<ReturnType<MarketplaceConnectionsService['getConnection']>>, page: number, size: number, signal: AbortSignal, sku?: string) {
     const {provider, environment, credentials} = connection;
     const hb = provider === 'HEPSIBURADA';
+    const testCatalog = hb && environment === 'sandbox';
     const headers: Record<string, string> = { Accept: 'application/json' };
     let url: URL;
     if (hb) {
-      const host = environment === 'sandbox' ? 'listing-external-sit.hepsiburada.com' : 'listing-external.hepsiburada.com';
-      url = new URL(`https://${host}/listings/merchantid/${encodeURIComponent(credentials.merchantId.trim())}`);
-      url.searchParams.set('limit', String(size));
-      url.searchParams.set('offset', String(page * size));
-      if (sku) url.searchParams.set('merchantSku', sku);
+      const merchantId=credentials.merchantId.trim();
+      if (testCatalog) {
+        url=new URL('https://mpop-sit.hepsiburada.com/product/api/products/products-by-merchant-and-status');
+        url.search=new URLSearchParams({merchantId,productStatus:'MATCHED',version:'1',page:String(page),size:String(size)}).toString();
+      } else {
+        url=new URL(`https://listing-external.hepsiburada.com/listings/merchantid/${encodeURIComponent(merchantId)}`);
+        url.searchParams.set('limit',String(size));
+        url.searchParams.set('offset',String(page*size));
+        if (sku) url.searchParams.set('merchantSku',sku);
+      }
       headers.Authorization = 'Basic ' + Buffer.from(`${credentials.username.trim()}:${credentials.password}`).toString('base64');
       headers['User-Agent'] = credentials.userAgent?.trim() || 'TREX-Admin/1.0 marketplace-connection-check';
     } else {
@@ -187,7 +206,7 @@ export class MarketplaceConnectionsService {
       headers.appSecret = credentials.apiSecret.trim();
     }
     try {
-      const response = await fetch(url, {headers, redirect: 'manual', signal: AbortSignal.timeout(8000)});
+      const response = await fetch(url, {headers, redirect: 'manual', signal});
       const httpStatus = response.status;
       if (!response.ok) {
         await response.body?.cancel();
@@ -195,8 +214,8 @@ export class MarketplaceConnectionsService {
       }
       const data: unknown = await response.json();
       const body = data && typeof data === 'object' ? data as Record<string, unknown> : {};
-      const rows = hb ? body.listings ?? body.Listings ?? data : body.content;
-      if (!Array.isArray(rows)) return {status: 'PROVIDER_ERROR' as const, httpStatus, products: [], hasNext: false};
+      const rows = testCatalog ? body.data : hb ? body.listings ?? body.Listings ?? data : body.content;
+      if (!Array.isArray(rows) || (testCatalog && body.success===false)) return {status: 'PROVIDER_ERROR' as const, httpStatus, products: [], hasNext: false};
       const products = rows.flatMap((value: unknown) => {
         if (!value || typeof value !== 'object') return [];
         const row = value as Record<string, unknown>;
@@ -208,7 +227,7 @@ export class MarketplaceConnectionsService {
         return [{sku: code.trim(), externalId: typeof id === 'string' || typeof id === 'number' ? String(id).slice(0,200) : null,
           name: typeof name === 'string' ? name.slice(0,300) : code.trim(), barcode: typeof barcode === 'string' ? barcode : null}];
       });
-      const count = hb ? body.totalCount ?? body.TotalCount : body.totalElements;
+      const count = hb && !testCatalog ? body.totalCount ?? body.TotalCount : body.totalElements;
       return {status: 'CONNECTED' as const, httpStatus, products, hasNext: typeof count === 'number' ? (page + 1) * size < count : rows.length >= size};
     } catch (error) {
       return {status: error instanceof Error && error.name === 'TimeoutError' ? 'TIMEOUT' as const : 'PROVIDER_ERROR' as const,
