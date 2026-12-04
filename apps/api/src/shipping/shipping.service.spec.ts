@@ -20,6 +20,33 @@ describe('ShippingService', () => {
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0][0]).toMatch(/^SELECT /);
   });
+  it('verifies the registered package code and checks that the packed label belongs to this order',async()=>{
+    const query=jest.fn().mockResolvedValue({rows:[{
+      provider:'aras',provider_reference:'REF',registered_package_barcode:'REGISTERED',package_barcode:'REGISTERED',order_number:'ORDER',
+    }]});
+    const aras={verifyRegisteredShipment:jest.fn().mockResolvedValue(true)};
+    const service=new ShippingService({query} as never,{} as never,aras as never);
+    await expect(service.verifyArasRegistration('order')).resolves.toMatchObject({packageBarcode:'REGISTERED',found:true});
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("pk.package_barcode=btrim(s.provider_payload->>'packageBarcode')"),['order']);
+    expect(aras.verifyRegisteredShipment).toHaveBeenCalledWith('REF','REGISTERED');
+  });
+  it('blocks printing if the registered barcode is missing from the packing records',async()=>{
+    const query=jest.fn().mockResolvedValue({rows:[{
+      provider:'aras',provider_reference:'REF',registered_package_barcode:'REGISTERED',package_barcode:null,
+    }]});
+    const aras={verifyRegisteredShipment:jest.fn()};
+    await expect(new ShippingService({query} as never,{} as never,aras as never).verifyArasRegistration('order'))
+      .rejects.toThrow('bu siparişin paketleme kayıtlarında bulunamadı');
+    expect(aras.verifyRegisteredShipment).not.toHaveBeenCalled();
+  });
+  it('rejects archived or cancelled shipping records without querying Aras',async()=>{
+    const query=jest.fn().mockResolvedValue({rows:[]});
+    const aras={verifyRegisteredShipment:jest.fn()};
+    await expect(new ShippingService({query} as never,{} as never,aras as never).verifyArasRegistration('order'))
+      .rejects.toThrow('Etkin kargo kaydı bulunamadı');
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("o.archived_at IS NULL AND o.status<>'CANCELLED' AND s.status<>'CANCELLED'"),['order']);
+    expect(aras.verifyRegisteredShipment).not.toHaveBeenCalled();
+  });
   it('rejects a non-Aras record before contacting Aras',async()=>{
     const query=jest.fn().mockResolvedValue({rows:[{provider:'mock',provider_reference:'REF',package_barcode:'PKG'}]});
     const aras={verifyRegisteredShipment:jest.fn()};

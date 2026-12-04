@@ -1,11 +1,11 @@
 import { WarehouseService } from './warehouse.service';
 
 describe('One-click order preparation', () => {
-  function setup(status = 'PAID', existing: unknown = undefined, reservedQuantity = 2, preparationAllowed=false) {
+  function setup(status = 'PAID', existing: unknown = undefined, reservedQuantity = 2, preparationAllowed=false, requiredQuantity:number|string=2) {
     const query = jest.fn().mockResolvedValueOnce({ rows: [{ status, checkout_id: 'checkout',preparation_allowed:preparationAllowed }] })
       .mockResolvedValueOnce({ rows: existing ? [existing] : [] })
       .mockResolvedValueOnce({ rows: [{ warehouse_id: 'warehouse', product_id: 'product', quantity: reservedQuantity }] })
-      .mockResolvedValueOnce({ rows: [{ id: 'item', product_id: 'product', quantity: 2 }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'item', product_id: 'product', sku:'TREX-TEA', quantity: requiredQuantity }] })
       .mockResolvedValueOnce({ rows: [{ id: 'pick' }] }).mockResolvedValue({ rows: [] });
     return { query, service: new WarehouseService({ transaction: async (work: (client: unknown) => unknown) => work({ query }) } as never) };
   }
@@ -28,9 +28,19 @@ describe('One-click order preparation', () => {
     await expect(service.prepareOrder('order', 'user')).resolves.toMatchObject({ id: 'pick', replayed: true });
     expect(query).toHaveBeenCalledTimes(2);
   });
+  it('accepts PostgreSQL quantities returned as strings', async () => {
+    const {query,service}=setup('PAID',undefined,2,false,'2');
+    await expect(service.prepareOrder('order','user')).resolves.toMatchObject({status:'COMPLETED'});
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('expected_quantity,picked_quantity'),['pick','item',2]);
+  });
+  it('identifies a reservation held in a different warehouse from the existing pick', async () => {
+    const {query,service} = setup('PAID',{id:'pick',status:'OPEN',warehouse_id:'other-warehouse'});
+    await expect(service.prepareOrder('order','user')).rejects.toThrow('hazırlık kaydındaki depodan farklı');
+    expect(query).toHaveBeenCalledTimes(4);
+  });
   it('rejects incomplete reservations before writing preparation', async () => {
     const { query, service } = setup('PAID', undefined, 1);
-    await expect(service.prepareOrder('order', 'user')).rejects.toThrow('Stok Rezervasyonu');
+    await expect(service.prepareOrder('order', 'user')).rejects.toThrow('TREX-TEA: gereken 2, ayrılan 1');
     expect(query).toHaveBeenCalledTimes(4);
   });
 });

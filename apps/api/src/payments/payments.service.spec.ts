@@ -2,6 +2,37 @@ import { PaymentsService } from './payments.service';
 import { createHmac } from 'crypto';
 
 describe('PaymentsService', () => {
+  it.each([true,false])('only opens panel PayTR with matching stock (reservation valid: %s)', async valid => {
+    const query = jest.fn()
+      .mockResolvedValueOnce({rows:[{checkout_id:'checkout',total_amount:'10.00',currency:'TRY'}]})
+      .mockResolvedValueOnce({rows:[{id:'payment',checkout_id:'checkout',amount:'10.00',currency:'TRY',provider_reference:'ref',status:'PENDING',panel_form_issued:false}]})
+      .mockResolvedValueOnce({rows:[{valid}]});
+    const service = new PaymentsService({transaction:(work:(client:unknown)=>unknown)=>work({query})} as never,{} as never);
+    const initialize = jest.spyOn(service as unknown as {initializePaytr: (...args: unknown[])=>Promise<{redirectUrl:string}>},'initializePaytr')
+      .mockResolvedValue({redirectUrl:'https://www.paytr.com/odeme/guvenli/test'});
+    const result = service.openPanelPayment('order','203.0.113.1');
+    if (valid) {
+      await expect(result).resolves.toHaveProperty('redirectUrl');
+      expect(initialize).toHaveBeenCalledWith('checkout','10.00','TRY','203.0.113.1','ref',expect.objectContaining({query}));
+      expect(query).toHaveBeenCalledWith('UPDATE payments SET panel_form_issued=true WHERE id=$1',['payment']);
+    } else {
+      await expect(result).rejects.toThrow('Stok rezervasyonu');
+      expect(initialize).not.toHaveBeenCalled();
+      expect(query.mock.calls.some(([sql])=>sql.includes('SET panel_form_issued'))).toBe(false);
+    }
+  });
+
+  it('keeps a confirmed PayTR failure cancellable if the new form cannot be opened',async()=>{
+    const query=jest.fn()
+      .mockResolvedValueOnce({rows:[{checkout_id:'checkout',total_amount:'10.00',currency:'TRY'}]})
+      .mockResolvedValueOnce({rows:[{id:'payment',checkout_id:'checkout',amount:'10.00',currency:'TRY',provider_reference:'old',status:'FAILED'}]})
+      .mockResolvedValueOnce({rows:[{valid:true}]});
+    const service=new PaymentsService({transaction:(work:(client:unknown)=>unknown)=>work({query})} as never,{} as never);
+    jest.spyOn(service as unknown as {initializePaytr:()=>Promise<unknown>},'initializePaytr').mockRejectedValue(new Error('PayTR unavailable'));
+    await expect(service.openPanelPayment('order','203.0.113.1')).rejects.toThrow('PayTR unavailable');
+    expect(query.mock.calls.some(([sql])=>sql.includes('UPDATE payments SET')||sql.includes('INSERT INTO payment_attempts'))).toBe(false);
+  });
+
   it.each(['created', 'concurrent', 'attempt-failed'])('atomically initializes payments: %s', async scenario => {
     const previous = process.env.PAYMENT_PROVIDER;
     process.env.PAYMENT_PROVIDER = 'paytr';
@@ -61,8 +92,8 @@ describe('PaymentsService', () => {
     process.env.PAYTR_MERCHANT_SALT='panel-salt';
     const query=jest.fn().mockResolvedValue({rows:[],rowCount:1})
       .mockResolvedValueOnce({rowCount:1})
-      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING',has_order:true}]})
-      .mockResolvedValueOnce({rowCount:1,rows:[{id:'existing-order',status:'PENDING_PAYMENT',amount:'125.00',archived_at:null}]});
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'existing-order',status:'PENDING_PAYMENT',amount:'125.00',archived_at:null}]})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING'}]});
     const service=new PaymentsService({transaction:(work:Function)=>work({query})} as never,{} as never);
     const hash=createHmac('sha256','panel-key').update('panel-orderpanel-saltsuccess'+amount).digest('base64');
     try{
@@ -85,7 +116,7 @@ describe('PaymentsService', () => {
     const previousKey = process.env.PAYTR_MERCHANT_KEY; const previousSalt = process.env.PAYTR_MERCHANT_SALT;
     process.env.PAYTR_MERCHANT_KEY = 'test-key'; process.env.PAYTR_MERCHANT_SALT = 'test-salt';
     const hash = createHmac('sha256', 'test-key').update('order-1test-saltsuccess10000').digest('base64');
-    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 0, rows: [] });
+    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rowCount: 0, rows: [] });
     const service = new PaymentsService({ transaction: async (work: (client: unknown) => Promise<unknown>) => work({ query }) } as never, {} as never);
     await expect(service.receivePaytrCallback({ merchant_oid: 'order-1', status: 'success', total_amount: '10000', hash })).rejects.toThrow('yeniden denenmeli');
     process.env.PAYTR_MERCHANT_KEY = previousKey; process.env.PAYTR_MERCHANT_SALT = previousSalt;
@@ -95,7 +126,7 @@ describe('PaymentsService', () => {
     const previousKey = process.env.PAYTR_MERCHANT_KEY; const previousSalt = process.env.PAYTR_MERCHANT_SALT;
     process.env.PAYTR_MERCHANT_KEY = 'test-key'; process.env.PAYTR_MERCHANT_SALT = 'test-salt';
     const hash = createHmac('sha256', 'test-key').update('order-2test-saltsuccess12500').digest('base64');
-    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'payment-1', status: 'PENDING' }] });
+    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'payment-1', status: 'PENDING' }] });
     const service = new PaymentsService({ transaction: async (work: (client: unknown) => Promise<unknown>) => work({ query }) } as never, {} as never);
     const complete = jest.spyOn(service as any, 'completeSuccessfulPayment').mockResolvedValue({ status: 'SUCCEEDED', orderId: 'order-2', orderNumber: '20261005-000001', replayed: false });
     await expect(service.receivePaytrCallback({ merchant_oid: 'order-2', status: 'success', total_amount: '12500', hash })).resolves.toMatchObject({ response: 'OK', matched: true, orderId: 'order-2' });

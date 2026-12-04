@@ -1,6 +1,6 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
 import { PoolClient } from 'pg';
 import { DatabaseService } from '../database/database.service';
 import { RequestUser } from '../auth/auth.types';
@@ -152,102 +152,172 @@ export class MarketplaceConnectionsService {
     return 'REQUEST_REJECTED';
   }
 
-  private async checkHepsiburada(environment: 'sandbox' | 'production', credentials: Record<string, string>) {
-    const host = environment === 'sandbox' ? 'mpop-sit.hepsiburada.com' : 'mpop.hepsiburada.com';
-    const url = new URL(`https://${host}/product/api/products/products-by-merchant-and-status`);
-    url.searchParams.set('merchantId', credentials.merchantId);
-    url.searchParams.set('productStatus', 'WAITING');
-    url.searchParams.set('version', '1');
-    url.searchParams.set('page', '0');
-    url.searchParams.set('size', '1');
-    const authorization = Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64');
-    const response = await fetch(url, {
-      method: 'GET',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(8000),
-      headers: {
-        Authorization: `Basic ${authorization}`,
-        Accept: 'application/json',
-        'User-Agent': credentials.userAgent || 'TREX-Admin/1.0 marketplace-connection-check',
-      },
-    });
-    const result = { status: this.statusForHttp(response.status), httpStatus: response.status };
-    await response.body?.cancel();
-    return result;
-  }
-
-  private xml(value: string) {
-    return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
-  }
-
-  private async checkN11(environment: 'sandbox' | 'production', credentials: Record<string, string>) {
-    if (environment !== 'production') throw new BadRequestException('n11 için bu bağlantı kontrolünde yalnızca canlı API adresi destekleniyor.');
-    const wsdlResponse = await fetch('https://api.n11.com/ws/OrderService.wsdl', {
-      method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000), headers: { Accept: 'text/xml, application/xml' },
-    });
-    if (!wsdlResponse.ok) return { status: this.statusForHttp(wsdlResponse.status), httpStatus: wsdlResponse.status };
-    const wsdl = await wsdlResponse.text();
-    const serviceAddress = wsdl.match(/<(?:\w+:)?address\b[^>]*\blocation=["']([^"']+)["'][^>]*\/?\s*>/i)?.[1];
-    if (!serviceAddress) return { status: 'PROVIDER_ERROR' as const, httpStatus: wsdlResponse.status };
-    const bindingOperations = [...wsdl.matchAll(/<(?:\w+:)?operation\b(?=[^>]*\bname=["']DetailedOrderList["'])[^>]*>([\s\S]*?)<\/(?:\w+:)?operation\s*>/gi)];
-    const soapAction = bindingOperations
-      .map((operation) => operation[1].match(/<(?:\w+:)?operation\b[^>]*\bsoapAction=["']([^"']*)["']/i)?.[1])
-      .find((action) => action !== undefined) ?? '';
-    let endpoint: URL;
-    try { endpoint = new URL(serviceAddress); } catch { return { status: 'PROVIDER_ERROR' as const, httpStatus: wsdlResponse.status }; }
-    if (endpoint.protocol !== 'https:' || endpoint.hostname !== 'api.n11.com' || !endpoint.pathname.startsWith('/ws/')) {
-      return { status: 'PROVIDER_ERROR' as const, httpStatus: wsdlResponse.status };
-    }
-    const impossibleOrderNumber = `TREX-CONNECTION-CHECK-${randomUUID()}`;
-    const body = `<?xml version="1.0" encoding="UTF-8"?>
-      <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:sch="http://www.n11.com/ws/schemas">
-        <soapenv:Header/><soapenv:Body><sch:DetailedOrderListRequest>
-          <auth><appKey>${this.xml(credentials.apiKey)}</appKey><appSecret>${this.xml(credentials.apiSecret)}</appSecret></auth>
-          <searchData><productId></productId><status></status><buyerName></buyerName><orderNumber>${impossibleOrderNumber}</orderNumber><productSellerCode></productSellerCode><recipient></recipient></searchData>
-          <pagingData><currentPage>0</currentPage><pageSize>1</pageSize></pagingData>
-        </sch:DetailedOrderListRequest></soapenv:Body>
-      </soapenv:Envelope>`;
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(8000),
-      headers: { 'Content-Type': 'text/xml; charset=utf-8', SOAPAction: `"${soapAction}"`, Accept: 'text/xml' },
-      body,
-    });
-    const responseBody = await response.text();
-    if (!response.ok) return { status: this.statusForHttp(response.status), httpStatus: response.status };
-    const result = responseBody.match(/<(?:[\w.-]+:)?result\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?result\s*>/i)?.[1];
-    const operationStatus = result?.match(/<(?:[\w.-]+:)?status\b[^>]*>\s*([^<\s]+)\s*</i)?.[1];
-    return { status: operationStatus?.toLowerCase() === 'success' ? 'CONNECTED' as const : 'REQUEST_REJECTED' as const, httpStatus: response.status };
-  }
-
-  async check(provider: string, user: RequestUser) {
+  private async getConnection(provider: string) {
     if (!providers.includes(provider as Provider)) throw new BadRequestException('Pazaryeri sağlayıcısı desteklenmiyor.');
     const selected = provider as Provider;
     const row = (await this.db.query<Pick<ConnectionRow, 'environment' | 'credentials_ciphertext'>>(
       'SELECT environment,credentials_ciphertext FROM marketplace_connections WHERE provider=$1', [selected],
     )).rows[0];
-    if (!row?.credentials_ciphertext || !row.environment) throw new BadRequestException('Önce mağaza API kimlik bilgilerini kaydedin.');
+    if (!row?.credentials_ciphertext || !row.environment) throw new BadRequestException('Önce mağazanın API bilgilerini kaydedin.');
+    const credentials = JSON.parse(this.decrypt(selected, row.credentials_ciphertext)) as Record<string, string>;
+    const accountKey = createHash('sha256').update(selected === 'HEPSIBURADA' ? credentials.merchantId.trim().toLowerCase() : credentials.apiKey.trim()).digest('hex');
+    const revision = createHash('sha256').update(row.credentials_ciphertext).digest('hex');
+    return { provider: selected, environment: row.environment, ciphertext: row.credentials_ciphertext, credentials, accountKey, revision };
+  }
 
-    let result: { status: ConnectionStatus; httpStatus: number | null };
-    try {
-      const credentials = JSON.parse(this.decrypt(selected, row.credentials_ciphertext)) as Record<string, string>;
-      result = selected === 'HEPSIBURADA'
-        ? await this.checkHepsiburada(row.environment, credentials)
-        : await this.checkN11(row.environment, credentials);
-    } catch (error) {
-      if (error instanceof BadRequestException || error instanceof ServiceUnavailableException) throw error;
-      result = { status: error instanceof Error && error.name === 'TimeoutError' ? 'TIMEOUT' : 'PROVIDER_ERROR', httpStatus: null };
+  private async fetchProducts(connection: Awaited<ReturnType<MarketplaceConnectionsService['getConnection']>>, page: number, size: number, sku?: string) {
+    const {provider, environment, credentials} = connection;
+    const hb = provider === 'HEPSIBURADA';
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    let url: URL;
+    if (hb) {
+      const host = environment === 'sandbox' ? 'listing-external-sit.hepsiburada.com' : 'listing-external.hepsiburada.com';
+      url = new URL(`https://${host}/listings/merchantid/${encodeURIComponent(credentials.merchantId.trim())}`);
+      url.searchParams.set('limit', String(size));
+      url.searchParams.set('offset', String(page * size));
+      if (sku) url.searchParams.set('merchantSku', sku);
+      headers.Authorization = 'Basic ' + Buffer.from(`${credentials.username.trim()}:${credentials.password}`).toString('base64');
+      headers['User-Agent'] = credentials.userAgent?.trim() || 'TREX-Admin/1.0 marketplace-connection-check';
+    } else {
+      url = new URL('https://api.n11.com/ms/product-query');
+      url.searchParams.set('page', String(page));
+      url.searchParams.set('size', String(size));
+      if (sku) url.searchParams.set('stockCode', sku);
+      headers.appKey = credentials.apiKey.trim();
+      headers.appSecret = credentials.apiSecret.trim();
     }
+    try {
+      const response = await fetch(url, {headers, redirect: 'manual', signal: AbortSignal.timeout(8000)});
+      const httpStatus = response.status;
+      if (!response.ok) {
+        await response.body?.cancel();
+        return {status: this.statusForHttp(httpStatus), httpStatus, products: [], hasNext: false};
+      }
+      const data: unknown = await response.json();
+      const body = data && typeof data === 'object' ? data as Record<string, unknown> : {};
+      const rows = hb ? body.listings ?? body.Listings ?? data : body.content;
+      if (!Array.isArray(rows)) return {status: 'PROVIDER_ERROR' as const, httpStatus, products: [], hasNext: false};
+      const products = rows.flatMap((value: unknown) => {
+        if (!value || typeof value !== 'object') return [];
+        const row = value as Record<string, unknown>;
+        const code = hb ? row.merchantSku ?? row.MerchantSku : row.stockCode;
+        if (typeof code !== 'string' || !code.trim() || code.length > 200) return [];
+        const id = hb ? row.hepsiburadaSku ?? row.HepsiburadaSku ?? row.hbSku : row.n11ProductId ?? row.id;
+        const name = hb ? row.productName ?? row.ProductName : row.title;
+        const barcode = row.barcode ?? row.Barcode;
+        return [{sku: code.trim(), externalId: typeof id === 'string' || typeof id === 'number' ? String(id).slice(0,200) : null,
+          name: typeof name === 'string' ? name.slice(0,300) : code.trim(), barcode: typeof barcode === 'string' ? barcode : null}];
+      });
+      const count = hb ? body.totalCount ?? body.TotalCount : body.totalElements;
+      return {status: 'CONNECTED' as const, httpStatus, products, hasNext: typeof count === 'number' ? (page + 1) * size < count : rows.length >= size};
+    } catch (error) {
+      return {status: error instanceof Error && error.name === 'TimeoutError' ? 'TIMEOUT' as const : 'PROVIDER_ERROR' as const,
+        httpStatus: null, products: [], hasNext: false};
+    }
+  }
+
+  private requireProducts(result: Awaited<ReturnType<MarketplaceConnectionsService['fetchProducts']>>, environment: string) {
+    if (result.status === 'CONNECTED') return;
+    const reasons: Record<Exclude<ConnectionStatus, 'CONNECTED'>, string> = {
+      INVALID_CREDENTIALS: 'Mağaza erişimi reddetti. API bilgilerini, ortamı ve Hepsiburada için Developer Username alanını kontrol edin.',
+      RATE_LIMITED: 'Mağaza istek sınırına ulaştı. Biraz sonra tekrar deneyin.',
+      PROVIDER_ERROR: 'Mağazadan geçerli ürün listesi alınamadı.',
+      REQUEST_REJECTED: 'Mağaza ürün sorgusunu kabul etmedi.',
+      TIMEOUT: 'Mağaza zamanında yanıt vermedi.',
+      NOT_TESTED: 'Bağlantı doğrulanamadı.',
+    };
+    const details = [environment === 'sandbox' ? 'test' : 'canlı', result.httpStatus ? `HTTP ${result.httpStatus}` : null].filter(Boolean).join(' · ');
+    throw new ServiceUnavailableException(`${reasons[result.status]} (${details})`);
+  }
+
+  async catalog(provider: string, page: number, sku?: string) {
+    if (page < 0 || page > 100000) throw new BadRequestException('Sayfa numarası geçersiz.');
+    const connection = await this.getConnection(provider);
+    const lookup = typeof sku === 'string' ? sku.trim() : undefined;
+    if (sku !== undefined && (!lookup || lookup.length > 200)) throw new BadRequestException('Geçerli bir satıcı stok kodu girin.');
+    const result = await this.fetchProducts(connection, page, 50, lookup);
+    this.requireProducts(result, connection.environment);
+    const storeProducts = lookup ? result.products.filter(product => product.sku === lookup) : result.products;
+    const [products, matches] = await Promise.all([
+      this.db.query<{id:string;name:string;sku:string;barcode:string|null}>("SELECT id,name,sku,barcode FROM products WHERE status='ACTIVE' ORDER BY name,id"),
+      this.db.query<{external_sku:string;product_id:string}>(`SELECT external_sku,product_id FROM marketplace_product_matches
+        WHERE provider=$1 AND environment=$2 AND account_key=$3 AND external_sku = ANY($4::text[])`,
+        [connection.provider, connection.environment, connection.accountKey, storeProducts.map(product => product.sku)]),
+    ]);
+    return { environment: connection.environment, revision: connection.revision, products: storeProducts, hasNext: result.hasNext,
+      localProducts: products.rows, matches: Object.fromEntries(matches.rows.map(row => [row.external_sku,row.product_id])) };
+  }
+
+  async listMatches(provider: string, page: number) {
+    if (page < 0 || page > 100000) throw new BadRequestException('Sayfa numarası geçersiz.');
+    const connection = await this.getConnection(provider);
+    const pageSize = 50;
+    const { rows } = await this.db.query<{sku: string; productId: string; name: string; localSku: string; status: string}>(
+      `SELECT m.external_sku AS sku, p.id AS "productId", p.name, p.sku AS "localSku", p.status
+        FROM marketplace_product_matches m JOIN products p ON p.id=m.product_id
+        WHERE m.provider=$1 AND m.environment=$2 AND m.account_key=$3
+        ORDER BY m.external_sku LIMIT $4 OFFSET $5`,
+      [connection.provider, connection.environment, connection.accountKey, pageSize + 1, page * pageSize],
+    );
+    return {environment: connection.environment, revision: connection.revision, matches: rows.slice(0,pageSize), hasNext: rows.length > pageSize};
+  }
+
+  async saveMatch(provider: string, sku: string, productId: string, revision: string, user: RequestUser) {
+    const connection = await this.getConnection(provider);
+    if (revision !== connection.revision) throw new ConflictException('Mağaza ayarları değişti. Ürün listesini yeniden yükleyin.');
+    const result = await this.fetchProducts(connection, 0, 50, sku);
+    this.requireProducts(result, connection.environment);
+    const external = result.products.find(product => product.sku === sku);
+    if (!external) throw new BadRequestException('Bu stok kodu seçili mağazanın ürün listesinde bulunamadı.');
+    return this.db.transaction(async client => {
+      await this.assertCurrentConnection(client, connection);
+      const product = await client.query("SELECT 1 FROM products WHERE id=$1 AND status='ACTIVE' FOR SHARE", [productId]);
+      if (!product.rowCount) throw new BadRequestException('Aktif TREX ürünü bulunamadı.');
+      await client.query(`INSERT INTO marketplace_product_matches(provider,environment,account_key,external_sku,product_id)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,environment,account_key,external_sku)
+        DO UPDATE SET product_id=EXCLUDED.product_id,updated_at=now()`,[connection.provider,connection.environment,connection.accountKey,external.sku,productId]);
+      await this.audit(client, user, 'marketplace.product.matched', connection.provider,
+        { environment: connection.environment, sku: external.sku, productId });
+      return {sku: external.sku, productId};
+    });
+  }
+
+  private async assertCurrentConnection(client: PoolClient, connection: Awaited<ReturnType<MarketplaceConnectionsService['getConnection']>>) {
+    const current = await client.query(
+      'SELECT 1 FROM marketplace_connections WHERE provider=$1 AND credentials_ciphertext=$2 FOR UPDATE',
+      [connection.provider, connection.ciphertext],
+    );
+    if (!current.rowCount) throw new ConflictException('Mağaza ayarları değişti. Ürün listesini yeniden yükleyin.');
+  }
+
+  async removeMatch(provider: string, sku: string, productId: string, revision: string, user: RequestUser) {
+    const connection = await this.getConnection(provider);
+    if (revision !== connection.revision) throw new ConflictException('Mağaza ayarları değişti. Ürün listesini yeniden yükleyin.');
+    await this.db.transaction(async client => {
+      await this.assertCurrentConnection(client, connection);
+      const deleted = await client.query(`DELETE FROM marketplace_product_matches
+        WHERE provider=$1 AND environment=$2 AND account_key=$3 AND external_sku=$4 AND product_id=$5`,
+        [connection.provider, connection.environment, connection.accountKey, sku, productId]);
+      if (!deleted.rowCount) throw new ConflictException('Bu eşleştirme değişmiş veya kaldırılmış. Listeyi yenileyin.');
+      await this.audit(client, user, 'marketplace.product.unmatched', connection.provider,
+        {environment: connection.environment, sku, productId});
+    });
+    return {sku};
+  }
+
+  async check(provider: string, user: RequestUser) {
+    const connection = await this.getConnection(provider);
+    const selected = connection.provider;
+    const result = await this.fetchProducts(connection, 0, 1);
 
     const checkedAt = new Date();
     await this.db.transaction(async (client) => {
       await client.query(
-        'UPDATE marketplace_connections SET connection_status=$2,connection_checked_at=$3,connection_http_status=$4,updated_at=now() WHERE provider=$1',
-        [selected, result.status, checkedAt, result.httpStatus],
+        'UPDATE marketplace_connections SET connection_status=$2,connection_checked_at=$3,connection_http_status=$4,updated_at=now() WHERE provider=$1 AND credentials_ciphertext=$5',
+        [selected, result.status, checkedAt, result.httpStatus, connection.ciphertext],
       );
       await this.audit(client, user, 'marketplace.connection.checked', selected, {
-        environment: row.environment,
+        environment: connection.environment,
         result: result.status,
         httpStatus: result.httpStatus,
         readOnly: true,
@@ -257,7 +327,7 @@ export class MarketplaceConnectionsService {
     return {
       provider: selected,
       status: result.status,
-      environment: row.environment,
+      environment: connection.environment,
       checkedAt,
       httpStatus: result.httpStatus,
       connected: result.status === 'CONNECTED',

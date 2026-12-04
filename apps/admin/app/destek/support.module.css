@@ -10,7 +10,7 @@
 .messageBody{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;}
 .ticket{width:100%;text-align:left;overflow-wrap:anywhere;}
 .liveChat{display:inline-block;padding:2px 8px;border:1px solid #a8ddc0;border-radius:999px;background:#e8f7ee;color:#17623a;font-size:11px;font-weight:700;white-space:nowrap;}
-.ticket[aria-pressed=true]{border:2px solid #6752a4;background:#f7f3ff;}
+.ticket[aria-pressed=true]{border:2px solid #679076;background:#f6fcf8;}
 .detail{scroll-margin-top:24px;min-width:0;}
 .detail h2{overflow-wrap:anywhere;}
 @media(max-width:640px){.header{align-items:flex-start;}.header h1{width:100%;}.message{padding:12px;}}

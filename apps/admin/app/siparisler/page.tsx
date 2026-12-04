@@ -347,7 +347,7 @@ function OrdersContent() {
       const loaded=await load(url);
       if(active())setMessage(loaded?`${order.order_number}: ${stage === 'pack' ? 'Paket Hazırlandı Ve Barkod Oluşturuldu.' : stage === 'ship' ? 'Kargo Kaydı Oluşturuldu. Fiziksel Şube Kabulü Henüz Doğrulanmadı.' : 'Ürünler Hazırlandı. Paketleme İşlemine Geçebilirsiniz.'}`:`${order.order_number}: İşlem kaydedildi ancak güncel liste yüklenemedi. Listeyi tekrar yükleyin; işlemi yeniden göndermeyin.`);
     } catch (error) {
-      if(active()){await load(url);if(active())setMessage(error instanceof Error ? error.message : 'Sipariş Hazırlanamadı. Güncel listeyi kontrol edin.');}
+      if(active()){await load(url);if(active())setMessage(order.order_number + ' · ' + (error instanceof Error ? error.message : 'Sipariş hazırlanamadı. Güncel listeyi kontrol edin.'));}
     } finally { actionLock.current = false;if(alive.current&&epoch===lifetime.current)setPendingAction(null); }
   }
   async function saveOrderNote(order: Order) {
@@ -648,7 +648,7 @@ function OrdersContent() {
                       <Link className={`${styles.printLink} ${styles.iconLink}`} href={`/siparisler/${order.id}/fatura`} target="_blank" rel="noopener noreferrer" title="Fatura Yazdır">
                         <OrderIcon name="print" /><span>Fatura</span>
                       </Link>
-                      <Link className={`${styles.printLink} ${styles.iconLink}`} href={`/siparisler/${order.id}?print=barcode`} target="_blank" rel="noopener noreferrer" title="Sipariş Barkodu Yazdır">
+                      <Link className={`${styles.printLink} ${styles.iconLink}`} href={`/siparisler/${order.id}?print=barcode${order.shipping_provider==='aras'?'&label=aras':''}`} target="_blank" rel="noopener noreferrer" title="Sipariş Barkodu Yazdır">
                         <OrderIcon name="barcode" /><span>{order.shipping_provider==='aras'?'Aras Parça Barkodu':'Paket Etiketi'}</span>
                       </Link>
                     </div>

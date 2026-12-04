@@ -1,5 +1,5 @@
 import { companyExpense, companyIncome, realizedCash } from '../finance/finance-cash-sql';
-import { canCancelOrder, hasOpenFulfillmentReturn, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
+import { canCancelOrder, confirmedPaytrFailure, unstartedPanelPaytr, hasOpenFulfillmentReturn, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
 import { reportPeriod } from './report-period';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -393,9 +393,13 @@ export class OrdersService {
       if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Sipariş İptal Edilemez');
       if(fulfillmentHold) throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş iptal edilemez. Önce iade sürecini kontrol edin.');
       await client.query('SELECT id FROM checkout_sessions WHERE id=$1 FOR UPDATE',[order.checkout_id]);
-      const payment=(await client.query<{id:string;status:string;provider:string}>('SELECT id,status,provider FROM payments WHERE checkout_id=$1 FOR UPDATE',[order.checkout_id])).rows[0];
+      const payment=(await client.query<{id:string;status:string;provider:string;paytr_failure_confirmed:boolean;paytr_unstarted:boolean}>(
+        `SELECT id,status,provider, (${confirmedPaytrFailure}) AS paytr_failure_confirmed, (${unstartedPanelPaytr}) AS paytr_unstarted FROM payments p WHERE checkout_id=$1 FOR UPDATE OF p`,[order.checkout_id])).rows[0];
       const isCommission=payment?.provider==='dealer_commission'&&payment.status==='SUCCEEDED';
-      if(!payment||(!isCommission&&(payment.status!=='PENDING'||!manualPaymentProviders.includes(payment.provider)))) throw new ConflictException('Tahsil edilmiş sipariş için iade işlemi gerekli');
+      const failedPaytr=order.status==='PENDING_PAYMENT' && payment?.paytr_failure_confirmed;
+      const unstartedPaytr=order.status==='PENDING_PAYMENT' && payment?.paytr_unstarted;
+      if(payment?.provider==='paytr' && payment.status==='PENDING' && !unstartedPaytr) throw new ConflictException('PayTR ödeme sonucunu bekleyin. Sonuç kesinleşmeden sipariş iptal edilemez.');
+      if(!payment||(!isCommission&&!failedPaytr&&!unstartedPaytr&&(payment.status!=='PENDING'||!manualPaymentProviders.includes(payment.provider)))) throw new ConflictException('Tahsil edilmiş sipariş için iade işlemi gerekli');
       const collected=await client.query('SELECT id FROM finance_transactions WHERE order_id=$1 AND approved_at IS NOT NULL LIMIT 1',[id]);
       if(collected.rowCount) throw new ConflictException('Kısmi tahsilat yapılmış sipariş için iade işlemi gerekli');
       await client.query('SELECT id FROM picking_sessions WHERE order_id=$1 FOR UPDATE',[id]);
@@ -420,8 +424,10 @@ export class OrdersService {
         await client.query('SELECT id FROM dealers WHERE id=$1 FOR UPDATE',[spend.dealer_id]);
         await client.query('INSERT INTO dealer_prim_refunds(dealer_id,order_id,amount,created_by) VALUES($1,$2,$3,$4)',[spend.dealer_id,id,spend.amount,actor.id]);
       }
-      await client.query('UPDATE payments SET status=$1 WHERE id=$2',[isCommission?'REFUNDED':'FAILED',payment.id]);
-      await client.query('UPDATE payment_attempts SET status=$1 WHERE payment_id=$2',[isCommission?'REFUNDED':'FAILED',payment.id]);
+      if (!failedPaytr) {
+        await client.query('UPDATE payments SET status=$1 WHERE id=$2',[isCommission?'REFUNDED':'FAILED',payment.id]);
+        await client.query('UPDATE payment_attempts SET status=$1 WHERE payment_id=$2',[isCommission?'REFUNDED':'FAILED',payment.id]);
+      }
       await client.query("UPDATE checkout_sessions SET status='EXPIRED' WHERE id=$1",[order.checkout_id]);
       await client.query("UPDATE orders SET status='CANCELLED' WHERE id=$1",[id]);
       await client.query("INSERT INTO order_status_history(order_id,status,actor_user_id) VALUES ($1,'CANCELLED',$2)",[id,actor.id]);

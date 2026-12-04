@@ -34,7 +34,7 @@
 .workspace .grid :global(.order-numbers) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
 .workspace .grid :global(.order-numbers) strong { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .workspace .grid :global(.funnel) { gap:8px; }
-.workspace .grid :global(.funnel) a { padding:10px 6px; border:1px solid #e8dfed; border-radius:8px; background:#faf7fc; text-align:center; }
+.workspace .grid :global(.funnel) a { padding:10px 6px; border:1px solid #e3eae5; border-radius:8px; background:#f8fbf9; text-align:center; }
 .workspace :global(.period-toolbar) { flex-wrap:wrap; gap:12px; }
 .workspace :global(.period-toolbar) > div:first-child { display:flex; gap:6px; flex-wrap:wrap; }
 .workspace :global(.period-toolbar) :global(.chart-controls) { margin:0 0 0 auto; }

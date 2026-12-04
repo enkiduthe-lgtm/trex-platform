@@ -146,13 +146,13 @@ describe('WarehouseService', () => {
     expect(query).toHaveBeenCalledTimes(2);
   });
 
-  it.each([['warehouse',1],['other-warehouse',2]])('rejects a reservation that cannot cover packing from %s', async (warehouse, quantity) => {
+  it.each([['warehouse',1,'gereken 2, ayrılan 1'],['other-warehouse',2,'paketleme kaydındaki depodan farklı']])('rejects a reservation that cannot cover packing from %s', async (warehouse, quantity, message) => {
     const query = jest.fn()
       .mockResolvedValueOnce({rows:[{id:'packing',order_id:'order',checkout_id:'checkout',warehouse_id:'warehouse'}]})
       .mockResolvedValueOnce({rows:[{id:'reservation',product_id:'product',warehouse_id:warehouse,quantity}]})
       .mockResolvedValueOnce({rows:[{product_id:'product',quantity:2}]});
     const service = new WarehouseService({transaction:async(work:any)=>work({query})} as never);
-    await expect(service.completePacking('pick','user')).rejects.toThrow('sipariş ürünleriyle eşleşmiyor');
+    await expect(service.completePacking('pick','user')).rejects.toThrow(message);
     expect(query).toHaveBeenCalledTimes(3);
   });
 

@@ -101,18 +101,24 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
     if(this.child(body,'Fault'))throw new ServiceUnavailableException('Aras Kayıt Sorgusunu Reddetti');
     const result=this.child(this.child(body,'GetOrderWithIntegrationCodeResponse'),'GetOrderWithIntegrationCodeResult');
     if(result===undefined)throw new ServiceUnavailableException('Aras Kayıt Sorgu Yanıtı Geçersiz');
-    if (this.isNotFound(this.child(result, 'ResultMessage')) || this.isNotFound(this.child(result, 'ResultCode'))) return false;
-    const value=this.child(result,'Order'),rows=Array.isArray(value)?value:value?[value]:[];
-    if(!rows.length)return false;
-    // An ambiguous or incomplete reply is not evidence that no shipment exists.
-    // Stop here so createShipment cannot submit a duplicate registration.
+
+    const orderNode=this.child(result,'Order');
+    const resultCode=this.child(result,'ResultCode');
+    const resultMessage=this.child(result,'ResultMessage');
+    const notFound=[result,resultCode,resultMessage].some(value=>this.isNotFound(value,reference));
+    if (orderNode===undefined) {
+      if (notFound || (typeof result==='string' && !result.trim())) return false;
+      throw new ServiceUnavailableException('Aras sorgusunda kayıt durumu doğrulanamadı. Yeni gönderim yapılmadı.');
+    }
+
+    const rows=Array.isArray(orderNode)?orderNode:[orderNode];
     if(rows.length!==1)throw new ConflictException('Aras Sorgusunda Birden Fazla Kayıt Döndü. Sipariş bağlantısı doğrulanamadı. Yeni gönderim yapılmadı.');
     const returnedReference=this.child(rows[0],'IntegrationCode');
     if(typeof returnedReference!=='string'||!returnedReference.trim())throw new ServiceUnavailableException('Aras Sorgu Yanıtında Entegrasyon Kodu Yok. Kayıt doğrulanamadı. Yeni gönderim yapılmadı.');
-    // Some Aras responses put the not-found message in the IntegrationCode
-    // node itself, after echoing the requested value. That is absence, not a
-    // different integration code, and must never be treated as a match.
-    if (this.isNotFound(returnedReference)) return false;
+    if (notFound || (resultCode!==undefined && String(resultCode).trim()!=='0')) {
+      throw new ServiceUnavailableException('Aras sorgusu çelişkili sonuç döndürdü. Yeni gönderim yapılmadı.');
+    }
+    if (this.isNotFound(returnedReference,reference) && this.child(rows[0],'PieceDetails')===undefined) return false;
     const expectedCode=this.normalizeIdentifier(reference),actualCode=this.normalizeIdentifier(returnedReference);
     if(actualCode!==expectedCode)throw new ConflictException(`Aras Entegrasyon Kodu Eşleşmiyor. Beklenen: ${reference.trim()} · Aras yanıtı: ${returnedReference.trim()}. Yeni gönderim yapılmadı.`);
     const detail=this.child(this.child(rows[0],'PieceDetails'),'PieceDetail'),pieces=Array.isArray(detail)?detail:detail?[detail]:[];
@@ -121,7 +127,11 @@ ${codFields}<VolumetricWeight>1</VolumetricWeight><PieceCount>1</PieceCount><Int
   }
   integrationCodeFor(orderId:string) { return this.limit(orderId.replaceAll('-', '').toUpperCase(), 32); }
   private normalizeIdentifier(value:string) { return value.trim().toUpperCase(); }
-  private isNotFound(value:unknown) { return typeof value==='string' && value.toLocaleUpperCase('tr-TR').includes('KAYIT BULUNAMADI'); }
+  private isNotFound(value:unknown, reference:string) {
+    if (typeof value!=='string') return false;
+    const text=value.trim().toLocaleUpperCase('tr-TR').replace(/[.!]+$/,'');
+    return text==='KAYIT BULUNAMADI' || text===reference.trim().toLocaleUpperCase('tr-TR')+' KAYIT BULUNAMADI';
+  }
   private xml(value: string) { return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;'); }
   private decode(value: string) { return value.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'"); }
   private limit(value: string, max: number) { return value.trim().slice(0, max); }

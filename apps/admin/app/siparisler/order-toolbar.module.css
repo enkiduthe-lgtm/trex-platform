@@ -1,8 +1,8 @@
-.bar{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr));gap:6px;padding:6px;border:1px solid #cec1d6;border-radius:13px;background:#f6f2f8;max-width:960px}
+.bar{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr));gap:6px;padding:6px;border:1px solid #c6d1ca;border-radius:13px;background:#f4f7f5;max-width:960px}
 .bar:empty{display:none}
 .bar>a,.bar>button{appearance:none;display:flex;align-items:center;justify-content:center;gap:7px;box-sizing:border-box;width:100%;height:44px;margin:0;padding:5px 9px;border:1px solid #b9cec0;border-radius:8px;background:#eef6ef;color:#28543c;text-align:center;text-decoration:none;font:650 13px/1.15 system-ui;cursor:pointer}
 .bar svg{width:17px;height:17px;flex:none}
-.bar>a.primary{background:#583376;color:white;border-color:#583376}
+.bar>a.primary{background:#446550;color:white;border-color:#446550}
 .bar>a.removal{background:#fff;color:#713d50;border-color:#dcc3cc}
 .bar>:is(a,button):hover{box-shadow:inset 0 0 0 1px currentColor}
 .bar>:focus-visible{outline:3px solid #557d62;outline-offset:1px}

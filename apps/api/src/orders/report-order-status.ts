@@ -67,6 +67,12 @@ export const orderPriceEditable = `(
   AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id=o.id)
   AND NOT ${hasCommittedInvoice}
 )`;
+export const confirmedPaytrFailure = `p.provider='paytr' AND p.status='FAILED' AND EXISTS (
+  SELECT 1 FROM payment_callbacks cb WHERE cb.provider='paytr' AND cb.event_id=p.provider_reference AND cb.payload->>'status'='failed'
+)`;
+
+export const unstartedPanelPaytr = `p.provider='paytr' AND p.status='PENDING' AND p.panel_form_issued IS FALSE`;
+
 export const canCancelOrder = `(
   o.archived_at IS NULL
   AND o.sales_channel IN (${sqlValues(manualCancellationChannels)})
@@ -75,6 +81,7 @@ export const canCancelOrder = `(
   AND NOT ${hasOpenFulfillmentReturn}
   AND EXISTS (SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id AND (
     (p.provider='dealer_commission' AND p.status='SUCCEEDED') OR
+    (o.status='PENDING_PAYMENT' AND ((${confirmedPaytrFailure}) OR (${unstartedPanelPaytr}))) OR
     (p.provider IN (${sqlValues(manualPaymentProviders)}) AND p.status='PENDING')
   ))
   AND NOT ${hasApprovedCollection}

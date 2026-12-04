@@ -57,7 +57,7 @@ function CustomersContent() {
     [tierFilter, setTierFilter] = useState(""),
     [tags, setTags] = useState<CustomerTag[]>([]),
     [tagName, setTagName] = useState(""),
-    [tagColor, setTagColor] = useState("#7c3aed"),
+    [tagColor, setTagColor] = useState("#74b48c"),
     [selected, setSelected] = useState<Customer | null>(null),
     [notes, setNotes] = useState<Note[]>([]),
     [requests, setRequests] = useState<CustomerRequest[]>([]),

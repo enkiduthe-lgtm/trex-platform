@@ -176,7 +176,7 @@ export class AdminOrderService {
       }
       const provider = dto.paymentMethod === 'PAYTR' ? 'paytr' : isCommission ? 'dealer_commission' : dto.paymentMethod === 'TRANSFER' ? 'bank_transfer' : dto.paymentMethod === 'HAND_CASH' ? 'cash' : dto.paymentMethod === 'TREXTEA_SITE' ? 'trextea_site' : dto.paymentMethod === 'COD_CARD' ? 'cash_on_delivery_card' : 'cash_on_delivery_cash';
       const reference = provider === "paytr" ? randomUUID().replace(/-/g,"") : `${provider}_${randomUUID()}`;
-      const payment = await client.query<{ id: string }>("INSERT INTO payments(checkout_id,provider,provider_reference,amount,currency) VALUES ($1,$2,$3,$4,$5) RETURNING id", [checkoutId,provider,reference,total,currency]);
+      const payment = await client.query<{ id: string }>("INSERT INTO payments(checkout_id,provider,provider_reference,amount,currency,panel_form_issued) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", [checkoutId,provider,reference,total,currency,provider==='paytr'?false:null]);
       await client.query('INSERT INTO payment_attempts(payment_id,provider_request_id) VALUES ($1,$2)', [payment.rows[0].id,reference]);
       if(isCommission){await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1",[payment.rows[0].id]);}
       await client.query('INSERT INTO order_status_history(order_id,status,actor_user_id) VALUES ($1,$3,$2)', [orderId,actor.id,orderStatus]);

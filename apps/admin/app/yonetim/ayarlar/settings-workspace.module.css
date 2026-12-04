@@ -4,8 +4,8 @@
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-bottom:20px}
 .field{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;font-weight:600}
 .field input:not([type=checkbox]){width:100%;box-sizing:border-box}
-.field input[type=checkbox]{width:20px;height:20px;margin:4px 0;accent-color:#622589}
-.actions{display:flex;justify-content:flex-end;padding-top:16px;border-top:1px solid #e5dfe9}
+.field input[type=checkbox]{width:20px;height:20px;margin:4px 0;accent-color:#3e7051}
+.actions{display:flex;justify-content:flex-end;padding-top:16px;border-top:1px solid #e2e7e3}
 .actions button{width:auto;min-height:38px;margin:0;padding:8px 18px}
 .notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:14px 16px;margin:16px 0;border:1px solid;border-radius:10px;line-height:1.6;overflow-wrap:anywhere}
 .notice p{margin:0;flex:1 1 280px;color:inherit}
@@ -13,5 +13,5 @@
 .error{background:#fff1f2;border-color:#d89a9f;color:#8d2532}
 .warning{background:#fff8e7;border-color:#d7b56d;color:#775313}
 .success{background:#effaf4;border-color:#9bceb3;color:#22603d}
-.loading{background:#f6f1fb;border-color:#d2bee4;color:#5b3576}
+.loading{background:#f4f9f5;border-color:#c8dbcf;color:#456652}
 @media(max-width:600px){.fields{grid-template-columns:1fr}.actions button,.notice button{width:100%}}

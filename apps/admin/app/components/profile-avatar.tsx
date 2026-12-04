@@ -1,14 +1,14 @@
 const portraits=[
- ['Ada','#d9e9de','#c98d70','#49363b','#675078'],
- ['Deniz','#e7deef','#bc8062','#433132','#367765'],
+ ['Ada','#d9e9de','#c98d70','#49363b','#5a6e62'],
+ ['Deniz','#e2ebe5','#bc8062','#433132','#367765'],
  ['Defne','#f3e5d5','#e1aa85','#6e4737','#597755'],
- ['Ege','#dce8ef','#ab725b','#312c31','#5d497c'],
+ ['Ege','#dce8ef','#ab725b','#2d302e','#566f5f'],
  ['Atlas','#eadbe3','#d69a78','#714536','#3f667a'],
- ['Duru','#d6ece6','#986451','#332b31','#79526c'],
+ ['Duru','#d6ece6','#986451','#2d312f','#5c6f63'],
  ['Ekin','#e2e3f5','#d8a581','#50403c','#44725e'],
- ['İdil','#eae5cf','#b27b5e','#43342e','#5e5376'],
+ ['İdil','#eae5cf','#b27b5e','#43342e','#5c6d62'],
  ['Toprak','#d9e8df','#a57152','#302c2a','#496780'],
- ['Güneş','#f1dfdb','#e5b694','#985e3e','#66527c']
+ ['Güneş','#f1dfdb','#e5b694','#985e3e','#5d7264']
 ] as const;
 export const avatarNames=portraits.map(p=>p[0]);
 const styles=[
@@ -32,6 +32,6 @@ export function ProfileAvatar({index,size=34}:{index:number;size?:number}){
  <ellipse cx="32" cy="29" rx="13" ry="16" fill={skin}/><path d={styles[i]} fill={hair}/>
  <path d="M25 29h1m11 0h1" stroke="#34282b" strokeWidth="2.3" strokeLinecap="round"/>
  <path d="M29 37q3 2 6 0" fill="none" stroke="#80514b" strokeWidth="1.5" strokeLinecap="round"/>
- {(i===1||i===6||i===8)&&<g stroke="#493c51" strokeWidth="1.5" fill="none"><rect x="21" y="25.5" width="9" height="7" rx="3"/><rect x="34" y="25.5" width="9" height="7" rx="3"/><path d="M30 28h4"/></g>}
+ {(i===1||i===6||i===8)&&<g stroke="#414c45" strokeWidth="1.5" fill="none"><rect x="21" y="25.5" width="9" height="7" rx="3"/><rect x="34" y="25.5" width="9" height="7" rx="3"/><path d="M30 28h4"/></g>}
  <path d="m24 46 8 6-5 5-6-10m19-1-8 6 5 5 6-10" fill="#fff" opacity=".5"/></svg>
 }

@@ -8,23 +8,30 @@ import { CreateInventoryCountDto } from './dto/create-inventory-count.dto';
 import { CreateInventoryTransferDto } from './dto/create-inventory-transfer.dto';
 import { reportOrderStatus, hasOpenFulfillmentReturn, netItemQuantity } from '../orders/report-order-status';
 
-type ProductQuantity = { product_id: string; quantity: number };
+type ProductQuantity = { product_id: string; quantity: number|string; sku?: string|null };
 type FulfillmentState = { sales_status?: string; fulfillment_hold?: boolean };
 function assertPickingAvailable(order: FulfillmentState) {
   if (order.sales_status === 'REFUNDED') throw new ConflictException('Tamamen iade edilmiş siparişin depo işlemleri ilerletilemez.');
   if (order.fulfillment_hold) throw new ConflictException('Onaylı iade süreci tamamlanmadan siparişin depo işlemleri ilerletilemez.');
 }
 
-function quantitiesMatch(items: ProductQuantity[], reservations: ProductQuantity[]) {
-  const remaining = new Map<string, number>();
-  for (const item of items) remaining.set(item.product_id, (remaining.get(item.product_id) ?? 0) + Number(item.quantity));
-  for (const reservation of reservations) {
-    const quantity = remaining.get(reservation.product_id) ?? 0;
-    if (reservation.quantity > quantity) return false;
-    if (reservation.quantity === quantity) remaining.delete(reservation.product_id);
-    else remaining.set(reservation.product_id, quantity - reservation.quantity);
+function describeReservationMismatch(items: ProductQuantity[], reservations: ProductQuantity[]) {
+  const amounts = new Map<string, {sku?:string|null; required:number; reserved:number}>();
+  for (const item of items) {
+    const entry = amounts.get(item.product_id) ?? {sku:item.sku,required:0,reserved:0};
+    entry.required += Number(item.quantity);
+    amounts.set(item.product_id,entry);
   }
-  return items.length > 0 && remaining.size === 0;
+  for (const reservation of reservations) {
+    const entry = amounts.get(reservation.product_id) ?? {sku:reservation.sku,required:0,reserved:0};
+    entry.sku ||= reservation.sku;
+    entry.reserved += Number(reservation.quantity);
+    amounts.set(reservation.product_id,entry);
+  }
+  const failures = [...amounts.values()].filter(row=>row.required!==row.reserved);
+  const details = failures.slice(0,4).map(row=>`${row.sku || 'Ürün'}: gereken ${row.required}, ayrılan ${row.reserved}`);
+  if (failures.length > 4) details.push(`+${failures.length-4} ürün`);
+  return details.join(' · ');
 }
 @Injectable()
 export class WarehouseService {
@@ -267,15 +274,23 @@ export class WarehouseService {
       const existing = (await client.query<{ id: string; status: string; warehouse_id: string }>("SELECT id,status,warehouse_id FROM picking_sessions WHERE order_id=$1 AND status IN ('OPEN','IN_PROGRESS','COMPLETED') ORDER BY created_at DESC LIMIT 1 FOR UPDATE", [orderId])).rows[0];
       if (existing?.status === 'COMPLETED') return { id: existing.id, status: 'COMPLETED', replayed: true };
       if ((order.status !== 'PAID' && !order.preparation_allowed) || (existing && !['OPEN', 'IN_PROGRESS'].includes(existing.status))) throw new ConflictException('Sipariş Hazırlama Aşamasında Değil');
-      const reservations = await client.query<{ warehouse_id: string; product_id: string; quantity: number }>("SELECT warehouse_id,product_id,quantity FROM stock_reservations WHERE reference_type='checkout' AND reference_id=$1 AND status='ACTIVE' FOR UPDATE", [order.checkout_id]);
+      const reservations = await client.query<ProductQuantity & {warehouse_id:string}>(`
+        SELECT sr.warehouse_id,sr.product_id,sr.quantity,p.sku FROM stock_reservations sr JOIN products p ON p.id=sr.product_id
+        WHERE sr.reference_type='checkout' AND sr.reference_id=$1 AND sr.status='ACTIVE'
+        ORDER BY sr.product_id,sr.warehouse_id,sr.id FOR UPDATE OF sr`,[order.checkout_id]);
       const warehouses = [...new Set(reservations.rows.map(row => row.warehouse_id))];
-      const items = await client.query<{ id: string; product_id: string; quantity: number }>(`SELECT oi.id,oi.product_id,${netItemQuantity} AS quantity FROM order_items oi WHERE oi.order_id=$1 AND ${netItemQuantity}>0 ORDER BY oi.id`, [orderId]);
-      if (warehouses.length !== 1 || (existing && existing.warehouse_id !== warehouses[0]) || !quantitiesMatch(items.rows, reservations.rows)) {
-        throw new ConflictException('Sipariş Ürünleri İçin Geçerli Stok Rezervasyonu Bulunamadı');
+      const items = await client.query<ProductQuantity & {id:string}>(`SELECT oi.id,oi.product_id,oi.sku,${netItemQuantity} AS quantity
+        FROM order_items oi WHERE oi.order_id=$1 AND ${netItemQuantity}>0 ORDER BY oi.id`,[orderId]);
+      if (!items.rows.length) throw new ConflictException('Hazırlanacak ürün kalmadı.');
+      if (warehouses.length > 1) throw new ConflictException('Aktif stok rezervasyonları birden fazla depoya dağılmış. Hazırlık tamamlanamadı.');
+      if (existing && warehouses.length && existing.warehouse_id !== warehouses[0]) {
+        throw new ConflictException('Stok rezervasyonu hazırlık kaydındaki depodan farklı bir depoda. Hazırlık tamamlanamadı.');
       }
+      const mismatch = describeReservationMismatch(items.rows,reservations.rows);
+      if (mismatch) throw new ConflictException(`Stok rezervasyonu siparişle eşleşmiyor. ${mismatch}.`);
       const pickId = existing?.id ?? (await client.query<{ id: string }>("INSERT INTO picking_sessions(order_id,warehouse_id,assigned_to,status) VALUES($1,$2,$3,'IN_PROGRESS') RETURNING id", [orderId, warehouses[0], userId])).rows[0].id;
       if (!existing) {
-        for (const item of items.rows) await client.query('INSERT INTO picking_items(picking_session_id,order_item_id,expected_quantity,picked_quantity) VALUES($1,$2,$3,$3)', [pickId, item.id, item.quantity]);
+        for (const item of items.rows) await client.query('INSERT INTO picking_items(picking_session_id,order_item_id,expected_quantity,picked_quantity) VALUES($1,$2,$3,$3)', [pickId, item.id, Number(item.quantity)]);
       } else {
         await client.query('UPDATE picking_items SET picked_quantity=expected_quantity WHERE picking_session_id=$1', [pickId]);
       }
@@ -349,16 +364,20 @@ export class WarehouseService {
       }
       if (packing.packed_at) throw new ConflictException('Tamamlanan paketin barkodu bulunamadı');
 
-      const reservations = (await client.query<ProductQuantity & { id: string; warehouse_id: string }>(
-        `SELECT id,product_id,warehouse_id,quantity FROM stock_reservations
-         WHERE reference_type='checkout' AND reference_id=$1 AND status='ACTIVE'
-         ORDER BY product_id,warehouse_id,id FOR UPDATE`, [packing.checkout_id],
+      const reservations = (await client.query<ProductQuantity & { id: string; warehouse_id: string; quantity: number }>(
+        `SELECT sr.id,sr.product_id,sr.warehouse_id,sr.quantity,p.sku FROM stock_reservations sr JOIN products p ON p.id=sr.product_id
+         WHERE sr.reference_type='checkout' AND sr.reference_id=$1 AND sr.status='ACTIVE'
+         ORDER BY sr.product_id,sr.warehouse_id,sr.id FOR UPDATE OF sr`,[packing.checkout_id],
       )).rows;
       if (!reservations.length) throw new ConflictException('Paketleme için aktif stok rezervasyonu bulunamadı');
-      const items = (await client.query<ProductQuantity>(`SELECT oi.product_id,${netItemQuantity} AS quantity FROM order_items oi WHERE oi.order_id=$1 AND ${netItemQuantity}>0`, [packing.order_id])).rows;
-      if (reservations.some(reservation => reservation.warehouse_id !== packing.warehouse_id) || !quantitiesMatch(items, reservations)) {
-        throw new ConflictException('Paketleme için stok rezervasyonu sipariş ürünleriyle eşleşmiyor');
+      const items = (await client.query<ProductQuantity>(`SELECT oi.product_id,oi.sku,${netItemQuantity} AS quantity
+        FROM order_items oi WHERE oi.order_id=$1 AND ${netItemQuantity}>0`,[packing.order_id])).rows;
+      if (!items.length) throw new ConflictException('Paketlenecek ürün kalmadı.');
+      if (reservations.some(reservation=>reservation.warehouse_id!==packing.warehouse_id)) {
+        throw new ConflictException('Stok rezervasyonu paketleme kaydındaki depodan farklı bir depoda.');
       }
+      const mismatch = describeReservationMismatch(items,reservations);
+      if (mismatch) throw new ConflictException(`Paketleme için stok rezervasyonu sipariş ürünleriyle eşleşmiyor. ${mismatch}.`);
 
       for (const reservation of reservations) {
         const stock = await client.query(

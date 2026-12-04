@@ -8,7 +8,7 @@
 .root table.names th:first-child{width:45%;}
 .root table.names th:nth-child(2){width:auto;}
 .priceCell{display:grid;gap:10px;min-width:140px;}
-.priceCell strong{display:block;min-height:26px;color:#30233b;}
+.priceCell strong{display:block;min-height:26px;color:#29352e;}
 .root .priceCell button,.root .priceCell input{width:100%;box-sizing:border-box;min-height:42px;margin:0;}
 @media(max-width:600px){.toolbar{align-items:stretch;}.toolbar button{width:100%;}}
 

@@ -1,0 +1,5 @@
+.dialog{box-sizing:border-box;width:min(680px,calc(100% - 20px));max-height:calc(100dvh - 20px);padding:0;border:1px solid #bed2c3;border-radius:14px;background:#fff;color:#294635;overflow:auto}
+.dialog::backdrop{background:rgb(23 46 34 / .52)}
+.header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:#e8f3eb}
+.dialog iframe{display:block;width:100%;height:min(740px,calc(100dvh - 120px));border:0}
+.dialog p{margin:0;padding:14px 16px}

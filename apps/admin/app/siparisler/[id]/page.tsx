@@ -24,6 +24,7 @@ const preparationAction = (order:Detail) => nextPreparationAction({
 const editableAdminChannels = ["ADMIN_ORDER", "RETAIL", "WHOLESALE", "PUBLIC_WEB", "INSTAGRAM", "MARKETPLACE"];
 
 type Detail = {
+  id: string;
   customer_id?: string | null;
   dealer_id?: string | null; dealer_name?: string | null; dealer_level_name?: string | null;
   order_number: string;
@@ -204,22 +205,8 @@ export default function OrderDetail() {
   const displayStatus = data ? orderQueueStatus({status:data.status,sales_status:data.sales_status, shipment_status:data.fulfillment?.shipment_status ?? data.shipments[0]?.status,tracking_direction_code:data.fulfillment?.tracking_direction_code}) : '';
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
-  const autoPrinted = useRef(false);
-  useEffect(() => {
-    if (!data || data.archived_at || !permissionsReady || autoPrinted.current || new URLSearchParams(window.location.search).get('print') !== 'barcode') return;
-    autoPrinted.current = true;
-    if(data.shipments.some(shipment=>shipment.provider==='aras')) {
-      if (!canVerify) { setError('Aras Barkod Doğrulaması İçin Kargo Yetkisi Gerekli.'); return; }
-      void api<{found:boolean;packageBarcode:string}>(`/admin/orders/${id}/shipment/verify`,{method:'POST'}).then(result=>{
-        if(!result.found || !result.packageBarcode){setError('Aras parça barkodu doğrulanamadı.');return;}
-        printPackageBarcode(result.packageBarcode,true);
-      }).catch(e=>setError(e instanceof Error?e.message:'Aras Kaydı Doğrulanamadı. Barkod Yazdırılmadı.'));
-      return;
-    }
-    const barcode = data.fulfillment?.package_barcode;
-    if (barcode) printPackageBarcode(barcode);
-    else setError('Bu siparişin paket barkodu henüz oluşturulmamış.');
-  }, [data, permissionsReady, canVerify]);
+  const autoPrinted = useRef<string|null>(null);
+  const [verifyingPrint,setVerifyingPrint] = useState(false);
   const [error, setError] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
@@ -233,6 +220,44 @@ export default function OrderDetail() {
   const orderRef = useRef(id);
   const dataRef = useRef(data);
   orderRef.current = id;
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('print') !== 'barcode' || !data || data.id !== id || !permissionsReady || autoPrinted.current === id) return;
+    autoPrinted.current = id;
+    if (data.archived_at) {
+      setError('Arşivlenen siparişin etiketi yazdırılamaz.');
+      return;
+    }
+    const hasAras = data.shipments.some(shipment=>shipment.provider==='aras');
+    if (params.get('label') === 'aras' && !hasAras) {
+      setError('Bu siparişte Aras gönderi kaydı bulunamadı. Parça barkodu yazdırılmadı.');
+      return;
+    }
+    if (!hasAras) {
+      const barcode = data.fulfillment?.package_barcode;
+      if (barcode) printPackageBarcode(barcode);
+      else setError('Bu siparişin paket barkodu henüz oluşturulmamış.');
+      return;
+    }
+    if (!canVerify) {
+      setError('Aras barkodu doğrulamak için kargo yetkisi gerekli.');
+      return;
+    }
+    const active = () => alive.current && orderRef.current===id && new URLSearchParams(window.location.search).get('print')==='barcode';
+    setVerifyingPrint(true);
+    void api<{found:boolean;packageBarcode:string;orderNumber:string}>(`/admin/orders/${id}/shipment/verify`,{method:'POST'})
+      .then(result=>{
+        if (!active()) return;
+        if (result.orderNumber!==data.order_number || !result.found || !result.packageBarcode) {
+          setError('Aras kaydı ve parça barkodu bu sipariş için doğrulanamadı. Etiket yazdırılmadı.');
+          return;
+        }
+        printPackageBarcode(result.packageBarcode,true);
+      }).catch(error=>{
+        if (active()) setError(error instanceof Error ? error.message : 'Aras kaydı doğrulanamadı.');
+      }).finally(()=>{ if (active()) setVerifyingPrint(false); });
+  },[data,id,permissionsReady,canVerify]);
+
   dataRef.current = data;
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState('');
@@ -381,10 +406,45 @@ export default function OrderDetail() {
     }
     const orderNumber = escapeLabelHtml(data?.order_number ?? "");
     const recipient = escapeLabelHtml(data?.address?.recipient_name ?? data?.contact_name ?? "Alıcı bilgisi yok");
-    const products = data?.items.length
-      ? data.items.map((item) => `<li>${escapeLabelHtml(item.product_name)} <b>× ${item.quantity}</b></li>`).join("")
+    const items = data?.items ?? [];
+    const printedItems = arasPiece ? items.slice(0,4) : items;
+    const hiddenItems = items.length - printedItems.length;
+    const products = printedItems.length
+      ? printedItems.map(item => `<li><span>${escapeLabelHtml(item.product_name)}</span> <b>× ${item.quantity}</b></li>`).join("")
       : "<li>Ürün bilgisi bulunamadı</li>";
-    label.document.write(`<!doctype html><html lang="tr"><head><title>${arasPiece ? "Aras parça barkodu" : "Paket barkodu"} ${value}</title><style>@page{size:${arasPiece ? "160mm 100mm" : "100mm 80mm"};margin:4mm}body{font-family:Arial,sans-serif;margin:0;color:#111}.label{border:1px solid #111;padding:4mm;width:${arasPiece ? "152mm" : "92mm"};box-sizing:border-box}h1{font-size:15px;margin:0 0 2mm}.meta{display:flex;justify-content:space-between;gap:5mm;font-size:11px;margin:0 0 2mm}.products{border-top:1px solid #222;border-bottom:1px solid #222;margin:2mm 0;padding:2mm 0}.products strong{font-size:11px}.products ul{padding:0 0 0 4mm;margin:1mm 0;font-size:10px;columns:2}.products li{margin:0 0 1mm}.print-actions{display:flex;justify-content:center;padding:16px}.print-actions button{padding:12px 24px;font-size:16px;cursor:pointer}@media print{.print-actions{display:none}}.code{font-size:15px;letter-spacing:1px;font-weight:bold;text-align:center;margin-top:0}</style></head><body><section class="label"><h1>${arasPiece ? "ARAS PARÇA BARKODU" : "TREX TEA PAKET BARKODU"}</h1><div class="meta"><span>Sipariş: <b>${orderNumber}</b></span><span>Alıcı: <b>${recipient}</b></span></div><section class="products"><strong>Paket içeriği</strong><ul>${products}</ul></section><svg preserveAspectRatio="none" viewBox="0 0 ${cursor + 20} 116" width="100%" height="31mm" role="img" aria-label="${value}">${bars.join("")}</svg><div class="code">${value}</div></section><div class="print-actions"><button type="button" onclick="window.print()">Barkodu Yazdır</button></div><script>window.onload=()=>window.print()</script></body></html>`);
+    label.document.write(`<!doctype html><html lang="tr"><head>
+      <meta charset="utf-8">
+      <title>${arasPiece ? "Aras parça barkodu" : "Paket barkodu"} ${value}</title>
+      <style>
+        @page { size: ${arasPiece ? "100mm 100mm" : "100mm 80mm"}; margin: ${arasPiece ? "3mm" : "4mm"} }
+        body { font-family: Arial,sans-serif; margin: 0; color: #111 }
+        .label { border: 1px solid #111; padding: 4mm; width: 92mm; box-sizing: border-box }
+        .piece .label { width: 94mm; padding: 2mm; break-inside: avoid }
+        h1 { font-size: 15px; margin: 0 0 2mm }
+        .meta { display: flex; justify-content: space-between; gap: 5mm; font-size: 11px; margin: 0 0 2mm }
+        .products { border-block: 1px solid #222; margin: 2mm 0; padding: 2mm 0 }
+        .products strong { font-size: 11px }
+        .products ul { padding: 0 0 0 4mm; margin: 1mm 0; font-size: 10px; columns: 2 }
+        .products li { margin: 0 0 1mm }
+        .piece .meta > span, .piece .products li { overflow-wrap: anywhere }
+        .piece .products li { break-inside: avoid; display: flex; gap: 1mm }
+        .piece .products li span { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+        .piece .products li b { flex: none }
+        .more { margin: 1mm 0 0; font-size: 10px }
+        .print-actions { display: flex; justify-content: center; padding: 16px }
+        .print-actions button { padding: 12px 24px; font-size: 16px; cursor: pointer }
+        @media print { .print-actions { display: none } }
+        .code { font-size: 15px; letter-spacing: 1px; font-weight: bold; text-align: center; margin-top: 0 }
+        .piece .code { font-size: 12px; letter-spacing: .35px; overflow-wrap: anywhere }
+      </style></head>
+      <body class="${arasPiece ? 'piece' : ''}"><section class="label">
+        <h1>${arasPiece ? "ARAS PARÇA BARKODU" : "TREX TEA PAKET BARKODU"}</h1>
+        <div class="meta"><span>Sipariş: <b>${orderNumber}</b></span><span>Alıcı: <b>${recipient}</b></span></div>
+        <section class="products"><strong>Paket içeriği</strong><ul>${products}</ul>${hiddenItems ? `<p class="more">+ ${hiddenItems} ürün satırı</p>` : ""}</section>
+        <svg preserveAspectRatio="none" viewBox="0 0 ${cursor + 20} 116" width="100%" height="31mm" role="img" aria-label="${value}">${bars.join("")}</svg>
+        <div class="code">${value}</div>
+      </section><div class="print-actions"><button type="button" onclick="window.print()">Barkodu Yazdır</button></div>
+      <script>window.onload=()=>window.print()</script></body></html>`);
     label.document.close();
   }
   async function cancelOrder() {
@@ -504,6 +564,7 @@ export default function OrderDetail() {
             </div>
           </>}
         </section>}
+        {verifyingPrint && <p role="status">Aras parça barkodu doğrulanıyor…</p>}
         {data && (
           <>
             {data.archived_at && <section className={styles.detailCard}>
@@ -548,10 +609,8 @@ export default function OrderDetail() {
                   {['SUPER_ADMIN','ADMIN'].includes(role) && canUpdateShipment && ['PROCESSING','SHIPPED'].includes(data.status) && data.shipments.some(s=>s.provider==='aras') && <button type="button" className={styles.secondaryAction} disabled={flowBusy} onClick={()=>void syncOrderTracking()}>{operationBusy ? 'Kargo Takibi Sorgulanıyor…' : 'Kargo Takibini Güncelle'}</button>}
                   {automaticTracking&&data.shipments.some(s=>s.provider==='aras')&&<p>Gönderi Durumu Aras Kargo Üzerinden Otomatik Güncellenir.</p>}
                   <p>{data.fulfillment?.tracking_direction_code === '3' ? 'Aras Kargo gönderiyi iade olarak bildirdi.' : data.fulfillment?.shipment_status === 'FAILED' ? 'Kargo kaydında sorun var. Gönderi durumunu kontrol edin.' : data.fulfillment?.tracking_number ? `Takip Kodu: ${data.fulfillment.tracking_number}` : data.fulfillment?.shipment_status ? 'Kargo Kaydı Mevcut. Şube Kabulü Ve Takip Numarası Bekleniyor.' : "Paket Hazırlandıktan Sonra Kargo Kaydını Oluşturun."}</p>
-                  {canVerify && data.shipments.some(s=>s.provider==='aras') && <button type="button" className={styles.secondaryAction} disabled={flowBusy} onClick={()=>void verifyArasOnly()}>{operationBusy?'Aras Sorgulanıyor…':'Yalnız Aras Kaydını Sorgula'}</button>}
+                  {canVerify && data.shipments.some(s=>s.provider==='aras') && <><button type="button" className={styles.secondaryAction} disabled={flowBusy} onClick={()=>void verifyArasOnly()}>{operationBusy?'Aras Sorgulanıyor…':'Yalnız Aras Kaydını Sorgula'}</button><Link href={`/siparisler/${id}?print=barcode&label=aras`} className={styles.secondaryAction} target="_blank" rel="noopener noreferrer">Aras Parça Barkodunu Yazdır <small>10 × 10 cm</small></Link></>}
                   {canShip && preparationAction(data) === 'ship' && <button type="button" disabled={flowBusy} onClick={() => void createShipment()}>{operationBusy ? "Kargo Kaydı Açılıyor…" : "Kargo Kaydını Hazırla"}</button>}
-                  {canShip && data.status === "PROCESSING" && data.fulfillment?.shipment_status === "CREATED" && arasCheck?.found === false && <button type="button" disabled={flowBusy} onClick={()=>void createShipment()}>{operationBusy?'Aras Kaydı Kontrol Ediliyor…':'Aras Kaydını Yeniden Gönder'}</button>}
-                  {arasCheck?.found && arasCheck.orderNumber===data.order_number && <div className={styles.cardActions}><button type="button" className={styles.secondaryAction} onClick={()=>printPackageBarcode(arasCheck.packageBarcode,true)}>Aras Parça Barkodunu Yazdır</button><span>Şubede bu etiketi okutun. Yazdırırken gerçek boyutu seçin.</span></div>}
                   {automaticTracking === false && canUpdateShipment && data.status === "PROCESSING" && data.fulfillment?.shipment_status === "CREATED" && <button type="button" disabled={flowBusy} onClick={() => void moveShipment("IN_TRANSIT", "SHIPPED")}>{operationBusy ? "Kaydediliyor…" : "Kargoya verildi olarak işaretle"}</button>}
                   {automaticTracking === false && canUpdateShipment && data.status === "SHIPPED" && data.fulfillment?.shipment_status === "IN_TRANSIT" && <button type="button" disabled={flowBusy} onClick={() => void moveShipment("DELIVERED", "DELIVERED")}>{operationBusy ? "Kaydediliyor…" : "Teslim edildi olarak işaretle"}</button>}
                 </li>
@@ -643,7 +702,7 @@ export default function OrderDetail() {
                 </tbody>
               </table>
             </div>
-            {data.status==='PENDING_PAYMENT'&&data.payments.some(p=>p.provider==='paytr')&&<OnlinePayment orderId={id}/>}
+            {data.status==='PENDING_PAYMENT'&&data.payments.some(p=>p.provider==='paytr')&&<OnlinePayment key={id} orderId={id} onRefresh={()=>void refreshOrder()}/>}
             {data.payments.length === 0 && <p className={styles.emptyNote}>Ödeme kaydı bulunamadı.</p>}
             </section>
             {role === "SUPER_ADMIN" && (

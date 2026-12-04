@@ -54,7 +54,7 @@ export function OrderDetails({order,onClose,onTrack,onOpenCommissions,onUseDeliv
       <td>{money(order.total_amount,order.currency)}</td><td>{money(order.cod_service_fee??'0',order.currency)}</td>
       <td>{money(order.refunded_amount??'0',order.currency)}</td><td>{money(order.net_amount??order.total_amount,order.currency)}</td>
     </tr></tbody></table></div>
-    <h3>Ödeme</h3>{order.payment_method==='paytr'&&order.status==='PENDING_PAYMENT'&&<OnlinePayment orderId={order.id} dealer/>}
+    <h3>Ödeme</h3>{order.payment_method==='paytr'&&order.status==='PENDING_PAYMENT'&&<OnlinePayment key={order.id} orderId={order.id} dealer onRefresh={onRefresh}/>}
     <div className={styles.table}><table><thead><tr><th>Ödeme yöntemi</th><th>Durum</th><th>Tutar</th><th>Doğrulama zamanı</th></tr></thead><tbody><tr>
       <td>{paymentLabel(order.payment_method)}</td><td>{order.payment_status?paymentStatuses[order.payment_status]??order.payment_status:'Ödeme kaydı yok'}</td>
       <td>{order.payment_amount!==undefined&&order.payment_amount!==null?money(order.payment_amount,order.payment_currency??order.currency):'—'}</td>

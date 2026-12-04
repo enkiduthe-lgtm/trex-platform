@@ -1,4 +1,4 @@
-import {ArasShippingProvider} from './aras-shipping.provider';
+import {ArasShippingProvider,ArasSubmissionUncertainException} from './aras-shipping.provider';
 describe('Aras registration verification',()=>{
  const saved=process.env;const mock=jest.fn();
  const input={orderId:'abc-def',orderNumber:'2026-1',recipientName:'Test',phone:'05000000000',city:'BURSA',district:'NİLÜFER',addressLine:'Test',packageBarcode:'PKG-1'};
@@ -33,23 +33,44 @@ describe('Aras registration verification',()=>{
    await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Birden Fazla Kayıt');
    expect(mock).toHaveBeenCalledTimes(1);
  });
+ it.each([
+   'Yetkilendirme hatası',
+   '<ResultCode>403</ResultCode><ResultMessage>Yetki yok</ResultMessage>',
+   '<Status>ServiceUnavailable</Status>',
+   '<ResultMessage>Kayıt bulunamadı</ResultMessage><Order><IntegrationCode>ABCDEF</IntegrationCode></Order>',
+ ])('blocks SetOrder when the lookup response is unknown or contradictory (%s)',async payload=>{
+   const envelope=missing.replace('<GetOrderWithIntegrationCodeResult/>',`<GetOrderWithIntegrationCodeResult>${payload}</GetOrderWithIntegrationCodeResult>`);
+   mock.mockResolvedValueOnce(reply(envelope));
+   await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Yeni gönderim yapılmadı');
+   expect(mock).toHaveBeenCalledTimes(1);
+ });
+ it.each([
+   'Kayıt Bulunamadı.',
+   '<ResultMessage>Kayıt bulunamadı</ResultMessage>',
+   '<Order><IntegrationCode>ABCDEF Kayıt Bulunamadı..</IntegrationCode></Order>',
+ ])('recognizes a confirmed absence (%s)',async payload=>{
+   const envelope=missing.replace('<GetOrderWithIntegrationCodeResult/>',`<GetOrderWithIntegrationCodeResult>${payload}</GetOrderWithIntegrationCodeResult>`);
+   mock.mockResolvedValueOnce(reply(envelope));
+   await expect(new ArasShippingProvider().verifyRegisteredShipment('ABCDEF','PKG-1')).resolves.toBe(false);
+   expect(mock).toHaveBeenCalledTimes(1);
+ });
  it('rejects a missing local integration code before calling Aras', async () => {
    await expect(new ArasShippingProvider().verifyRegisteredShipment(' ', 'PKG-1')).rejects.toThrow('Entegrasyon Kodu Eksik');
    expect(mock).not.toHaveBeenCalled();
  });
  it('rejects a success code outside the SetOrder response', async () => {
    mock.mockResolvedValueOnce(reply(missing)).mockResolvedValueOnce(reply('<ResultCode>0</ResultCode>'));
-   await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Geçersiz');
+   await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow(ArasSubmissionUncertainException);
    expect(mock).toHaveBeenCalledTimes(2);
  });
  it('does not report success when the remote result is empty', async () => {
    mock.mockResolvedValueOnce(reply(missing)).mockResolvedValueOnce(reply(success)).mockResolvedValueOnce(reply(missing));
-   await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow('Bulunamadı');
+   await expect(new ArasShippingProvider().createShipment(input)).rejects.toThrow(ArasSubmissionUncertainException);
  });
  it('recovers a shipment after an interrupted response without submitting it again', async () => {
    mock.mockResolvedValueOnce(reply(missing)).mockRejectedValueOnce(new Error('Connection reset')).mockResolvedValueOnce(reply(found()));
    const provider = new ArasShippingProvider();
-   await expect(provider.createShipment(input)).rejects.toThrow('Ulaşılamadı');
+   await expect(provider.createShipment(input)).rejects.toThrow(ArasSubmissionUncertainException);
    await expect(provider.createShipment(input)).resolves.toMatchObject({reference:'ABCDEF',payload:{registrationVerified:true}});
    expect(mock.mock.calls.filter(([, options]) => options.headers.SOAPAction.includes('/SetOrder'))).toHaveLength(1);
  });

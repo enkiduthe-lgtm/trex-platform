@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Trex Tea müşteri hizmetleri temsilcisi">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f5e7fb"/><stop offset="1" stop-color="#d5b5e6"/></linearGradient>
-    <linearGradient id="shirt" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#702393"/><stop offset="1" stop-color="#41105c"/></linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ecf6f0"/><stop offset="1" stop-color="#c1dacb"/></linearGradient>
+    <linearGradient id="shirt" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3f7754"/><stop offset="1" stop-color="#234931"/></linearGradient>
     <linearGradient id="skin" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f7c8a8"/><stop offset="1" stop-color="#d98f6d"/></linearGradient>
     <clipPath id="circle"><circle cx="64" cy="64" r="62"/></clipPath>
   </defs>
@@ -15,10 +15,10 @@
     <path d="M40 57c-2-22 7-42 26-42 16 0 27 13 26 38-6-3-11-9-13-17-10 11-23 15-39 14z" fill="#593323"/>
     <path d="M52 62c2-2 5-2 8 0M70 62c3-2 6-2 8 0" fill="none" stroke="#593323" stroke-width="2.2" stroke-linecap="round"/>
     <path d="M62 75c3 2 7 2 10 0" fill="none" stroke="#a95052" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M38 60c0-19 9-31 26-31 17 0 27 13 27 31" fill="none" stroke="#37124c" stroke-width="7" stroke-linecap="round"/>
-    <rect x="34" y="57" width="12" height="25" rx="6" fill="#702393" stroke="#f4dfff" stroke-width="2"/>
-    <rect x="82" y="57" width="12" height="25" rx="6" fill="#702393" stroke="#f4dfff" stroke-width="2"/>
-    <path d="M88 80c0 8-5 13-13 13h-4" fill="none" stroke="#702393" stroke-width="4" stroke-linecap="round"/>
+    <path d="M38 60c0-19 9-31 26-31 17 0 27 13 27 31" fill="none" stroke="#213e2c" stroke-width="7" stroke-linecap="round"/>
+    <rect x="34" y="57" width="12" height="25" rx="6" fill="#3f7754" stroke="#e7f7ed" stroke-width="2"/>
+    <rect x="82" y="57" width="12" height="25" rx="6" fill="#3f7754" stroke="#e7f7ed" stroke-width="2"/>
+    <path d="M88 80c0 8-5 13-13 13h-4" fill="none" stroke="#3f7754" stroke-width="4" stroke-linecap="round"/>
     <circle cx="68" cy="93" r="4" fill="#70e2a4" stroke="#fff" stroke-width="1.5"/>
     <path d="M51 105l13 10 13-10 9 27H42z" fill="#fff" opacity=".96"/>
     <path d="M64 115l-6 17h13l-7-17" fill="#70e2a4"/>

@@ -3,8 +3,8 @@ import { useId, useState } from 'react';
 import type { ChartDatum } from '../lib/chart-data';
 import styles from './metric-chart.module.css';
 
-const palette = ['#7c3aed', '#0f9488', '#3b82f6', '#d97706', '#db457b', '#52647a'];
-const categoryColors:Record<string,string>={'Teslim Edildi':'#0f9488','Hazırlanıyor':'#3b82f6','Kargoda':'#7c3aed','Ödeme Bekliyor':'#d97706','İptal Edildi':'#64748b','İade Edildi':'#db457b','Kesinleşti':'#0f9488','Bekliyor':'#d97706','Ödendi':'#3b82f6','İade / Kesinti':'#db457b'};
+const palette = ['#74b48c', '#0f9488', '#3b82f6', '#d97706', '#db457b', '#52647a'];
+const categoryColors:Record<string,string>={'Teslim Edildi':'#0f9488','Hazırlanıyor':'#3b82f6','Kargoda':'#74b48c','Ödeme Bekliyor':'#d97706','İptal Edildi':'#64748b','İade Edildi':'#db457b','Kesinleşti':'#0f9488','Bekliyor':'#d97706','Ödendi':'#3b82f6','İade / Kesinti':'#db457b'};
 const ringColor=(row:ChartDatum,index:number)=>row.color??categoryColors[row.label]??palette[index%palette.length];
 export function MetricChart({ title, description, data, currency, variant = 'bar', loading = false, unavailable = false }: {
   title: string; description?: string; data: ChartDatum[]; currency?: string; variant?: 'bar' | 'ring'; loading?: boolean; unavailable?: boolean;
@@ -39,7 +39,7 @@ export function MetricChart({ title, description, data, currency, variant = 'bar
     <div className={styles.readout} aria-live="polite"><span>{loading?'Yükleniyor':unavailable?'Veri Alınamadı':selected?.label ?? 'Toplam'}</span><strong>{loading||unavailable?'—':format(selected?.value ?? total)}</strong></div>
     {loading||unavailable ? <div className={styles.empty} role="status">{loading?'Grafik Verileri Yükleniyor…':'Grafik Verileri Alınamadı. Sayfayı Yenileyerek Tekrar Deneyin.'}</div> : empty ? <div className={styles.empty}>Bu Dönemde Gösterilecek Grafik Değeri Yok.</div> : variant === 'ring' && low >= 0 ? <div className={styles.ringLayout}>
       <svg className={styles.ring} viewBox="0 0 200 200" role="img" aria-label={title}>
-        <circle cx="100" cy="100" r="74" fill="none" stroke="#eeeaf3" strokeWidth="24" />
+        <circle cx="100" cy="100" r="74" fill="none" stroke="#ecf1ee" strokeWidth="24" />
         {rows.map((row, index) => {
           if (row.value === 0) return null;
           const part = row.value / total * 100, offset = ringOffset; ringOffset += part;
@@ -50,11 +50,11 @@ export function MetricChart({ title, description, data, currency, variant = 'bar
       <div className={styles.legend}>{rows.map((row, index) => <button key={index} type="button" onMouseEnter={() => previewRow(index)} onMouseLeave={() => previewRow(null)} onFocus={() => previewRow(index)} onBlur={() => previewRow(null)} onClick={() => selectRow(index)} aria-pressed={chosen === index}><i style={{ background: ringColor(row,index) }} /><span>{row.label}</span><b>{format(row.value)}<small>%{(row.value / total * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}</small></b></button>)}</div>
     </div> : <div className={styles.plot}>
       <svg viewBox="0 0 720 242" className={styles.bars} role="group" aria-label={title}>
-        {ticks.map(value => <g key={value}><line x1="90" x2="692" y1={y(value)} y2={y(value)} stroke="#e9e5ee" strokeDasharray="4 5" /><text x="80" y={y(value) + 4} textAnchor="end" className={styles.axis}>{format(value, true)}</text></g>)}
-        <line x1="90" x2="692" y1={y(0)} y2={y(0)} stroke="#c1b5cd" />
+        {ticks.map(value => <g key={value}><line x1="90" x2="692" y1={y(value)} y2={y(value)} stroke="#e7ece9" strokeDasharray="4 5" /><text x="80" y={y(value) + 4} textAnchor="end" className={styles.axis}>{format(value, true)}</text></g>)}
+        <line x1="90" x2="692" y1={y(0)} y2={y(0)} stroke="#bbc7c0" />
         {rows.map((row, index) => <g key={index} role="button" tabIndex={0} aria-pressed={chosen === index} aria-label={`${row.label}: ${format(row.value)}`} onMouseEnter={() => previewRow(index)} onMouseLeave={() => previewRow(null)} onFocus={() => previewRow(index)} onBlur={() => previewRow(null)} onClick={() => selectRow(index)} onKeyDown={event => { if (['Enter', ' '].includes(event.key)) { event.preventDefault(); selectRow(index); } }}>
           <rect x={90 + index * step} y="16" width={step} height="196" fill="transparent" />
-          <rect x={90 + index * step + step * .23} y={Math.min(y(0), y(row.value))} width={step * .54} height={Math.abs(y(row.value) - y(0))} rx="5" fill={row.color ?? (row.value<0?'#db457b':'#7c3aed')} opacity={active === null || active === index ? 1 : .35} />
+          <rect x={90 + index * step + step * .23} y={Math.min(y(0), y(row.value))} width={step * .54} height={Math.abs(y(row.value) - y(0))} rx="5" fill={row.color ?? (row.value<0?'#db457b':'#74b48c')} opacity={active === null || active === index ? 1 : .35} />
           <text x={90 + index * step + step / 2} y="224" textAnchor="middle" className={styles.axis}>{row.label.length > 13 ? row.label.slice(0, 12) + '…' : row.label}</text>
           <title>{`${row.label}: ${format(row.value)}`}</title>
         </g>)}
