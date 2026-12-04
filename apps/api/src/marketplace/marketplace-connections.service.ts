@@ -25,7 +25,7 @@ const requiredFields: Record<Provider, string[]> = {
   N11: ['apiKey', 'apiSecret'],
 };
 const allowedFields: Record<Provider, string[]> = {
-  HEPSIBURADA: ['merchantId', 'username', 'password', 'integratorServiceKey', 'clientId', 'clientSecret'],
+  HEPSIBURADA: ['merchantId', 'username', 'password', 'userAgent', 'integratorServiceKey', 'clientId', 'clientSecret'],
   N11: ['apiKey', 'apiSecret'],
 };
 
@@ -168,7 +168,7 @@ export class MarketplaceConnectionsService {
       headers: {
         Authorization: `Basic ${authorization}`,
         Accept: 'application/json',
-        'User-Agent': 'TREX-Admin/1.0 marketplace-connection-check',
+        'User-Agent': credentials.userAgent || 'TREX-Admin/1.0 marketplace-connection-check',
       },
     });
     const result = { status: this.statusForHttp(response.status), httpStatus: response.status };

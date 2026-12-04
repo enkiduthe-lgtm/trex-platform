@@ -43,6 +43,7 @@ const marketplaceFields: Record<MarketplaceProvider, { key: string; label: strin
     { key: "merchantId", label: "Mağaza / Merchant ID", required: true },
     { key: "username", label: "API kullanıcı adı", required: true },
     { key: "password", label: "API şifresi", required: true },
+    { key: "userAgent", label: "Developer Username (User-Agent)", required: false },
     { key: "integratorServiceKey", label: "Entegratör servis anahtarı", required: false },
     { key: "clientId", label: "OAuth Client ID (varsa)", required: false },
     { key: "clientSecret", label: "OAuth Client Secret (varsa)", required: false },
