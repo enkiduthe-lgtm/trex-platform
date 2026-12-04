@@ -1135,6 +1135,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 
 /* Shared chrome for staff and dealer workspaces. */
+img[src="/brand/trex-tea-logo.png"]{filter:saturate(.58) hue-rotate(192deg)}
 body{--trex-ink:#284437;--trex-sage:#e7f3e9;--trex-forest:#315940}
 body .admin-header{background:white;color:var(--trex-ink)}
 body .admin-header .header-main{background:#fff;color:var(--trex-ink);border-bottom:1px solid #e3eee5}
