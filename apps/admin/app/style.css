@@ -1,13 +1,13 @@
 :root {
   --ink: #4b0a78;
   --ink-2: #6c3290;
-  --mint: #edc9fa;
-  --mint-2: #fbf5ff;
-  --leaf: #9125bb;
-  --leaf-dark: #590979;
+  --mint: #dceee1;
+  --mint-2: #f3f8f4;
+  --leaf: #437657;
+  --leaf-dark: #30593f;
   --line: #e4cfee;
   --muted: #7c6d85;
-  --bg: #faf6fc;
+  --bg: #f4f7f4;
   --white: #fff;
 }
 .staff-workspace,.staff-workspace>.form-card{width:100%;max-width:none}
@@ -1133,3 +1133,29 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .order-delivery-table td{display:grid;grid-template-columns:minmax(6em,32%) minmax(0,1fr);gap:8px;white-space:normal}
   .order-delivery-table td:before{content:attr(data-label);font-weight:650;color:#563270}
 }
+
+/* Shared chrome for staff and dealer workspaces. */
+body{--trex-plum:#553169;--trex-sage:#dceee1;--trex-forest:#30593f}
+body .admin-header .header-main{background:linear-gradient(108deg,#ede6f3 0%,#f6f1f8 43%,#d9ecdf 100%);color:var(--trex-plum)}
+body .admin-header .header-nav{background:#4f305f;border-bottom:3px solid #b7d8bf}
+body .admin-header .header-nav>:is(a,.nav-menu),body .admin-header .nav-menu>a{background:#4f305f;color:white}
+body .admin-header .header-nav>a:is(.active,:hover,:focus-visible),body .admin-header .nav-menu:is(:hover,.active,[data-open=true])>a{background:var(--trex-sage);color:#392246;box-shadow:inset 0 -3px #699778}
+.admin-header .header-nav .nav-menu>.nav-menu-toggle{display:grid;place-items:center;color:#cbe6d3;background:#593a69}
+.admin-header .header-nav .nav-menu:is(:hover,.active,[data-open=true])>.nav-menu-toggle{background:#bddcc6;color:#523463}
+.trex-chevron{width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translate(-1px,-1px)}
+[data-open=true]>.nav-menu-toggle .trex-chevron{transform:rotate(225deg)}
+.admin-header .nav-dropdown{background:#f6faf6;border-color:#bfd5c5}
+.admin-header .nav-dropdown a:is(:hover,:focus-visible){color:#4c2e61;background:#dceee1}
+body main:has(.admin-header),body .admin-header~main,body main:has(nav[aria-label="Bayi Paneli Bölümleri"]){background:#f4f7f4}
+body main table thead th{background:#e6f1e9;color:#334c3d;border-bottom:1px solid #bad1c1}
+body main :is(h1,h2){color:var(--trex-plum)}
+body main nav button[aria-pressed=true]{background:#563469;color:white}
+html{scroll-padding-bottom:64px}
+@media screen{body:has(aside[aria-label="Destek kanalları"]){padding-bottom:calc(56px + env(safe-area-inset-bottom))}}
+@media(hover:hover) and (pointer:fine){body nav :is(button,a):not(:disabled):hover,body nav :is(button,a):hover *{cursor:url('/brand/trex-pointer.svg') 3 2,pointer}}
+
+body :is(.form-card,.table-card,.report-card){border-color:#cddbd1}
+body :is(.table-card,.form-card) :is(input,select,textarea):focus-visible{outline:2px solid #679877;outline-offset:2px}
+body .header-subnav{background:#e4f0e7;border-bottom:1px solid #bfd3c4}
+body .header-subnav a{color:#355640}
+body .header-subnav a:is(:hover,.active){color:#4c2e61;background:#f4edf7}

@@ -54,3 +54,5 @@
 .header :global(.account-profile form){left:0;right:auto}
 .page .tabs button:is(:hover,:focus-visible){background:#dceee2;color:#47225a}
 .page .table :is(th,td){border-bottom:1px solid #d4dcd6}
+
+.header{background:linear-gradient(110deg,#f2eaf6,#e1efe4);border-color:#b9cbbc}.page .tabs button:not([aria-pressed=true]){background:#eaf4ed;border-color:#c3d9ca;color:#35513e}

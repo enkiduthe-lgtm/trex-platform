@@ -89,3 +89,10 @@
 .warningNotice{padding:12px 14px;border:1px solid #e7c37b;border-left:4px solid #bd861c;border-radius:8px;background:#fff8e8;color:#785116;line-height:1.6;overflow-wrap:anywhere}
 
 .page .headerActions{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));width:min(100%,520px)} .page .headerActions>a{display:flex;align-items:center;justify-content:center;height:44px;text-align:center;background:#e1f2e8;color:#44255a;border:1px solid #a9ccb7}
+
+.page .orderTabs{background:#edf5ef;border-bottom:1px solid #bfd2c3}
+.page .orderTabs button{border-radius:8px 8px 0 0;color:#374e40}
+.page .orderTabs button:hover{background:#d9eade;color:#47275a}
+.page .orderTabs button[aria-pressed=true]{background:#563469;color:white}
+.page .orderTabs button[aria-pressed=true]:after{background:#9fcea9}
+.page .orderTabs button small{background:#e1d4e9;color:#402650}

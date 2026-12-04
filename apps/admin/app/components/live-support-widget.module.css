@@ -26,4 +26,7 @@
 .reply{display:grid;gap:8px;padding:12px 14px;border-top:1px solid #eee5f1;background:#fff}
 @media(max-width:540px){.launcher{right:14px;bottom:14px;padding:11px 14px}.whatsappLauncher{right:14px;bottom:70px;padding:10px 14px}.panel{right:12px;bottom:130px;height:min(70dvh,calc(100dvh - 154px));width:calc(100vw - 24px)}}
 
-.launcher,.whatsappLauncher{position:static;display:inline-flex;margin:8px}.panel{bottom:12px;right:12px}
+.dock{position:fixed;z-index:80;inset:auto max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) auto;display:flex;gap:6px;pointer-events:none}
+.dock .launcher,.dock .whatsappLauncher{position:static;margin:0;display:inline-flex;min-height:38px;box-sizing:border-box;padding:7px 12px;pointer-events:auto;font-size:13px}
+.panel{bottom:calc(max(8px,env(safe-area-inset-bottom)) + 48px);height:min(600px,calc(100dvh - 72px))}
+@media print{.dock,.panel{display:none}}

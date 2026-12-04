@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import removal from '../components/removal.module.css';
+import actionStyles from './order-toolbar.module.css';
 import {
   useEffect,
   useRef,
@@ -94,8 +94,12 @@ const stageActionStyle = {
   border: "1px solid #dcae37",
   fontWeight: 800,
 };
-function OrderIcon({ name }: { name: "eye" | "edit" | "print" | "barcode" | "trash" | "check" }) {
+function OrderIcon({ name }: { name: "eye" | "edit" | "print" | "barcode" | "trash" | "check" | "plus" | "sync" | "bank" | "clock" }) {
   const icon = {
+    plus:<path d="M12 5v14M5 12h14"/>,
+    sync:<><path d="M20 8a8 8 0 0 0-14-2L3 9m0-5v5h5M4 16a8 8 0 0 0 14 2l3-3m0 5v-5h-5"/></>,
+    bank:<><path d="m3 9 9-6 9 6H3Zm1 12h16M6 12v6m6-6v6m6-6v6"/></>,
+    clock:<><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
     eye: <><path d="M2.5 12s3.3-5 9.5-5 9.5 5 9.5 5-3.3 5-9.5 5-9.5-5-9.5-5Z"/><circle cx="12" cy="12" r="2.2"/></>,
     edit: <><path d="m4 20 4.2-1 10-10-3.2-3.2-10 10L4 20Z"/><path d="m13.5 6.5 3.2 3.2"/></>,
     print: <><path d="M6 8V3h12v5M6 17H4V9h16v8h-2"/><path d="M7 14h10v7H7z"/></>,
@@ -450,6 +454,7 @@ function OrdersContent() {
             <button
               type="button"
               key={tab.value}
+              aria-pressed={statusFilter === tab.value}
               className={statusFilter === tab.value ? styles.currentTab : ""}
               onClick={() => setStatusFilter(tab.value)}
             >
@@ -463,16 +468,12 @@ function OrdersContent() {
             <p>SİPARİŞ OPERASYONU</p>
             <h1>Siparişler</h1>
           </div>
-          <div className={styles.headerActions}>
-            {isDirector&&<button type="button" className={styles.financeLink} disabled={syncingTracking||pendingAction!==null||permissionsChecking||!!permissionsError} onClick={()=>void syncTracking()}>{syncingTracking?'Aras Sorgulanıyor…':'Aras Takibini Güncelle'}</button>}
-            {isDirector&&<Link href="/siparisler/sil" className={removal.entry}><OrderIcon name="trash"/><span>Sipariş Sil / Silinenler</span></Link>}
-            {canCreate && (
-              <Link href="/siparisler/yeni" className={styles.financeLink}>
-                + Yeni sipariş
-              </Link>
-            )}
-            {canViewTransfers && <Link href="/siparisler/havaleler" className={styles.financeLink}>Bekleyen Havaleler →</Link>}
-            {canCreateTransfer && <Link href="/siparisler/havaleler#giris" className={styles.financeLink}>Gelen Havale Girişi</Link>}
+          <div className={actionStyles.bar} role="group" aria-label="Sipariş işlemleri">
+            {canCreate && <Link className={actionStyles.primary} href="/siparisler/yeni"><OrderIcon name="plus"/>Yeni sipariş</Link>}
+            {isDirector && <button type="button" disabled={syncingTracking||pendingAction!==null||permissionsChecking||!!permissionsError} onClick={()=>void syncTracking()}><OrderIcon name="sync"/>{syncingTracking?'Aras sorgulanıyor…':'Aras takibini güncelle'}</button>}
+            {canViewTransfers && <Link href="/siparisler/havaleler"><OrderIcon name="clock"/>Bekleyen havaleler</Link>}
+            {canCreateTransfer && <Link href="/siparisler/havaleler#giris"><OrderIcon name="bank"/>Gelen havale girişi</Link>}
+            {isDirector && <Link className={actionStyles.removal} href="/siparisler/sil"><OrderIcon name="trash"/>Sipariş sil / Silinenler</Link>}
           </div>
         </div>
         {message && (
