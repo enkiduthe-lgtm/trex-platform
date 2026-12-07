@@ -10,6 +10,8 @@ import { DisableMfaDto, MfaCodeDto } from './dto/mfa.dto';
 import { MfaService } from './mfa.service';
 import { ConfirmPasswordResetDto, RequestPasswordResetDto } from './dto/password-reset.dto';
 
+import { loginChallengeSettings, verifyLoginChallenge } from './login-challenge';
+
 type UserRequest = Request & { user: RequestUser };
 class PanelProfileDto {
   @IsInt() @Min(0) @Max(9) avatar!: number;
@@ -21,7 +23,9 @@ export class AuthController {
   constructor(private readonly auth: AuthService, private readonly throttle: AuthThrottleService, private readonly mfa: MfaService) {}
   private cookie(res: Response, value: string, expiry: Date) { res.cookie('trex_session', value, { httpOnly: true, secure: process.env.NODE_ENV !== 'development', sameSite: 'lax', expires: expiry, path: '/v1/auth' }); }
   private metadata(req: Request) { return { ip: req.ip, userAgent: req.get('user-agent') }; }
-  @Post('login') @HttpCode(200) async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) { await this.throttle.login(req.ip ?? '', dto.email); const result = await this.auth.login(dto.email, dto.password, this.metadata(req), dto.mfaCode, dto.audience); this.cookie(res, result.refreshToken, result.expiresAt); return { accessToken: result.accessToken }; }
+  @Get('login-challenge')
+  loginChallenge() { return { siteKey: loginChallengeSettings()?.siteKey ?? null }; }
+  @Post('login') @HttpCode(200) async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) { await this.throttle.login(req.ip ?? '', dto.email, () => verifyLoginChallenge(dto.challengeToken)); const result = await this.auth.login(dto.email, dto.password, this.metadata(req), dto.mfaCode, dto.audience); this.cookie(res, result.refreshToken, result.expiresAt); return { accessToken: result.accessToken }; }
   @Post('password-reset/request') @HttpCode(200) async requestPasswordReset(@Body() dto: RequestPasswordResetDto, @Req() req: Request) { await this.throttle.passwordResetRequest(req.ip??'',dto.email);return this.auth.requestPasswordReset(dto.email, this.metadata(req)); }
   @Post('password-reset/confirm') @HttpCode(200) async confirmPasswordReset(@Body() dto: ConfirmPasswordResetDto,@Req() req:Request) { await this.throttle.passwordResetConfirm(req.ip??'',dto.token);return this.auth.confirmPasswordReset(dto.token, dto.password); }
   @Post('refresh') @HttpCode(200) async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) { await this.throttle.refresh(req.ip ?? ''); const result = await this.auth.rotate(req.cookies?.trex_session ?? '', this.metadata(req)); this.cookie(res, result.refreshToken, result.expiresAt); return { accessToken: result.accessToken }; }

@@ -10,6 +10,9 @@ import { MfaService } from './mfa.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationChannel } from '../notifications/dto/create-notification.dto';
 
+// Public placeholder hash to keep unavailable accounts on the same password-verification path.
+const unavailableAccountHash = '$argon2id$v=19$m=65536,t=3,p=4$ltto4GerG8zp0pjy5Lnjsw$wZjLXMT3xB4IbWWHG3Z9pksgwP1WxHULND6BxOI6M8E';
+
 interface UserRow { id: string; email: string; password_hash: string; role: Role; is_active: boolean; mfa_secret_ciphertext: string | null; mfa_enabled_at: Date | null; }
 interface SessionRow { id: string; user_id: string; family_id: string; email: string; role: Role; expires_at: Date; }
 
@@ -37,7 +40,8 @@ export class AuthService {
   private expiry() { return new Date(Date.now() + 2 * 60 * 60 * 1000); }
   async login(email: string, password: string, metadata: { ip?: string; userAgent?: string }, mfaCode?: string, audience?: 'MASTER' | 'ADMIN' | 'DEALER') {
     const user = (await this.db.query<UserRow>('SELECT id,email,password_hash,role,is_active,mfa_secret_ciphertext,mfa_enabled_at FROM users WHERE email=$1', [email.toLowerCase()])).rows[0];
-    if (!user || !user.is_active || !(await argon2.verify(user.password_hash, password))) throw new UnauthorizedException('Invalid credentials');
+    const passwordMatches = await argon2.verify(user?.is_active ? user.password_hash : unavailableAccountHash, password).catch(() => false);
+    if (!user || !user.is_active || !passwordMatches) throw new UnauthorizedException('Invalid credentials');
     if (audience) {
       const allowed = audience === 'MASTER' ? [Roles.SUPER_ADMIN] : audience === 'DEALER' ? [Roles.DEALER] : [Roles.ADMIN, Roles.FINANCE, Roles.WAREHOUSE];
       if (!(allowed as Role[]).includes(user.role)) throw new UnauthorizedException('Hesabınıza Uygun Giriş Bölümünü Seçin.');

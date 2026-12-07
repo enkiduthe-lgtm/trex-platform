@@ -20,6 +20,9 @@ export default {
       {key:'X-Frame-Options',value:'DENY'},
       {key:'Content-Security-Policy',value:policy+"; frame-ancestors 'none'"}
     ]},
+    {source:'/giris',headers:[
+      {key:'Content-Security-Policy',value:policy.replace("script-src 'self'", "script-src 'self' https://challenges.cloudflare.com")+"; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'"}
+    ]},
     ...['/siparisler/:id','/bayi-portal'].map(source=>({source,headers:[
       {key:'Content-Security-Policy',value:policy+"; frame-src 'self' https://www.paytr.com; frame-ancestors 'none'"}
     ]})),

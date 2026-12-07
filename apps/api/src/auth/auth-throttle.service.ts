@@ -39,8 +39,9 @@ export class AuthThrottleService implements OnModuleDestroy {
     }
   }
 
-  async login(ip: string, email: string) {
+  async login(ip: string, email: string, verifyChallenge?: () => Promise<void>) {
     await this.consume('login-ip', ip || 'unknown', 10, 15 * 60_000);
+    await verifyChallenge?.();
     await this.consume('login-email', email.trim().toLowerCase(), 5, 15 * 60_000);
   }
 
