@@ -16,10 +16,19 @@ interface SessionRow { id: string; user_id: string; family_id: string; email: st
 @Injectable()
 export class AuthService {
   async profile(id:string){
-    return (await this.db.query('SELECT panel_avatar AS avatar,panel_display_name AS name,email FROM users WHERE id=$1',[id])).rows[0];
+    return (await this.db.query('SELECT panel_avatar AS avatar,panel_display_name AS name,email,role,is_active,created_at,mfa_enabled_at IS NOT NULL AS mfa_enabled,panel_photo_jpeg AS photo FROM users WHERE id=$1',[id])).rows[0];
   }
-  async saveProfile(id:string,avatar:number,name:string){
-    await this.db.query("UPDATE users SET panel_avatar=$2,panel_display_name=NULLIF(trim($3),'') WHERE id=$1",[id,avatar,name]);
+  async saveProfile(id:string,avatar:number,name:string,photo?:string|null){
+    if (photo !== undefined && photo !== null) {
+      if (photo.length>95000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(photo)) throw new BadRequestException('Profil fotoğrafı geçersiz.');
+      const jpg=Buffer.from(photo,'base64');
+      if (jpg.length<4 || jpg[0]!==255 || jpg[1]!==216 || jpg.at(-2)!==255 || jpg.at(-1)!==217 || jpg.toString('base64')!==photo) {
+        throw new BadRequestException('Geçerli bir JPEG profil fotoğrafı yükleyin.');
+      }
+    }
+    await this.db.query(`UPDATE users SET panel_avatar=$2,panel_display_name=NULLIF(trim($3),''),
+      panel_photo_jpeg=CASE WHEN $4::boolean THEN $5 ELSE panel_photo_jpeg END WHERE id=$1`,
+      [id,avatar,name,photo!==undefined,photo??null]);
     return this.profile(id);
   }
   constructor(private readonly db: DatabaseService, private readonly jwt: JwtService, private readonly mfa: MfaService, @Optional() private readonly notifications?: NotificationsService) {}

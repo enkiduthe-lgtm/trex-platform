@@ -15,7 +15,7 @@ const menus: Menu[] = [
   { label: "STOK", href: "/stok", icon: "stock", groups: [{ title: "Stok Yönetimi", entries: [{ label: "Stok Ve Envanter", href: "/stok" }, { label: "Kargo İşlemleri", href: "/kargo" }] }] },
   { label: "SİPARİŞLER", href: "/siparisler", icon: "orders", groups: [{ title: "Sipariş Durumları", entries: [{ label: "Tüm Siparişler", href: "/siparisler" }, { label: "Onay Bekleyenler", href: "/siparisler?durum=PENDING_PAYMENT" }, { label: "Onaylananlar", href: "/siparisler?durum=PAID" }, { label: "Hazırlananlar", href: "/siparisler?durum=PROCESSING" }, { label: "Kargo Kaydı Hazır", href: "/siparisler?durum=REGISTERED" }, { label: "Kargolananlar", href: "/siparisler?durum=SHIPPED" }, { label: "Teslim Edilenler", href: "/siparisler?durum=DELIVERED" }, { label: "Kargo İadeleri", href: "/siparisler?durum=CARRIER_RETURN" }, { label: "İade Edilenler", href: "/siparisler?durum=REFUNDED" }, { label: "İade Talepleri", href: "/iadeler" }, { label: "İptal Edilenler", href: "/siparisler?durum=CANCELLED" }] }, { title: "Operasyon", entries: [{ label: "Hızlı Satış", href: "/siparisler/yeni" }, { label: "Bekleyen Havale Eşleştirme", href: "/siparisler/havaleler" }] }] },
   { label: "ÜRÜNLER", href: "/urunler", icon: "products", groups: [{ title: "Ürün Yönetimi", entries: [{ label: "Ürünler", href: "/urunler" }] }, { title: "Ürün İşlemleri", entries: [{ label: "Toplu Ürün Güncelleme", href: "/urunler?islem=toplu" }, { label: "İçe / Dışa Aktarma", href: "/urunler?islem=aktar" }] }] },
-  { label: "PAZARYERİ", href: "/pazaryeri", icon: "marketplace", groups: [{ title: "Kanallar", entries: [{ label: "Mağazalar", href: "/pazaryeri" }] }, { title: "Senkronizasyon", entries: [{ label: "Ürün eşleştirmeleri", href: "/pazaryeri/eslestirmeler" }, { label: "Ürün gönderimleri", href: "/pazaryeri/gonderimler" }, { label: "Fiyat rekabeti analizi", href: "/pazaryeri/fiyat-rekabeti" }] }] },
+  { label: "PAZARYERİ", href: "/pazaryeri", icon: "marketplace", groups: [{ title: "Kanallar", entries: [{ label: "Mağazalar", href: "/pazaryeri" }] }, { title: "Senkronizasyon", entries: [{ label: "Sipariş aktarımı", href: "/pazaryeri/siparis-aktarimi" }, { label: "Ürün eşleştirmeleri", href: "/pazaryeri/eslestirmeler" }, { label: "n11 Stok ve Fiyat", href: "/pazaryeri/gonderimler" }, { label: "Fiyat rekabeti analizi", href: "/pazaryeri/fiyat-rekabeti" }] }] },
   { label: "KAMPANYALAR", href: "/kampanyalar", icon: "campaigns", groups: [{ title: "Fiyatlandırma", entries: [{ label: "Kampanya yönetimi", href: "/kampanyalar" }, { label: "Hediye çekleri", href: "/kampanyalar?tab=coupons" }, { label: "Hızlı indirimler", href: "/kampanyalar?tab=discounts" }] }] },
   { label: "BAYİLER", href: "/bayiler", icon: "customers", groups: [{ title: "Bayi Yönetimi", entries: [{ label: "Bayiler", href: "/bayiler" }, { label: "Bayi Başvuruları", href: "/bayiler?sekme=basvurular" }, { label: "Bayi Seviyeleri Ve Fiyatlar", href: "/bayiler?sekme=bayiler#seviyeler" }, { label: "Bayi Satış Raporu", href: "/bayiler/satis-raporu" }] }] },
   { label: "MÜŞTERİLER", href: "/musteriler", icon: "customers", groups: [{ title: "Müşteri Yönetimi", entries: [{ label: "Müşteriler", href: "/musteriler" }, { label: "Cari Ve Bakiye", href: "/cari" }] }, { title: "İletişim", entries: [{ label: "Müşteri Talepleri", href: "/destek" }, { label: "Müşteri Grupları", href: "/musteriler?tab=gruplar" }] }] },
@@ -78,13 +78,14 @@ function NavigationMenu({menu,current,open,onOpen,onClose,supportCount,supportCo
   onKeyDown={event=>{
     if(event.key==='Escape'&&open){event.preventDefault();event.currentTarget.querySelector('button')?.focus();onClose();}
   }}>
-  <Link href={menu.href}><i><NavIcon name={menu.icon}/></i>{menu.label}{menu.label==='MÜŞTERİLER'&&<SupportBadge count={supportCount} error={supportCountError}/>}</Link>
+  <Link href={menu.href} aria-current={current?"location":undefined}><i><NavIcon name={menu.icon}/></i>{menu.label}{menu.label==='MÜŞTERİLER'&&<SupportBadge count={supportCount} error={supportCountError}/>}</Link>
   <button type="button" className="nav-menu-toggle" aria-label={`${menu.label} alt menüsü`} aria-expanded={open} aria-controls={popupId}
     onClick={()=>{if(open){cancelClose();onClose();}else show();}}
     onKeyDown={event=>{if(event.key==='ArrowDown'){event.preventDefault();show();requestAnimationFrame(()=>host.current?.querySelector<HTMLAnchorElement>('.nav-dropdown a')?.focus());}}}><span className="trex-chevron" aria-hidden="true"/></button>
   <div id={popupId} className="nav-dropdown" style={{position:'fixed',left:position.left,top:position.top,right:'auto',width:position.width,maxHeight:position.maxHeight,transform:position.above?'translateY(-100%)':'none',gridTemplateColumns:menu.groups.length>1?'repeat(2,minmax(0,1fr))':'1fr'}}>{menu.groups.map(group=><section key={group.title}><h3>{group.title}</h3>{group.entries.map(entry=><Link href={entry.href} key={entry.label} onClick={onClose}>{entry.label}{entry.href.split(/[?#]/)[0]==='/destek'&&<SupportBadge count={supportCount} error={supportCountError}/>}</Link>)}</section>)}</div>
  </div>;
 }
+let nextMenuDestination: string | null = null;
 function AdminNavContent() {
  const [accessProfile,setAccessProfile]=useState<{configured:boolean;grants:string[]|null}|null|undefined>(undefined);
  const [accessAttempt,setAccessAttempt]=useState(0);
@@ -93,7 +94,21 @@ function AdminNavContent() {
  useEffect(()=>{let active=true;setAccessProfile(undefined);void api<{configured:boolean;grants:string[]|null}>('/admin/access/me').then(result=>{if(active)setAccessProfile(result);}).catch(()=>{if(active)setAccessProfile(null);});return()=>{active=false};},[accessAttempt]);
  const [openMenu,setOpenMenu]=useState<string|null>(null);
  const router=useRouter(); const pathname=usePathname(); const searchParams=useSearchParams(); const [busy,setBusy]=useState(false); const [error,setError]=useState(""); const [panelSearch,setPanelSearch]=useState(""); const [role,setRole]=useState(""); const [managerMenu,setManagerMenu]=useState<Record<string,boolean>>({}); const lock=useRef(false);
- useEffect(()=>{setOpenMenu(null);},[pathname,searchParams]);
+ useEffect(()=>{
+  setOpenMenu(null);
+  const destination=nextMenuDestination;
+  if(!destination||destination!==window.location.pathname+window.location.search)return;
+  nextMenuDestination=null;
+  const frame=requestAnimationFrame(()=>{
+   const heading=document.querySelector<HTMLElement>('main h1');
+   if(heading){
+    heading.tabIndex=-1;
+    heading.focus({preventScroll:true});
+   }
+   window.scrollTo({top:0});
+  });
+  return ()=>cancelAnimationFrame(frame);
+ },[pathname,searchParams]);
  useEffect(()=>{let active=true;setManagerMenuReady(false);api<{user:{role:string}}>("/auth/me").then(async result=>{if(!active)return;setRole(result.user.role);if(result.user.role==="ADMIN"){try{const menu=await api<Record<string,boolean>>("/admin/settings/manager-menu");if(active)setManagerMenu(menu);}catch{if(active)setManagerMenu({});}finally{if(active)setManagerMenuReady(true);}}else setManagerMenuReady(true);}).catch(()=>{if(active){setRole("");setManagerMenuReady(true);}});return()=>{active=false};},[]);
  useEffect(()=>{
   if(!role || role==='ADMIN' && accessProfile===undefined)return;
@@ -137,8 +152,13 @@ function AdminNavContent() {
  },[canViewSupport]);
  const showNotifications=role==='SUPER_ADMIN'||role==='ADMIN'&&accessProfile!=null&&(!accessProfile.configured||!!accessProfile.grants?.includes('NOTIFICATIONS.VIEW'));
  const searchEntries=useMemo(()=>[{label:"Ana sayfa",href:"/panel"},...visibleMenus.flatMap(m=>[{label:m.label,href:m.href},...m.groups.flatMap(g=>g.entries)])],[visibleMenus]);
- function submit(e:FormEvent){e.preventDefault(); const q=panelSearch.trim().toLocaleLowerCase("tr-TR"); const match=searchEntries.find(x=>x.label.toLocaleLowerCase("tr-TR").includes(q)); if(!q)return; if(!match){setError("Panel aramasında eşleşen bir bölüm bulunamadı.");return;} setError("");setPanelSearch("");router.push(match.href);}
+ function submit(e:FormEvent){e.preventDefault(); const q=panelSearch.trim().toLocaleLowerCase("tr-TR"); const match=searchEntries.find(x=>x.label.toLocaleLowerCase("tr-TR").includes(q)); if(!q)return; if(!match){setError("Panel aramasında eşleşen bir bölüm bulunamadı.");return;} setError("");setPanelSearch("");nextMenuDestination=match.href.split("#")[0];router.push(match.href);}
  async function signOut(){if(lock.current)return;lock.current=true;setBusy(true);try{await logout();router.replace("/giris");router.refresh();}catch{setError("Çıkış tamamlanamadı. Bağlantınızı kontrol edip tekrar deneyin.");}finally{lock.current=false;setBusy(false);}}
- return <header className="admin-header"><div className="header-main"><Link className="header-brand" href="/panel"><img src="/brand/trex-tea-logo.png" alt="TREX Tea"/><span>YÖNETİM PANELİ</span></Link><form className="panel-search" onSubmit={submit}><input aria-label="Panelde ara" value={panelSearch} onChange={e=>setPanelSearch(e.target.value)} placeholder="Panelde ara"/><button type="submit" aria-label="Panelde ara"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg></button></form><div className="header-links"><AccountProfile role={role==="SUPER_ADMIN"?"Müdür":"Yönetici"}/>{showNotifications&&<Link href="/bildirimler">● Bildirimler</Link>}<button disabled={busy} onClick={()=>void signOut()}>{busy?"Çıkış yapılıyor…":"Çıkış"}</button></div></div>{error&&<p role="alert">{error}</p>}{role==="ADMIN"&&accessProfile===undefined&&<p role="status">Menü yetkileri kontrol ediliyor…</p>}{role==="ADMIN"&&accessProfile===null&&<div className="notice" role="alert"><p>Menü yetkileri doğrulanamadı. Yetkisiz bölümler gösterilmiyor; bağlantıyı yeniden kontrol edin.</p><button type="button" onClick={()=>{setAccessProfile(undefined);setAccessAttempt(value=>value+1);}}>Yetkileri Yeniden Kontrol Et</button></div>}<nav className="header-nav" aria-label="Yönetim menüsü"><Link className={pathname==="/panel"?"active":""} href="/panel"><i><NavIcon name="home"/></i> ANA SAYFA</Link>{visibleMenus.map(menu=><NavigationMenu key={menu.label} menu={menu} current={active(pathname,menu)} open={openMenu===menu.label} onOpen={()=>setOpenMenu(menu.label)} onClose={()=>setOpenMenu(value=>value===menu.label?null:value)} supportCount={supportCount} supportCountError={supportCountError}/>)}</nav></header>;
+ return <header className="admin-header"><div className="header-main"><Link className="header-brand" href="/panel"><img src="/brand/trex-tea-logo.png" alt="TREX Tea"/><span>YÖNETİM PANELİ</span></Link><form className="panel-search" onSubmit={submit}><input aria-label="Panelde ara" value={panelSearch} onChange={e=>setPanelSearch(e.target.value)} placeholder="Panelde ara"/><button type="submit" aria-label="Panelde ara"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg></button></form><div className="header-links"><AccountProfile role={role==="SUPER_ADMIN"?"Müdür":"Yönetici"}/>{showNotifications&&<Link href="/bildirimler">● Bildirimler</Link>}<button disabled={busy} onClick={()=>void signOut()}>{busy?"Çıkış yapılıyor…":"Çıkış"}</button></div></div>{error&&<p role="alert">{error}</p>}{role==="ADMIN"&&accessProfile===undefined&&<p role="status">Menü yetkileri kontrol ediliyor…</p>}{role==="ADMIN"&&accessProfile===null&&<div className="notice" role="alert"><p>Menü yetkileri doğrulanamadı. Yetkisiz bölümler gösterilmiyor; bağlantıyı yeniden kontrol edin.</p><button type="button" onClick={()=>{setAccessProfile(undefined);setAccessAttempt(value=>value+1);}}>Yetkileri Yeniden Kontrol Et</button></div>}<nav className="header-nav" aria-label="Yönetim menüsü" onClick={event=>{
+  if(event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+  const link=(event.target as Element).closest<HTMLAnchorElement>('a');
+  if(!link||link.target==='_blank'||link.origin!==window.location.origin)return;
+  nextMenuDestination=link.hash?null:link.pathname+link.search;
+ }}><Link className={pathname==="/panel"?"active":""} aria-current={pathname==="/panel"?"page":undefined} href="/panel"><i><NavIcon name="home"/></i> ANA SAYFA</Link>{visibleMenus.map(menu=><NavigationMenu key={menu.label} menu={menu} current={active(pathname,menu)} open={openMenu===menu.label} onOpen={()=>setOpenMenu(menu.label)} onClose={()=>setOpenMenu(value=>value===menu.label?null:value)} supportCount={supportCount} supportCountError={supportCountError}/>)}</nav></header>;
 }
 export function AdminNav(){return <Suspense fallback={<header className="admin-header" aria-label="Yönetim menüsü"/>}><AdminNavContent/></Suspense>;}

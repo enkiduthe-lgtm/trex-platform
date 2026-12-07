@@ -56,3 +56,15 @@
 .page .table :is(th,td){border-bottom:1px solid #d4dcd6}
 
 .header{background:linear-gradient(110deg,#edf3ef,#e1efe4);border-color:#b9cbbc}.page .tabs button:not([aria-pressed=true]){background:#eaf4ed;border-color:#c3d9ca;color:#35513e}
+
+.tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));overflow:visible;}
+.page .tabs button{min-width:0;white-space:normal;}
+
+.page .whatsappConsent{display:flex;align-items:center;gap:8px;margin:12px 0}.page .whatsappConsent input{width:auto}
+
+.dealerProfile{align-items:flex-start;background:#edf7ef;border:1px solid #c7dece;border-radius:14px;padding:18px;}
+.dealerProfile .dealerIdentity{min-width:0;flex:1 1 260px;}
+.dealerProfile .dealerIdentity table{width:100%;max-width:620px;margin:10px 0;border-collapse:collapse;background:white;overflow-wrap:anywhere;}
+.dealerProfile .dealerIdentity th,.dealerProfile .dealerIdentity td{text-align:left;padding:7px 10px;border-bottom:1px solid #d5e6da;}
+.dealerProfile .dealerIdentity th{width:32%;color:#355949;}
+.page .whatsappConsent{flex-direction:row;}

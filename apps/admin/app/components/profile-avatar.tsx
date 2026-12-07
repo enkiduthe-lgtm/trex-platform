@@ -27,11 +27,14 @@ export function ProfileAvatar({index,size=34}:{index:number;size?:number}){
  const i=portraits[index]?index:0;
  const [,bg,skin,hair,shirt]=portraits[i];
  return <svg aria-hidden="true" viewBox="0 0 64 64" width={size} height={size} style={{flexShrink:0,borderRadius:'50%'}}>
- <rect width="64" height="64" fill={bg}/><circle cx="52" cy="11" r="17" fill="#fff" opacity=".26"/>
+ <rect width="64" height="64" fill={bg}/>
+ <circle cx="32" cy="32" r="28" fill="#fff" opacity=".24"/>
+ <circle cx="32" cy="32" r="29" stroke="#fff" strokeWidth="1.5" fill="none" opacity=".72"/>
+ <path d={i%2===0?'M2 16C11 23 19 14 19 3':'M59 15C51 17 47 10 50 3'} stroke="#fff" strokeWidth="2" fill="none" opacity=".7"/>
  <path d="M4 66q2-18 20-20h16q18 2 20 20" fill={shirt}/><path d="M26 40v6l6 6 6-6v-7" fill={skin}/>
- <ellipse cx="32" cy="29" rx="13" ry="16" fill={skin}/><path d={styles[i]} fill={hair}/>
+ <ellipse cx="32" cy="29" rx="13" ry="16" fill={skin}/><path d="M22 32q2-2 5 0m10 0q2-2 5 0" stroke="#7e4841" strokeWidth="2" opacity=".25" fill="none" strokeLinecap="round"/><path d={styles[i]} fill={hair}/>
  <path d="M25 29h1m11 0h1" stroke="#34282b" strokeWidth="2.3" strokeLinecap="round"/>
  <path d="M29 37q3 2 6 0" fill="none" stroke="#80514b" strokeWidth="1.5" strokeLinecap="round"/>
  {(i===1||i===6||i===8)&&<g stroke="#414c45" strokeWidth="1.5" fill="none"><rect x="21" y="25.5" width="9" height="7" rx="3"/><rect x="34" y="25.5" width="9" height="7" rx="3"/><path d="M30 28h4"/></g>}
- <path d="m24 46 8 6-5 5-6-10m19-1-8 6 5 5 6-10" fill="#fff" opacity=".5"/></svg>
+ <path d="m24 46 8 6-5 5-6-10m19-1-8 6 5 5 6-10" fill="#fff" opacity=".5"/><path d="M32 53v10" stroke="#273e35" opacity=".3"/><circle cx="40" cy="58" r="2" fill={bg} opacity=".88"/></svg>
 }

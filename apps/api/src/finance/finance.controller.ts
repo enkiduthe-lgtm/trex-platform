@@ -33,12 +33,12 @@ export class FinanceController {
   @Get('transactions') transactions(@Req() req:UserRequest) { return this.finance.listTransactions(req.user); }
   @Get('reconciliation') reconciliation(@Req() req:UserRequest,@Query('dateFrom') dateFrom?:string,@Query('dateTo') dateTo?:string) { return this.finance.reconciliation(dateFrom,dateTo,req.user); }
 
-  // Yönetici yalnızca bekleyen havaleyi görüp siparişle eşleştirebilir.
+  // Yöneticiler gelen havaleleri görüntüleyebilir. İşlemler Müdür hesabında yapılır.
   @Get('pending-collections') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
   pendingCollections() { return this.finance.pendingCollections(); }
-  @Patch('collections/:id') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
+  @Patch('collections/:id')
   updatePendingCollection(@Param('id') id:string,@Body() dto:UpdatePendingCollectionDto,@Req() req:UserRequest) { return this.finance.updatePendingCollection(id,dto,req.user); }
-  @Post('collections/:id/approve') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
+  @Post('collections/:id/approve')
   approve(@Param('id') id: string, @Body() dto: ApproveCollectionDto, @Req() req: UserRequest) { return this.finance.approveCollection(id, dto, req.user); }
 
   @Get('marketplace-settlements') marketplaceSettlements() { return this.finance.listMarketplaceSettlements(); }

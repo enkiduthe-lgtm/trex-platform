@@ -13,7 +13,7 @@ import { matchesCustomer } from '../../lib/customer-search';
 import { clearPendingOrderIntent, restorePendingOrderIntent, storePendingOrderIntent, type PendingOrderIntent } from '../../lib/pending-order-intent';
 
 const money = (value:number,currency='TRY') => value.toLocaleString('tr-TR',{style:'currency',currency});
-const emptyOrderForm={salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:''};
+const emptyOrderForm={salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:'',whatsappOrderUpdates:false};
 export default function NewOrder() {
   const router = useRouter();
   const { permissions, checking: accessLoading, error: accessError, accessRef, refresh:refreshAccess } = useOrderPermissions();
@@ -79,7 +79,7 @@ export default function NewOrder() {
       setRecentCustomerId(customer.id);
       try { window.localStorage.setItem('trex_recent_order_customer', customer.id); } catch { /* Seçim depolama olmadan da siparişe uygulanır. */ }
     }
-    setForm(current => ({ ...current,...customerDeliveryFields(current,id),customerId:id,recipientName:customer ? `${customer.first_name} ${customer.last_name}` : '',contactEmail:customer?.email ?? '',phone:customer?.phone ?? '' }));
+    setForm(current => ({ ...current,...customerDeliveryFields(current,id),customerId:id,recipientName:customer ? `${customer.first_name} ${customer.last_name}` : '',contactEmail:customer?.email ?? '',phone:customer?.phone ?? '',whatsappOrderUpdates:false }));
   }
   async function submit(event:FormEvent) {
     event.preventDefault();
@@ -136,12 +136,12 @@ export default function NewOrder() {
         <label>Depo<select required value={form.warehouseId} onChange={event=>setForm({...form,warehouseId:event.target.value})}><option value="">Depo seçin</option>{options.warehouses.map(warehouse=><option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}</select></label>
         <label>Alıcı adı<input required maxLength={160} value={form.recipientName} onChange={event=>setForm({...form,recipientName:event.target.value})}/></label>
         <label>E-posta<input required type="email" maxLength={254} value={form.contactEmail} onChange={event=>setForm({...form,contactEmail:event.target.value})}/></label>
-        <label>Telefon<input required type="tel" maxLength={40} value={form.phone} onChange={event=>setForm({...form,phone:event.target.value})}/></label>
+        <label>Telefon<input required type="tel" maxLength={40} value={form.phone} onChange={event=>setForm({...form,phone:event.target.value,whatsappOrderUpdates:false})}/></label>
         <label>İl<input required maxLength={100} value={form.city} onChange={event=>setForm({...form,city:event.target.value})}/></label>
         <label>İlçe<input required maxLength={100} value={form.district} onChange={event=>setForm({...form,district:event.target.value})}/></label>
         <label>Posta kodu<input maxLength={20} value={form.postalCode} onChange={event=>setForm({...form,postalCode:event.target.value})}/></label>
         <label className={styles.fullWidth}>Teslimat adresi<textarea required maxLength={500} value={form.addressLine} onChange={event=>setForm({...form,addressLine:event.target.value})}/></label>
-      </div></fieldset>
+      </div><label style={{display:'flex',alignItems:'center',gap:8}}><input style={{width:'auto'}} type="checkbox" checked={form.whatsappOrderUpdates} onChange={event=>setForm({...form,whatsappOrderUpdates:event.target.checked})}/> Müşteri bu numaraya WhatsApp sipariş bildirimleri gönderilmesini onayladı.</label></fieldset>
       {unavailable&&<p role="alert">Önce aktif bir depo ve TL fiyatı olan aktif ürün ekleyin.</p>}
       <fieldset disabled={accessLoading||!recoveryReady||!permissions.create||busy||unavailable||!!receipt||uncertain||expiredRecoveryHold}><legend>Ürünler</legend>
         {items.map((item,index)=>{const product=options.products.find(value=>value.id===item.productId);return <div key={index} className={styles.itemRow}>

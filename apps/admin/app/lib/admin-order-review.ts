@@ -6,7 +6,7 @@ export type AdminOrderOptions={
   warehouses:{id:string;name:string}[];
   customers:{id:string;email:string;first_name:string;last_name:string;phone:string|null}[];
 };
-export type AdminOrderForm=DealerDelivery&{salesChannel:string;customerId:string;warehouseId:string;paymentMethod:string;currency:string;priceChangeReason:string};
+export type AdminOrderForm=DealerDelivery&{whatsappOrderUpdates?:boolean;salesChannel:string;customerId:string;warehouseId:string;paymentMethod:string;currency:string;priceChangeReason:string};
 export type AdminOrderLine={productId:string;quantity:number;unitAmount:string};
 const channels=['RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','DEALER_PORTAL','MARKETPLACE'];
 export function verifyAdminOrderOptions(value:unknown):AdminOrderOptions{

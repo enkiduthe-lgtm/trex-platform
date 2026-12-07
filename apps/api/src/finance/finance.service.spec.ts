@@ -141,3 +141,21 @@ describe('FinanceService marketplace settlements', () => {
     expect(query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO picking_sessions'))).toBe(true);
   });
 });
+
+describe('manager collection access',()=>{
+  it('rejects collection writes before going to the database',async()=>{
+    const query=jest.fn(),transaction=jest.fn();
+    const service=new FinanceService({query,transaction} as never);
+    const manager={id:'manager',role:'ADMIN'} as never;
+    await Promise.all([
+      expect(service.createMarketplaceSettlement({} as never,manager)).rejects.toMatchObject({status:403}),
+      expect(service.createCarrierSettlement({} as never,manager)).rejects.toMatchObject({status:403}),
+      expect(service.markCarrierSettlementPaid('shipment',manager)).rejects.toMatchObject({status:403}),
+      expect(service.updatePendingCollection('bank',{} as never,manager)).rejects.toMatchObject({status:403}),
+      expect(service.approveCollection('bank',{} as never,manager)).rejects.toMatchObject({status:403}),
+      expect(service.createTransaction({kind:'COLLECTION'} as never,manager)).rejects.toMatchObject({status:403}),
+    ]);
+    expect(query).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+  });
+});

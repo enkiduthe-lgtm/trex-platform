@@ -1,6 +1,7 @@
 'use client';
 
 import {AccountProfile} from '../components/account-profile';
+import {OnlinePayment} from '../components/online-payment';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { MetricChart } from '../components/metric-chart';
 import { monthlySeries } from '../lib/chart-data';
@@ -28,7 +29,7 @@ type Summary = { company_name: string; code: string; level_name?:string|null; ha
 type Product = PortalProduct;
 type Options = { exchangeRate?:number; products: Product[]; warehouses: { id: string; name: string }[] };
 type Order = DealerOrderHistory & { id: string; can_cancel?: boolean; fulfillment_hold?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
-type CreatedOrder = Pick<Order,'id'|'order_number'|'status'|'total_amount'|'currency'> & {replayed?:boolean};
+type CreatedOrder = Pick<Order,'id'|'order_number'|'status'|'total_amount'|'currency'> & {replayed?:boolean; openPayment?:boolean};
 type OrderDetail = DealerOrderDetail;
 type Ledger = { id: string; direction: string; amount: string; currency: string; description: string; reference_type: string; created_at: string };
 type Shipment = { id: string; order_id?:string; order_number: string; provider: string; tracking_number: string | null; status: string; created_at:string; tracking_checked_at:string|null;tracking_error?:string|null };
@@ -79,6 +80,7 @@ export default function DealerPortal() {
   const [ledger, setLedger] = useState<Ledger[]>([]);
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [form, setForm] = useState(initial);
+  const [whatsappOrderUpdates,setWhatsappOrderUpdates] = useState(false);
   const [deliveryErrors,setDeliveryErrors]=useState<DealerDeliveryErrors>({});
   const [feeError,setFeeError]=useState('');
   const [items, setItems] = useState<Item[]>([]);
@@ -138,6 +140,7 @@ export default function DealerPortal() {
     return base === null || base === undefined ? [] : [{currency:row.currency,amount:lineTotal(row)},{currency:row.currency,amount:'-'+multiplyMoney(base,row.packSize?row.quantity/row.packSize:row.quantity)}];
   })), [items, options.products]);
   const change = (key: keyof typeof initial, value: string | number) => {
+    if (key==='phone')setWhatsappOrderUpdates(false);
     setForm(current => ({ ...current, [key]: value }));
     if(key in deliveryFieldRules)setDeliveryErrors(current=>({...current,[key]:undefined}));
   };
@@ -270,7 +273,7 @@ export default function DealerPortal() {
   function confirmOrderDelivery() {
     if(!deliveryCandidate||!ready||actionLock.current||unconfirmedOrder)return;
     setForm(current=>({...current,...deliveryCandidate.delivery}));
-    setDeliveryErrors({});setDeliveryCandidate(null);setCreatedOrder(null);
+    setDeliveryErrors({});setDeliveryCandidate(null);setCreatedOrder(null);setWhatsappOrderUpdates(false);
     setTab('Yeni Sipariş');setMessage('Alıcı bilgileri yeni siparişe alındı. Adres ve e-postayı kontrol ederek siparişinizi tamamlayın.');
     requestAnimationFrame(()=>document.getElementById('bayi-recipientName')?.focus());
   }
@@ -431,11 +434,25 @@ export default function DealerPortal() {
   }
   async function finishCreatedOrder(result:CreatedOrder,viewTicket:number,currency:string,paymentMethod:string) {
     if(!portalAlive.current)return;
-    if(pendingOrder.current)clearPendingOrderIntent(pendingOrder.current.key,pendingOrder.current.subject,pendingOrder.current.endpoint);pendingOrder.current=null;setUnconfirmedOrder(false);setCreatedOrder(result);
+    if(pendingOrder.current)clearPendingOrderIntent(pendingOrder.current.key,pendingOrder.current.subject,pendingOrder.current.endpoint);pendingOrder.current=null;setUnconfirmedOrder(false);
+    const viewIsCurrent=orderViewGate.current.isCurrent(viewTicket);
+    const needsPayment=paymentMethod==='PAYTR'&&result.status==='PENDING_PAYMENT';
+    setOrderDetail(null);
+    setCreatedOrder({...result,openPayment:needsPayment?viewIsCurrent:undefined});
     setDeliveryErrors({});setFeeError('');setEditingItemId(null);setItems([]);
-    setForm({...initial,currency,paymentMethod,contactEmail:email});setCodServiceFee('75');
-    if(orderViewGate.current.isCurrent(viewTicket))setTab('Siparişlerim');
+    setForm({...initial,currency,paymentMethod,contactEmail:email});setCodServiceFee('75');setWhatsappOrderUpdates(false);
+    if(viewIsCurrent)setTab('Siparişlerim');
     await refreshAfterAction(`${result.order_number} Numaralı Sipariş ${result.replayed?'Kaydı Doğrulandı':'Oluşturuldu'}.`);
+  }
+  async function refreshCreatedPayment(orderId:string) {
+    try {
+      const current=await api<OrderDetail>(`/dealer-portal/orders/${orderId}`);
+      if(!portalAlive.current||current.id!==orderId)return;
+      setCreatedOrder(previous=>previous?.id===orderId ? {...previous,status:current.status,openPayment:false} : previous);
+      if(current.payment_status==='SUCCEEDED')await refreshAfterAction(`${current.order_number} numaralı siparişin ödemesi doğrulandı.`);
+    }catch(error){
+      if(portalAlive.current)setMessage(error instanceof Error?error.message:'Ödeme durumu alınamadı. Sipariş detayından yeniden kontrol edin.');
+    }
   }
   async function retryUnconfirmedOrder() {
     const pending=pendingOrder.current;
@@ -497,7 +514,7 @@ export default function DealerPortal() {
       const {productId:_selection,quantity:_count,...rawDelivery}=form;
       const delivery=normalizeDealerDelivery(rawDelivery);
       const viewTicket=orderViewGate.current.begin();
-      const body = JSON.stringify({ ...delivery,codServiceFee:form.paymentMethod.startsWith('COD_')?Number(codServiceFee):undefined, warehouseId: options.warehouses[0].id, currency: items[0].currency, items: items.map(({ productId, quantity, unitAmount,packSize,packAmount }) => ({ productId, quantity,packSize,packAmount:packSize?Number(packAmount):undefined, unitAmount:packSize?undefined:Number(unitAmount) })), priceChangeReason: 'Bayi Portalı Fiyatı' });
+      const body = JSON.stringify({ ...delivery,whatsappOrderUpdates:whatsappOrderUpdates||undefined,codServiceFee:form.paymentMethod.startsWith('COD_')?Number(codServiceFee):undefined, warehouseId: options.warehouses[0].id, currency: items[0].currency, items: items.map(({ productId, quantity, unitAmount,packSize,packAmount }) => ({ productId, quantity,packSize,packAmount:packSize?Number(packAmount):undefined, unitAmount:packSize?undefined:Number(unitAmount) })), priceChangeReason: 'Bayi Portalı Fiyatı' });
       if (pendingOrder.current?.payload !== body) {
         const subject=getTokenSubject();
         if(!subject)return setMessage('Hesap doğrulanamadı. Yeniden giriş yapıp siparişi tekrar deneyin.');
@@ -517,7 +534,7 @@ export default function DealerPortal() {
     if(portalAlive.current&&epoch===portalEpoch.current)window.location.assign('/giris');
   }
   return <main className={styles.page}>
-    <header className={styles.header}><AccountProfile role="Bayi"/><div><p>Bayi Paneli</p><h1>{summary?.company_name || 'Bayi Paneli'}</h1><table aria-label="Bayi profili"><tbody>{summary&&<tr><th>Satış rozeti</th><td>{Number(summary.delivered_count)>=50&&Number(summary.delivered_try)>=100000?"Altın":Number(summary.delivered_count)>=10&&Number(summary.delivered_try)>=20000?"Gümüş":"Bronz"} · {summary.delivered_count} teslim edilen sipariş · {Number(summary.delivered_try).toLocaleString("tr-TR")} TL net ciro</td></tr>}<tr><th>Bayi kodu</th><td>{summary?.code}</td></tr><tr><th>E-posta</th><td>{email}</td></tr></tbody></table>{summary?.level_name&&<span className={styles.levelBadge}><span aria-hidden="true">★</span> {summary.level_name}</span>}</div><div className={styles.actions}><button type="button" className="secondary" disabled={busy||accountLoading} onClick={() => void action(load)}>Bilgileri Yenile</button><button type="button" className="secondary" onClick={() => void action(signOut)}>Güvenli Çıkış</button></div></header>
+    <header className={`${styles.header} ${styles.dealerProfile}`}><AccountProfile role="Bayi"/><div className={styles.dealerIdentity}><p>Bayi Paneli</p><h1>{summary?.company_name || 'Bayi Paneli'}</h1><table aria-label="Bayi profili"><tbody>{summary&&<tr><th>Satış rozeti</th><td>{Number(summary.delivered_count)>=50&&Number(summary.delivered_try)>=100000?"Altın":Number(summary.delivered_count)>=10&&Number(summary.delivered_try)>=20000?"Gümüş":"Bronz"} · {summary.delivered_count} teslim edilen sipariş · {Number(summary.delivered_try).toLocaleString("tr-TR")} TL net ciro</td></tr>}<tr><th>Bayi kodu</th><td>{summary?.code}</td></tr><tr><th>E-posta</th><td>{email}</td></tr></tbody></table>{summary?.level_name&&<span className={styles.levelBadge}><span aria-hidden="true">★</span> {summary.level_name}</span>} {ready&&<button type="button" className="secondary" onClick={()=>{setTab('Ürünler');requestAnimationFrame(()=>document.getElementById('bayi-bolumleri')?.scrollIntoView({block:'start'}));}}>Alış fiyatlarım</button>}</div><div className={styles.actions}><button type="button" className="secondary" disabled={busy||accountLoading} onClick={() => void action(load)}>Bilgileri Yenile</button><button type="button" className="secondary" onClick={() => void action(signOut)}>Güvenli Çıkış</button></div></header>
     {message && <p role="status" className="notice">{message}</p>}
     {accountWarning && <p role="alert" className={styles.accountWarning}>{accountWarning}</p>}
     {expiredOrderRecovery&&<section className={styles.orderResult} role="alert" aria-label="Sipariş geçmişi kontrolü gerekiyor"><h2>Yeni siparişten önce geçmişi kontrol edin</h2><p>Önceki güvenli tekrar süresi dolmuş. Siparişlerim bölümünde aynı alıcı ve tutara ait bir kayıt oluşup oluşmadığını kontrol edin.</p><div className={styles.actions}><button type="button" className="secondary" disabled={!ready||busy} onClick={()=>setTab('Siparişlerim')}>Siparişlerimi Aç</button>{expiredOrderHistoryChecked?<strong>Geçmiş kontrolü onaylandı.</strong>:<button type="button" disabled={!ready||busy} onClick={acknowledgeExpiredOrderHistory}>Sipariş geçmişini kontrol ettim, devam et</button>}</div></section>}
@@ -534,6 +551,8 @@ export default function DealerPortal() {
     {createdOrder&&<section className={styles.orderResult} aria-label="Son oluşturulan sipariş">
   <div><h2>Siparişiniz kaydedildi</h2><p><strong>{createdOrder.order_number}</strong> · {money(createdOrder.total_amount,createdOrder.currency)} · {statuses[createdOrder.status]??createdOrder.status}</p></div>
   <div className={styles.actions}>
+    {createdOrder.openPayment!==undefined && createdOrder.status==='PENDING_PAYMENT' && orderDetail?.id!==createdOrder.id &&
+      <OnlinePayment key={createdOrder.id} orderId={createdOrder.id} dealer autoOpen={createdOrder.openPayment} onAutoOpen={()=>setCreatedOrder(previous=>previous?.id===createdOrder.id?{...previous,openPayment:false}:previous)} onRefresh={()=>void refreshCreatedPayment(createdOrder.id)}/>}
     <button type="button" disabled={busy||!ready} onClick={()=>void openOrder(createdOrder.id)}>Sipariş Detayını Aç</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>{setCreatedOrder(null);setTab('Yeni Sipariş');}}>Yeni Siparişe Geç</button>
     <button type="button" className="secondary" onClick={()=>setCreatedOrder(null)}>Bildirimi Kapat</button>
@@ -574,6 +593,7 @@ export default function DealerPortal() {
       onTrack={()=>openTracking(orderDetail.id)} onOpenCommissions={()=>{setTab('Primlerim');requestAnimationFrame(()=>document.getElementById('bayi-prim-ekrani')?.focus());}}/>}
     {tab === 'Yeni Sipariş' && !creationError && <section className={styles.box}><h2>Yeni Bayi Siparişi</h2>{!ready ? <p role="status">Sipariş Bilgileri Hazır Değil. Bilgileri Yenile Düğmesini Kullanın.</p> : !summary?.agreement_accepted_at ? <><p>Sipariş Vermek İçin Bayilik Sözleşmesini Kabul Edin. IBAN Bilgisi İsteğe Bağlıdır.</p><button disabled={busy} onClick={() => void action(async () => { await api('/dealer-portal/agreement/accept', { method: 'POST' }); await refreshAfterAction('Bayilik Sözleşmesi Kabul Edildi.'); })}>Sözleşmeyi Kabul Ediyorum</button></> : <form noValidate onSubmit={event => void create(event)}><fieldset disabled={busy||unconfirmedOrder||expiredOrderHold} className={styles.orderFields}>
       <div className={styles.grid}>{deliveryFieldNames.filter(key=>key!=='addressLine').map(key=><DeliveryField key={key} name={key} value={form[key]} error={deliveryErrors[key]} onChange={value=>change(key,value)}/>)}<label>Ödeme Yöntemi<select value={form.paymentMethod} disabled={busy} onChange={event => void changePayment(event.target.value,['TRANSFER','HAND_CASH'].includes(event.target.value)?form.currency:'TRY')}><option value="TRANSFER">Havale / EFT</option><option value="PAYTR">Online Öde (PayTR)</option><option value="COMMISSION">Kesinleşmiş Primimle Öde</option><option value="COD_CASH">Kapıda Nakit</option><option value="COD_CARD">Kapıda Kart</option><option value="HAND_CASH">Elden Tahsilat</option></select></label><label>Para Birimi<select disabled={busy||!['TRANSFER','HAND_CASH'].includes(form.paymentMethod)} value={form.currency} onChange={event=>void changePayment(form.paymentMethod,event.target.value)}><option value="TRY">TL</option><option value="EUR">Euro</option><option value="USD">Dolar</option></select></label>{form.currency!=='TRY'&&<p>Ortak Kur: 1 {form.currency} = {options.exchangeRate} TL · Sipariş Kaydında Güncel Kur Doğrulanır.</p>}{form.paymentMethod.startsWith('COD_')&&<label>Kapıda Ödeme Hizmet Bedeli (TL)<input id="bayi-cod-service-fee" type="number" min="0" max="9999999999.99" step="0.01" required aria-invalid={feeError?true:undefined} aria-describedby={feeError?'bayi-cod-fee-error':undefined} value={codServiceFee} onChange={e=>{setCodServiceFee(e.target.value);setFeeError('');}}/>{feeError&&<small id="bayi-cod-fee-error" className={styles.fieldError}>{feeError}</small>}</label>}{form.paymentMethod.startsWith('COD_')&&<div role="note" style={{gridColumn:'1 / -1',padding:16,border:'1px solid #cbd5e1',borderRadius:8,background:'#f8fafc',color:'#0f172a'}}><strong>Aras Kapıda Ödeme</strong><p>Tahsilat: {form.paymentMethod==='COD_CARD'?'Kredi Kartı':'Nakit'} · Kargo Ücreti: Gönderici Ödemeli</p><p>Ürünler Ve Hizmet Bedeli Müşteriden Birlikte Tahsil Edilir.</p></div>}<div className={styles.full}><DeliveryField name="addressLine" value={form.addressLine} error={deliveryErrors.addressLine} onChange={value=>change('addressLine',value)}/></div></div>
+      <label className={styles.whatsappConsent}><input type="checkbox" checked={whatsappOrderUpdates} onChange={event=>setWhatsappOrderUpdates(event.target.checked)}/> Alıcı bu numaraya WhatsApp sipariş bildirimleri gönderilmesini onayladı.</label>
       {product&&<section className={styles.box}><h3>{product.name} · Seviyene Özel Alım Fiyatları</h3>{product.available_quantity!==undefined&&<p>Satılabilir stok {product.available_quantity} adet</p>}<table><thead><tr><th>Paket</th><th>Alım fiyatı</th><th>Adet fiyatı</th></tr></thead><tbody><tr><th>Tekli</th><td>{product.amount!==null?money(product.amount,product.currency || form.currency):'Tanımlanmamış'}</td><td>—</td></tr>{product.packs?.map(pack=>{const currency=product.currency || form.currency;const summary=dealerPackSummary({...pack,currency},product.amount!==null?{amount:product.amount,currency}:undefined,pack.size);return <tr key={pack.size}><th>{pack.size}’li</th><td>{money(pack.amount,currency)}</td><td>{summary?.unitPrice}</td></tr>;})}</tbody></table></section>}
       <h3 id="bayi-urun-secimi" tabIndex={-1}>{editingItemId?'Sepetteki Ürünü Düzenle':'Ürün Ekle'}</h3><div className={styles.grid}><label>Ürün<select value={form.productId} onChange={event => { change('productId', event.target.value); setPriceOverride('');setPackSize(1); }}><option value="">Ürün Seçin</option>{options.products.filter(row => row.amount !== null).map(row => <option key={row.id} value={row.id}>{row.name} · {money(row.amount!, row.currency || 'TRY')}</option>)}</select></label><label>Alım Seçeneği<select value={packSize} onChange={event=>{setPackSize(Number(event.target.value));setPriceOverride('');}}><option value="1">Tekli</option>{product?.packs?.map(pack=><option key={pack.size} value={pack.size}>{pack.size}’li · {money(pack.amount,product?.currency || form.currency)} Toplam</option>)}</select></label><label>{packSize===1?'Adet':'Paket Adedi'}<input type="number" min="1" max="100000" value={form.quantity} onChange={event => change('quantity', Number(event.target.value))} /></label><label>{packSize===1?'Satış Birim Fiyatı':'Satış Paket Toplam Fiyatı'}<input type="number" min={selectedBase ?? 0} step="0.01" value={priceOverride} placeholder={selectedBase ?? 'Önce Ürün Seçin'} onChange={event => setPriceOverride(event.target.value)} /></label><div className={styles.actions}>{packSize>1&&Number.isInteger(form.quantity)&&form.quantity>0&&<small>{form.quantity} Paket × {packSize} Adet = {form.quantity*packSize} Adet · Tek Sipariş</small>}<button type="button" disabled={busy} onClick={() => addItem()}>{editingItemId?'Değişikliği Kaydet':'Siparişe Ekle'}</button>{(editingItemId||form.productId||priceOverride||form.quantity!==1||packSize!==1)&&<button type="button" className="secondary" onClick={cancelItemEdit}>{editingItemId?'Düzenlemeden Vazgeç':'Ürün Girişini Temizle'}</button>}{form.productId&&!editingItemId&&<small>Seçili ürün henüz sepete eklenmedi. Siparişe Ekle düğmesini kullanın.</small>}</div></div>
       <div className={styles.table}><table><thead><tr><th>Ürün</th><th>Ürün Adedi</th><th>Satış Fiyatı</th><th>Satır Toplamı</th><th>İşlem</th></tr></thead><tbody>{items.map(row => <tr key={row.productId}><td>{options.products.find(p => p.id === row.productId)?.name}{cartIssues[row.productId]&&<p className={styles.fieldError} role="status">{cartIssues[row.productId].message}</p>}</td><td><input aria-label={`${options.products.find(p => p.id === row.productId)?.name ?? 'Ürün'} Adedi`} type="number" min={row.packSize??1} step={row.packSize??1} max="100000" value={row.quantity} disabled={busy||editingItemId===row.productId} onChange={event => updateQuantity(row.productId, Number(event.target.value))} />{row.packSize&&<small>{row.quantity/row.packSize} Paket × {row.packSize} Adet = {row.quantity} Adet</small>}</td><td>{row.packSize?`${row.packSize}’li Paket: `:''}{money(row.packAmount??row.unitAmount, row.currency)}</td><td>{money(lineTotal(row), row.currency)}</td><td><div className={styles.actions}><button type="button" className="secondary" disabled={busy} onClick={()=>editItem(row)}>Düzenle</button><button type="button" className="secondary" disabled={busy} onClick={() => {setItems(current => current.filter(item => item.productId !== row.productId));if(editingItemId===row.productId)cancelItemEdit();}}>Çıkar</button></div></td></tr>)}{!items.length && <tr><td colSpan={5}>Henüz Ürün Eklenmedi.</td></tr>}</tbody></table></div><div className={styles.actions}>{totals.map(row=>{const checkout=dealerCheckoutTotal(row.amount,form.paymentMethod,codServiceFee);return <strong key={row.currency}>Ürünler: {money(row.amount,row.currency)} · Hizmet: {checkout?money(checkout.fee,row.currency):'Geçerli bedel girin'} · Toplam: {checkout?(checkout.withinLimit?money(checkout.total,row.currency):'Tutar sınırı aşıldı'):'Bedeli kontrol edin'}</strong>;})}{!cartNeedsReview&&estimatedMargin.map(row => <strong key={row.currency}>Tahmini Bayi Primi: {money(row.amount,row.currency)}</strong>)}<small>{cartNeedsReview?'Prim tahmini için işaretli sepet satırlarını gözden geçirin.':'Seviye fiyatının üstündeki farktır. Prim teslimatta kesinleşir.'}</small>
@@ -582,7 +602,7 @@ export default function DealerPortal() {
   {insufficientCommission?<p>Bu sipariş için {money(commissionRemainder.slice(1))} prim eksik. Başka bir ödeme yöntemi seçebilirsiniz.</p>:<p>Sipariş sonrası kullanılabilir prim {money(commissionRemainder)}</p>}
   <small>Kaydetme sırasında güncel bakiye yeniden kontrol edilir.</small>
 </div>}
-<button type="submit" disabled={busy || cartNeedsReview || !items.length || currencyChange !== null || insufficientCommission || editingItemId !== null}>{busy ? 'İşleniyor…' : 'Siparişi Oluştur'}</button></div></fieldset>
+<button type="submit" disabled={busy || cartNeedsReview || !items.length || currencyChange !== null || insufficientCommission || editingItemId !== null}>{busy ? 'İşleniyor…' : form.paymentMethod==='PAYTR' ? 'Siparişi Oluştur ve Öde' : 'Siparişi Oluştur'}</button></div></fieldset>
     </form>}</section>}
     {tab === 'Ürünler' && !creationError && <ProductCatalog products={options.products} currency={form.currency} busy={busy||unconfirmedOrder} onSingle={row=>addItem(row)}
       onPack={selectCatalogPack}/>}

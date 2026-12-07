@@ -11,11 +11,12 @@ import { CreateDealerLevelDto } from './dto/create-dealer-level.dto';
 import { SetDealerLevelDto, UpdateDealerLevelDto } from './dto/update-dealer-level.dto';
 import { UpdateDealerStatusDto } from './dto/update-dealer-status.dto';
 import { DealersService } from './dealers.service';
+import { AdminOrderService } from '../orders/admin-order.service';
 import { CreateDealerBankAccountDto, CreateDealerLedgerEntryDto, CreateDealerPriceGroupDto, SetDealerPriceGroupDto } from './dto/dealer-commercial.dto';
 type UserRequest = Request & { user: RequestUser };
 @Controller('admin/dealers') @UseGuards(JwtAuthGuard, RolesGuard) @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
 export class DealersController {
-  constructor(private readonly dealers: DealersService) {}
+  constructor(private readonly dealers: DealersService, private readonly orders: AdminOrderService) {}
   @Get() list() { return this.dealers.list(); }
   @Get('levels') levels() { return this.dealers.listLevels(); }
   @Get('price-groups') priceGroups() { return this.dealers.listPriceGroups(); }
@@ -30,6 +31,7 @@ export class DealersController {
   @Patch(':id/price-group') priceGroup(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:SetDealerPriceGroupDto,@Req() req:UserRequest) { return this.dealers.setPriceGroup(id,dto.priceGroupId,req.user); }
   @Patch(':id/level') levelForDealer(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:SetDealerLevelDto,@Req() req:UserRequest) { return this.dealers.setLevel(id,dto.dealerLevelId,req.user); }
   @Get(':id/detail') detail(@Param('id',new ParseUUIDPipe()) id:string) { return this.dealers.detail(id); }
+  @Get(':id/purchase-prices') purchasePrices(@Param('id',new ParseUUIDPipe()) id:string) { return this.orders.dealerPurchasePrices(id); }
   @Get(':id/commercial') commercial(@Param('id',new ParseUUIDPipe()) id:string) { return this.dealers.commercialSummary(id); }
   @Post(':id/bank-accounts') bankAccount(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:CreateDealerBankAccountDto,@Req() req:UserRequest) { return this.dealers.addBankAccount(id,dto,req.user); }
   @Post(':id/ledger') ledger(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:CreateDealerLedgerEntryDto,@Req() req:UserRequest) { return this.dealers.addLedgerEntry(id,dto,req.user); }

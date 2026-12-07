@@ -41,7 +41,7 @@ function CollectionsContent() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [entry, setEntry] = useState({ accountId: '', amount: '', counterpartyName: '', referenceNumber: '', description: '' });
-  const { transfers: canView, createTransfer: canEnter, approveTransfer: canApprove, transferHistory: canHistory, financeEdit: canEdit } = permissions;
+  const { transfers: canView, createTransfer: canEnter, approveTransfer: canApprove, transferHistory: canHistory, editCollection: canEdit } = permissions;
   const submission=useFinanceSubmission('/admin/finance/transactions/idempotent','id','Gelen havale',{storageScope:'finance-collection',restoreWhen:canEnter});
   const expiredHold=submission.recoveryExpired&&!submission.expiredAcknowledged;
 
@@ -59,7 +59,7 @@ function CollectionsContent() {
       if (!access.transfers) { setMessage('Havale İşlemlerini Görüntüleme Yetkiniz Yok.'); return; }
       const [pending, accountList, movements] = await Promise.allSettled([
         api<Collection[]>('/admin/finance/pending-collections'),
-        access.createTransfer||access.financeEdit ? api<Account[]>('/admin/finance/accounts') : Promise.resolve([] as Account[]),
+        access.createTransfer||access.editCollection ? api<Account[]>('/admin/finance/accounts') : Promise.resolve([] as Account[]),
         access.transferHistory ? api<Transfer[]>('/admin/finance/transactions') : Promise.resolve([] as Transfer[]),
       ]);
       if(!pageAlive.current||!loadGate.current.isCurrent(ticket))return;

@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AdminNav } from "../components/admin-nav";
 import { api } from "../lib/api";
+import { useOrderPermissions } from "../lib/use-order-permissions";
 
 type Order = {
   id: string;
@@ -66,6 +67,7 @@ const connectionLabels: Record<MarketplaceConnection["status"], string> = {
 };
 
 export default function Marketplace() {
+  const {permissions:{editCollection}}=useOrderPermissions();
   const [orders, setOrders] = useState<Order[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [settlements, setSettlements] = useState<Settlement[]>([]);
@@ -221,6 +223,7 @@ export default function Marketplace() {
   );
   async function saveSettlement(event: FormEvent) {
     event.preventDefault();
+    if (!editCollection) return;
     try {
       const payload = {
         ...form,
@@ -311,7 +314,7 @@ export default function Marketplace() {
             <li>Seçtiğiniz mağazanın satıcı panelinden API erişim bilgilerini alın. N11 için yol: <strong>Hesabım → API Hesapları</strong>.</li>
             <li>Bilgileri bu ekrana yazıp şifreli kaydedin; ardından mağaza kartındaki <strong>Bağlantıyı dene</strong> düğmesine basın.</li>
           </ol>
-          <p>API şifresi veya anahtarını destek mesajına göndermeyin. Bağlantı testi salt okunurdur; siparişleri içeri aktarmaz ve stok/fiyat değiştirmez. Senkronizasyon, bağlantı doğrulanıp ürün eşleştirmesi hazırlandıktan sonra ayrı adımda açılacak.</p>
+          <p>API şifresi veya anahtarını destek mesajına göndermeyin. Bağlantı testi salt okunurdur; siparişleri içeri aktarmaz ve stok/fiyat değiştirmez. Bağlantı kurulduğunda <a href="/pazaryeri/siparis-aktarimi">Sipariş Aktarımı</a> bölümünden mağaza siparişlerini çekebilirsiniz.</p>
           <p>Bilgileri kaydederken güvenli şifreleme anahtarı uyarısı çıkarsa, önce TREX API servisinin Render gizli ayarlarına <code>MARKETPLACE_CREDENTIALS_ENCRYPTION_KEY</code> anahtarı eklenmelidir.</p>
         </section>
         <section className="form-card" aria-labelledby="marketplace-connection-status">
@@ -370,7 +373,7 @@ export default function Marketplace() {
             <h2>{money(totals.net)}</h2>
           </article>
         </div>
-        <form className="form-card" onSubmit={saveSettlement}>
+        {editCollection && <form className="form-card" onSubmit={saveSettlement}>
           <h2>Pazar yeri tahsilatı işle</h2>
           <div className="form-grid">
             <label>
@@ -517,7 +520,7 @@ export default function Marketplace() {
             </strong>
           </p>
           <button>Pazar yeri tahsilatını işle</button>
-        </form>
+        </form>}
         <div className="period-toolbar">
           <h2>Son mutabakatlar</h2>
           <select

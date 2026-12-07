@@ -152,7 +152,7 @@ export class MarketplaceConnectionsService {
     return 'REQUEST_REJECTED';
   }
 
-  private async getConnection(provider: string) {
+  async getConnection(provider: string) {
     if (!providers.includes(provider as Provider)) throw new BadRequestException('Pazaryeri sağlayıcısı desteklenmiyor.');
     const selected = provider as Provider;
     const row = (await this.db.query<Pick<ConnectionRow, 'environment' | 'credentials_ciphertext'>>(

@@ -10,7 +10,7 @@ describe('PayTR terminal payment safeguards',()=>{
   });
   function setup(paymentStatus:string){
     const query=jest.fn().mockResolvedValue({rows:[],rowCount:1});
-    query.mockResolvedValueOnce({rows:[],rowCount:1}).mockResolvedValueOnce({rows:[{id:'payment',status:paymentStatus}],rowCount:1});
+    query.mockResolvedValueOnce({rows:[],rowCount:1}).mockResolvedValueOnce({rows:[],rowCount:0}).mockResolvedValueOnce({rows:[{id:'payment',status:paymentStatus}],rowCount:1});
     const service=new PaymentsService({transaction:async(work:any)=>work({query})} as never,{} as never);
     const complete=jest.spyOn(service as any,'completeSuccessfulPayment').mockResolvedValue({status:'SUCCEEDED'});
     return {service,query,complete};
@@ -20,25 +20,29 @@ describe('PayTR terminal payment safeguards',()=>{
   }
   it.each(['SUCCEEDED','FAILED','REFUNDED'])('does not overwrite %s on a later success',async status=>{
     const {service,query,complete}=setup(status);
-    await expect(service.receivePaytrCallback(payload('success'))).resolves.toMatchObject({response:'OK',replayed:true});
-    expect(complete).not.toHaveBeenCalled();expect(query).toHaveBeenCalledTimes(2);
+    const result=service.receivePaytrCallback(payload('success'));
+    if(status==='SUCCEEDED')await expect(result).resolves.toMatchObject({response:'OK',replayed:true});
+    else await expect(result).rejects.toThrow('PayTR ödeme durumu ile bildirim uyuşmuyor.');
+    expect(complete).not.toHaveBeenCalled();expect(query).toHaveBeenCalledTimes(3);
   });
   it.each(['SUCCEEDED','FAILED','REFUNDED'])('does not overwrite %s on a later failure',async status=>{
     const {service,query,complete}=setup(status);
-    await expect(service.receivePaytrCallback(payload('failed'))).resolves.toMatchObject({response:'OK',replayed:true});
-    expect(complete).not.toHaveBeenCalled();expect(query).toHaveBeenCalledTimes(2);
+    const result=service.receivePaytrCallback(payload('failed'));
+    if(status==='FAILED')await expect(result).resolves.toMatchObject({response:'OK',replayed:true});
+    else await expect(result).rejects.toThrow('PayTR ödeme durumu ile bildirim uyuşmuyor.');
+    expect(complete).not.toHaveBeenCalled();expect(query).toHaveBeenCalledTimes(3);
   });
   it('marks pending payment and attempt failed with an audit entry, without creating an order',async()=>{
     const {service,query,complete}=setup('PENDING');
     await expect(service.receivePaytrCallback(payload('failed'))).resolves.toMatchObject({response:'OK',matched:true});
     expect(complete).not.toHaveBeenCalled();
-    expect(query.mock.calls[2][0]).toContain("UPDATE payments SET status='FAILED'");
-    expect(query.mock.calls[3][0]).toContain("UPDATE payment_attempts SET status='FAILED'");
-    expect(query.mock.calls[4][1]).toEqual(['payment.failed','payment','payment']);
+    expect(query.mock.calls[3][0]).toContain("UPDATE payments SET status='FAILED'");
+    expect(query.mock.calls[4][0]).toContain("UPDATE payment_attempts SET status='FAILED'");
+    expect(query.mock.calls[5][1]).toEqual(['payment.failed','payment','payment']);
   });
   it('does not acknowledge when the atomic failure write fails',async()=>{
     const {service,query}=setup('PENDING');
-    query.mockReset().mockResolvedValueOnce({rowCount:1}).mockResolvedValueOnce({rows:[{id:'payment',status:'PENDING'}],rowCount:1}).mockRejectedValueOnce(new Error('write failed'));
+    query.mockReset().mockResolvedValueOnce({rowCount:1}).mockResolvedValueOnce({rows:[],rowCount:0}).mockResolvedValueOnce({rows:[{id:'payment',status:'PENDING'}],rowCount:1}).mockRejectedValueOnce(new Error('write failed'));
     await expect(service.receivePaytrCallback(payload('failed'))).rejects.toThrow('write failed');
   });
 });

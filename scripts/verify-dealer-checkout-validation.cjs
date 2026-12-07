@@ -11,6 +11,7 @@ async function main(){
  const state={errors:{},fee:'',message:'',focus:'',busy:false,created:null,tab:'Yeni Sipariş'},requests=[];
  const event={preventDefault(){},currentTarget:{reportValidity:()=>true}};
  const context=vm.createContext({...validation.exports,Error,ApiError,
+  expiredOrderHold:false,getTokenSubject:()=> 'dealer',storePendingOrderIntent:()=>true,clearPendingOrderIntent:()=>true,
   ready:true,unconfirmedOrder:false,creationError:'',cartNeedsReview:false,currencyChange:null,editingItemId:null,priceOverride:'',packSize:1,insufficientCommission:false,form:{...valid,recipientName:'   '},codServiceFee:'75',
   items:[{productId:'tea',quantity:2,unitAmount:'500.00',currency:'TRY'}],options:{products:[{id:'tea',available_quantity:10}],warehouses:[{id:'warehouse'}]},
   totals:[{currency:'TRY',amount:'1000.00'}],
@@ -21,7 +22,7 @@ async function main(){
   setUnconfirmedOrder:value=>{state.unconfirmed=value;context.unconfirmedOrder=value;},
   requestAnimationFrame:callback=>callback(),document:{getElementById:id=>({focus:()=>state.focus=id})},
   api:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject})),
-  setCreatedOrder:value=>state.created=value,setEditingItemId(){},setItems(){},setForm:value=>state.resetForm=value,setCodServiceFee(){},setTab:value=>state.tab=value,initial:valid,email:'dealer@example.com',refreshAfterAction:async()=>{},
+  setCreatedOrder:value=>state.created=value,setEditingItemId(){},setItems(){},setForm:value=>state.resetForm=value,setCodServiceFee(){},whatsappOrderUpdates:false,setWhatsappOrderUpdates(){},setOrderDetail(){},setTab:value=>state.tab=value,initial:valid,email:'dealer@example.com',refreshAfterAction:async()=>{},
  });
  context.apiInView=(_active,...args)=>context.api(...args);
  vm.runInContext(transpile(extract('  async function action(','  function updateQuantity(')+extract('  async function sendOrderRequest(','  return <main')),context);
@@ -55,15 +56,15 @@ async function main(){
  assert.equal(state.created.order_number,'TEST-1');assert.equal(context.pendingOrder.current,null);assert.equal(state.busy,false);
  assert.equal(state.tab,'Primlerim','A completed order still confirms success without hijacking the section the user chose while waiting');
  assert.equal(state.unconfirmed,false);assert.equal(state.resetForm.currency,'TRY');assert.equal(state.resetForm.paymentMethod,'TRANSFER');
- context.pendingOrder.current={body:requests[0].options.body,key:'known-error'};
- const known=context.action(()=>context.sendOrderRequest(requests[0].options.body,'known-error'));requests[2].reject(new ApiError('Price rejected',409));await known;
+ context.pendingOrder.current={payload:requests[0].options.body,endpoint:'/dealer-portal/orders',subject:'dealer',key:'known-error'};
+ const known=context.action(()=>context.sendOrderRequest(context.pendingOrder.current));requests[2].reject(new ApiError('Price rejected',409));await known;
  assert.equal(context.pendingOrder.current,null);assert.equal(state.unconfirmed,false);
- context.pendingOrder.current={body:requests[0].options.body,key:'incomplete-response'};
- const malformed=context.action(()=>context.sendOrderRequest(requests[0].options.body,'incomplete-response'));requests[3].resolve({});await malformed;
+ context.pendingOrder.current={payload:requests[0].options.body,endpoint:'/dealer-portal/orders',subject:'dealer',key:'incomplete-response'};
+ const malformed=context.action(()=>context.sendOrderRequest(context.pendingOrder.current));requests[3].resolve({});await malformed;
  assert.equal(state.unconfirmed,true);assert(context.pendingOrder.current,'An incomplete successful response must not erase the original intent');
  for(const status of [408,429,499]){
-  context.pendingOrder.current={body:requests[0].options.body,key:'transient-'+status};
-  const attempt=context.action(()=>context.sendOrderRequest(requests[0].options.body,'transient-'+status));
+  context.pendingOrder.current={payload:requests[0].options.body,endpoint:'/dealer-portal/orders',subject:'dealer',key:'transient-'+status};
+  const attempt=context.action(()=>context.sendOrderRequest(context.pendingOrder.current));
   requests.at(-1).reject(new ApiError('Temporary response',status));await attempt;
   assert.equal(context.pendingOrder.current.key,'transient-'+status);assert.equal(state.unconfirmed,true);
  }

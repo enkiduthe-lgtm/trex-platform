@@ -6,7 +6,8 @@ import { CreateNotificationDto, NotificationChannel } from './dto/create-notific
 import { NotificationHistoryQueryDto } from './dto/notification-history-query.dto';
 import { assertMockIntegrationAllowed } from '../config/mock-integration-policy';
 import { JobsService } from '../jobs/jobs.service';
-type DeliveryMode='IN_APP'|'MOCK'|'BREVO';
+import { whatsappOrderUpdatesReady } from './whatsapp-order.provider';
+type DeliveryMode='IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD';
 type NotificationRow={id:string;channel:NotificationChannel;status:string;delivery_mode:DeliveryMode|null;provider_reference?:string|null;is_simulated?:boolean;is_sensitive?:boolean;attempt_count?:number};
 type RequestInfo={actorId:string;key?:string};
 const sensitiveRecord="COALESCE(template_code='PASSWORD_RESET' OR concat_ws(' ',subject,body) ILIKE '%/sifre-sifirla?token=%',false)";
@@ -21,7 +22,7 @@ export class NotificationsService {
     const provider=process.env.NOTIFICATION_PROVIDER??'mock';
     const simulated=provider==='mock'&&process.env.NODE_ENV!=='production';
     const emailReady=provider==='brevo'&&Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_FROM_EMAIL);
-    return {provider:['mock','brevo'].includes(provider)?provider:'unconfigured',simulated,queueConfigured:Boolean(this.jobs),channels:[
+    return {provider:['mock','brevo'].includes(provider)?provider:'unconfigured',simulated,queueConfigured:Boolean(this.jobs),whatsappOrderUpdates:whatsappOrderUpdatesReady(),channels:[
       {channel:NotificationChannel.IN_APP,available:true,reason:'Uygulama içinde kayıt oluşturur.'},
       {channel:NotificationChannel.EMAIL,available:simulated||emailReady,reason:simulated?'Test kaydı; gerçek e-posta gönderilmez.':emailReady?'Canlı e-posta bağlantı bilgileri kayıtlı.':'E-posta bağlantı bilgileri hazır değil.'},
       {channel:NotificationChannel.SMS,available:simulated,reason:simulated?'Test kaydı; gerçek SMS gönderilmez.':'SMS sağlayıcısı bağlı değil.'},
@@ -39,6 +40,7 @@ export class NotificationsService {
     const canRetry=!row.is_sensitive&&['FAILED','UNKNOWN'].includes(row.status)&&(
       mode==='IN_APP'&&row.channel===NotificationChannel.IN_APP||
       mode==='MOCK'&&config.simulated||
+      mode==='WHATSAPP_CLOUD'&&row.status==='FAILED'&&whatsappOrderUpdatesReady()||
       mode==='BREVO'&&row.status==='FAILED'&&row.channel===NotificationChannel.EMAIL&&config.provider==='brevo'&&Boolean(config.channels.find(item=>item.channel===NotificationChannel.EMAIL)?.available)
     );
     return {...row,delivery_mode:mode,is_simulated:mode==='MOCK'||Boolean(row.is_simulated),can_retry:canRetry,needs_review:row.status==='UNKNOWN'||mode===null};
@@ -51,10 +53,12 @@ export class NotificationsService {
       if(row.channel===NotificationChannel.IN_APP&&row.delivery_mode!=='MOCK'){
         await this.db.query("UPDATE notifications SET status='SENT',delivery_mode='IN_APP',sent_at=now(),failure_reason=NULL,next_attempt_at=NULL WHERE id=$1 AND status='PENDING'",[id]);return true;
       }
-      if(row.delivery_mode!=='BREVO'||row.channel!==NotificationChannel.EMAIL){
+      const whatsapp=row.delivery_mode==='WHATSAPP_CLOUD'&&row.channel===NotificationChannel.WHATSAPP;
+      if(whatsapp&&!whatsappOrderUpdatesReady())return false;
+      if(!whatsapp&&(row.delivery_mode!=='BREVO'||row.channel!==NotificationChannel.EMAIL)){
         await this.db.query("UPDATE notifications SET status='UNKNOWN',failure_reason='Kaydın iletim türü doğrulanamadı; tekrar göndermeden önce kontrol edin.',next_attempt_at=NULL WHERE id=$1 AND status='PENDING'",[id]);return false;
       }
-      if(!this.jobs||!this.configuration().channels.find(item=>item.channel===NotificationChannel.EMAIL)?.available||this.configuration().provider!=='brevo')throw new Error('Queue unavailable');
+      if(!this.jobs||!whatsapp&&(!this.configuration().channels.find(item=>item.channel===NotificationChannel.EMAIL)?.available||this.configuration().provider!=='brevo'))throw new Error('Queue unavailable');
       await Promise.race([
         this.jobs.enqueue('notification.dispatch',{notificationId:id},`notification-${id}-${(row.attempt_count??0)+1}`),
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Queue timeout')),4000);}),
@@ -67,6 +71,7 @@ export class NotificationsService {
   async sendMock(dto:CreateNotificationDto,userId?:string){assertMockIntegrationAllowed('NOTIFICATION_PROVIDER');return this.createRecord(dto,userId,undefined,true);}
   async send(dto:CreateNotificationDto,userId?:string,request?:RequestInfo){return this.createRecord(dto,userId,request);}
   private async createRecord(dto:CreateNotificationDto,userId?:string,request?:RequestInfo,forceMock=false){
+    if(dto.channel===NotificationChannel.WHATSAPP)throw new BadRequestException('WhatsApp bildirimleri sipariş akışından otomatik gönderilir.');
     const recipient=dto.recipient.trim(),body=dto.body.trim(),subject=dto.subject?.trim()||null;
     if(!Object.values(NotificationChannel).includes(dto.channel)||!recipient||!body)throw new BadRequestException('Kanal, alıcı ve mesaj alanlarını kontrol edin.');
     if(dto.channel===NotificationChannel.EMAIL&&!isEmail(recipient))throw new BadRequestException('Geçerli bir e-posta alıcısı girin.');
@@ -117,7 +122,7 @@ export class NotificationsService {
       const row=(await client.query<NotificationRow>(`SELECT id,channel,status,delivery_mode,${sensitiveRecord} AS is_sensitive FROM notifications WHERE id=$1 FOR UPDATE`,[id])).rows[0];
       if(!row||!['FAILED','UNKNOWN'].includes(row.status))return null;
       const record=this.decorate(row);if(!record.can_retry)throw new BadRequestException('Bu kaydın iletim sonucu veya kanalı doğrulanmadan tekrar gönderilemez.');
-      const immediate=record.delivery_mode!=='BREVO',status=immediate?'SENT':'PENDING';
+      const immediate=record.delivery_mode==='IN_APP'||record.delivery_mode==='MOCK',status=immediate?'SENT':'PENDING';
       const reference=record.delivery_mode==='MOCK'?`mock_notification_${randomUUID()}`:record.delivery_mode==='IN_APP'?`internal_notification_${randomUUID()}`:null;
       await client.query(`UPDATE notifications SET status=$2::notification_status,failure_reason=NULL,next_attempt_at=CASE WHEN $2::text='PENDING' THEN now() ELSE NULL END,sent_at=CASE WHEN $2::text='SENT' THEN now() ELSE NULL END,provider_reference=$3,delivery_token=NULL,delivery_started_at=NULL,attempt_count=attempt_count+CASE WHEN $2::text='SENT' THEN 1 ELSE 0 END WHERE id=$1`,[id,status,reference]);
       if(actorId)await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'notification.retried','notification',id,JSON.stringify({channel:row.channel})]);
@@ -130,7 +135,15 @@ export class NotificationsService {
     if(this.pumping)return {busy:true,checked:0};this.pumping=true;
     try{
       await this.db.query("UPDATE notifications SET status='UNKNOWN',failure_reason='İletim sonucu doğrulanamadı. Tekrar göndermeden önce sağlayıcı kaydını kontrol edin.',next_attempt_at=NULL WHERE status='RETRYING' AND COALESCE(delivery_started_at,last_attempt_at,created_at)<now()-interval '5 minutes'");
-      const rows=(await this.db.query<{id:string}>("SELECT id FROM notifications WHERE status='PENDING' AND COALESCE(next_attempt_at,created_at)<=now() ORDER BY created_at,id LIMIT 20")).rows;
+      const rows=(await this.db.query<{id:string}>(`SELECT n.id FROM notifications n
+        WHERE n.status='PENDING' AND COALESCE(n.next_attempt_at,n.created_at)<=now()
+          AND (n.delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($1::boolean AND NOT EXISTS (
+            SELECT 1 FROM notifications earlier
+            WHERE earlier.whatsapp_order_id=n.whatsapp_order_id AND earlier.status IN ('PENDING','RETRYING')
+              AND (CASE earlier.template_code WHEN 'ORDER_PREPARED' THEN 1 WHEN 'ORDER_SHIPPED' THEN 2 ELSE 3 END)
+                < CASE n.template_code WHEN 'ORDER_PREPARED' THEN 1 WHEN 'ORDER_SHIPPED' THEN 2 ELSE 3 END
+          )))
+        ORDER BY n.created_at,n.id LIMIT 20`,[whatsappOrderUpdatesReady()])).rows;
       for(let index=0;index<rows.length;index+=5)await Promise.all(rows.slice(index,index+5).map(row=>this.enqueue(row.id)));
       return {checked:rows.length};
     }finally{this.pumping=false;}

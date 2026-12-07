@@ -14,3 +14,19 @@
 .header h1{margin:10px 0 0;}
 .header button,.errorCard button{min-height:38px;padding:8px 16px;border-radius:7px;}
 .errorCard{padding:18px;border:1px solid #e6b8b8;border-radius:10px;background:#fff7f7;color:#7f1d1d;}
+
+.purchaseCard{border:1px solid #a7c8b5;border-top:4px solid #569777;background:#fff;}
+.purchaseHeader{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;}
+.purchaseHeader h2{margin:0 0 5px;}
+.purchaseHeader p{margin:0;color:#415c50;}
+.priceTable th,.priceTable td{padding:12px;}
+.priceTable thead th{background:#e7f4ea;color:#214c36;}
+.priceTable tbody th{text-align:left;}
+.priceTable tbody small{display:block;color:#53695c;font-weight:500;}
+.priceTable td{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650;color:#1e573d;}
+.missingPrice{color:#57695e;font-weight:500;}
+
+.dealerIdentity{display:flex;align-items:center;gap:14px;padding:14px 16px;margin-bottom:16px;background:#f1f8f3;border:1px solid #ccdcd1;border-radius:10px;}
+.dealerIdentity h2{margin:0 0 5px;overflow-wrap:anywhere;}
+.dealerIdentity p{margin:4px 0 0;color:#476254;}
+.dealerPhoto{border-radius:50%;object-fit:cover;flex:none;}

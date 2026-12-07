@@ -33,15 +33,7 @@ export class AdminOrderService {
     if (dealerId && !dealerContext?.rowCount) throw new ForbiddenException('Aktif bayi hesabı bulunamadı');
     const context = dealerContext?.rows[0];
     const productQuery = dealerId
-      ? this.db.query(`WITH dispatch_warehouse AS (
-          SELECT id FROM warehouses ${activeWarehouseOrder} LIMIT 1
-        ) SELECT p.id,p.name,p.sku,p.description,COALESCE((SELECT $2::text || '/' || asset.storage_key FROM asset_usages usage JOIN assets asset ON asset.id=usage.asset_id WHERE usage.placement='PRODUCT_MAIN:' || p.id::text AND asset.status='READY' ORDER BY usage.created_at DESC LIMIT 1),p.image_url) AS image_url,price.amount,price.currency,
-          COALESCE(stock.physical_quantity-stock.reserved_quantity,0)::int AS available_quantity,
-          COALESCE((SELECT jsonb_agg(jsonb_build_object('size',q.pack_size,'amount',q.amount) ORDER BY q.pack_size) FROM (SELECT DISTINCT ON (pack_size) pack_size,amount FROM product_prices WHERE product_id=p.id AND pack_size>1 AND ${activeDealerPrice('$1')} ORDER BY pack_size,starts_at DESC,id DESC) q),'[]'::jsonb) AS packs FROM products p
-          LEFT JOIN LATERAL (SELECT amount,currency FROM product_prices pp WHERE pp.product_id=p.id AND pack_size=1 AND ${activeDealerPrice('$1')}
-            ORDER BY starts_at DESC,id DESC LIMIT 1) price ON true
-          LEFT JOIN inventory stock ON stock.product_id=p.id AND stock.warehouse_id=(SELECT id FROM dispatch_warehouse)
-          WHERE p.status='ACTIVE' ORDER BY p.name`, [context?.dealer_level_id, process.env.R2_PUBLIC_BASE_URL?.replace(/\/$/, "") || null])
+      ? this.dealerProducts(context?.dealer_level_id??null)
       : this.db.query(`SELECT p.id,p.name,p.sku,price.amount,price.currency FROM products p
           LEFT JOIN LATERAL (SELECT amount,currency FROM product_prices pp WHERE pp.product_id=p.id AND pack_size=1 AND starts_at<=now() AND (ends_at IS NULL OR ends_at>now())
             AND (scope='GLOBAL' OR (scope='CHANNEL' AND channel=$1::sales_channel_code) OR ($1='RETAIL' AND scope='CHANNEL' AND channel='ADMIN_ORDER'))
@@ -56,6 +48,31 @@ export class AdminOrderService {
     const converted = dealerId ? products.rows.map(row=>({...row,currency,amount:row.amount===null?null:this.convertFloor(row.amount,rate),packs:row.amount===null?[]:(row.packs??[]).map((pack:{size:number;amount:string})=>({...pack,amount:this.convertFloor(pack.amount,rate)}))})) : products.rows;
     return { exchangeRate:rate, products: converted, warehouses: warehouses.rows, customers: customers.rows };
   }
+  private dealerProducts(levelId:string|null) {
+    return this.db.query(`WITH dispatch_warehouse AS (
+          SELECT id FROM warehouses ${activeWarehouseOrder} LIMIT 1
+        ) SELECT p.id,p.name,p.sku,p.description,COALESCE((SELECT $2::text || '/' || asset.storage_key FROM asset_usages usage JOIN assets asset ON asset.id=usage.asset_id WHERE usage.placement='PRODUCT_MAIN:' || p.id::text AND asset.status='READY' ORDER BY usage.created_at DESC LIMIT 1),p.image_url) AS image_url,price.amount,price.currency,
+          COALESCE(stock.physical_quantity-stock.reserved_quantity,0)::int AS available_quantity,
+          COALESCE((SELECT jsonb_agg(jsonb_build_object('size',q.pack_size,'amount',q.amount) ORDER BY q.pack_size) FROM (SELECT DISTINCT ON (pack_size) pack_size,amount FROM product_prices WHERE product_id=p.id AND pack_size>1 AND ${activeDealerPrice('$1')} ORDER BY pack_size,starts_at DESC,id DESC) q),'[]'::jsonb) AS packs FROM products p
+          LEFT JOIN LATERAL (SELECT amount,currency FROM product_prices pp WHERE pp.product_id=p.id AND pack_size=1 AND ${activeDealerPrice('$1')}
+            ORDER BY starts_at DESC,id DESC LIMIT 1) price ON true
+          LEFT JOIN inventory stock ON stock.product_id=p.id AND stock.warehouse_id=(SELECT id FROM dispatch_warehouse)
+          WHERE p.status='ACTIVE' ORDER BY p.name`, [levelId, process.env.R2_PUBLIC_BASE_URL?.replace(/\/$/, "") || null]);
+  }
+
+  async dealerPurchasePrices(dealerId:string) {
+    const {rows:[dealer]}=await this.db.query<{level_id:string|null;level_name:string|null}>(`SELECT l.id AS level_id,l.name AS level_name FROM dealers d LEFT JOIN dealer_levels l ON l.id=d.dealer_level_id WHERE d.id=$1 AND d.archived_at IS NULL`,[dealerId]);
+    if(!dealer)throw new NotFoundException('Bayi bulunamadı.');
+    if(!dealer.level_id)return {levelName:null,products:[]};
+
+    const {rows}=await this.dealerProducts(dealer.level_id);
+    const products=rows.map(({id,name,sku,amount,packs})=>({
+      id,name,sku,amount,
+      packs:amount===null ? [] : packs.map((pack:{size:number;amount:number})=>({size:pack.size,amount:String(pack.amount)})),
+    }));
+    return {levelName:dealer.level_name,products};
+  }
+
   private async dealerRate(currency:string) {
     if(currency==='TRY')return 1;
     if(!['EUR','USD'].includes(currency))throw new BadRequestException('Geçersiz Para Birimi');
@@ -153,7 +170,7 @@ export class AdminOrderService {
       const isCod = dto.paymentMethod === 'COD_CARD' || dto.paymentMethod === 'COD_CASH';
       const orderStatus = isCommission ? 'PAID' : isCod ? 'PROCESSING' : 'PENDING_PAYMENT';
       const cart = await client.query<{ id: string }>("INSERT INTO carts(customer_id,session_key_hash,currency,expires_at) VALUES ($1,$2,$3,now()+interval '30 days') RETURNING id", [dto.customerId ?? null,createHash('sha256').update(randomBytes(48)).digest('hex'),currency]);
-      const checkout = await client.query<{ id: string }>("INSERT INTO checkout_sessions(cart_id,status,total_amount,contact_email,contact_name,currency,expires_at,completed_at) VALUES ($1,'COMPLETED',$2,$3,$4,$5,now()+interval '30 days',now()) RETURNING id", [cart.rows[0].id,total,dto.contactEmail.trim().toLowerCase(),dto.recipientName.trim(),currency]);
+      const checkout = await client.query<{ id: string }>("INSERT INTO checkout_sessions(cart_id,status,total_amount,contact_email,contact_name,currency,expires_at,completed_at,whatsapp_updates_phone) VALUES ($1,'COMPLETED',$2,$3,$4,$5,now()+interval '30 days',now(),CASE WHEN $6 THEN whatsapp_order_phone($7) END) RETURNING id", [cart.rows[0].id,total,dto.contactEmail.trim().toLowerCase(),dto.recipientName.trim(),currency,dto.whatsappOrderUpdates===true,dto.phone]);
       const checkoutId = checkout.rows[0].id;
       const orderNumber = await nextOrderNumber(client);
       const order = await client.query<{ id: string; order_number: string; status: string; total_amount: string; currency: string }>("INSERT INTO orders(order_number,checkout_id,customer_id,status,total_amount,currency,sales_channel) VALUES ($1,$2,$3,$5,$4,$6,$7::sales_channel_code) RETURNING id,order_number,status,total_amount,currency", [orderNumber,checkoutId,dealerId ? null : (dto.customerId ?? null),total,orderStatus,currency,salesChannel]);

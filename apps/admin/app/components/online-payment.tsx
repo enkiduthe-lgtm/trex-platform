@@ -7,9 +7,11 @@ import styles from './online-payment.module.css';
 type PaymentStatus = 'PENDING' | 'FAILED' | 'SUCCEEDED';
 type OrderPayment = {payment_status?: string|null; payments?: {provider:string; status:string}[]};
 
-export function OnlinePayment({orderId,dealer=false,onRefresh}:{orderId:string;dealer?:boolean;onRefresh?:()=>void}) {
+export function OnlinePayment({orderId,dealer=false,autoOpen=false,onAutoOpen,onRefresh}:{orderId:string;dealer?:boolean;autoOpen?:boolean;onAutoOpen?:()=>void;onRefresh?:()=>void}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const checking = useRef(false);
+  const opening = useRef(false);
+  const attemptedAutoOpen = useRef(false);
   const refresh = useRef(onRefresh);
   refresh.current = onRefresh;
   const [frameUrl,setFrameUrl] = useState('');
@@ -48,11 +50,13 @@ export function OnlinePayment({orderId,dealer=false,onRefresh}:{orderId:string;d
   },[frameUrl,status,orderPath,dealer]);
 
   async function open() {
-    if (busy) return;
+    if (opening.current) return;
+    opening.current = true;
     setBusy(true);
     setError('');
     try {
       const {redirectUrl}=await api<{redirectUrl:string}>(`${orderPath}/online-payment`,{method:'POST'});
+      if (!dialog.current) return;
       const url=new URL(redirectUrl);
       if (url.origin!=='https://www.paytr.com' || !/^\/odeme\/guvenli\/[A-Za-z0-9_-]+$/.test(url.pathname) || url.search || url.hash) {
         throw new Error('PayTR ödeme adresi doğrulanamadı.');
@@ -62,21 +66,29 @@ export function OnlinePayment({orderId,dealer=false,onRefresh}:{orderId:string;d
       setFrameUrl(url.href);
       dialog.current?.showModal();
     } catch(reason) {
-      setError(reason instanceof Error ? reason.message : 'PayTR açılamadı.');
+      if (dialog.current) setError(reason instanceof Error ? reason.message : 'PayTR açılamadı.');
     } finally {
-      setBusy(false);
+      opening.current = false;
+      if (dialog.current) setBusy(false);
     }
   }
 
+  useEffect(()=>{
+    if (!autoOpen || attemptedAutoOpen.current) return;
+    attemptedAutoOpen.current = true;
+    onAutoOpen?.();
+    void open();
+  },[autoOpen]);
+
   return <div>
     <button type="button" disabled={busy} onClick={()=>void open()}>{busy?'PayTR açılıyor…':'Online Öde (PayTR)'}</button>
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="notice" role="alert">Ödeme ekranı açılamadı. {error} Aynı sipariş için tekrar deneyebilirsiniz.</p>}
     <dialog ref={dialog} className={styles.dialog} aria-label="PayTR güvenli ödeme" onClose={()=>{setFrameUrl('');refresh.current?.();}}>
       <header className={styles.header}>
         <strong>PayTR güvenli ödeme</strong>
         <button type="button" onClick={()=>dialog.current?.close()} aria-label="Ödeme penceresini kapat">Kapat</button>
       </header>
-      {frameUrl && status==='PENDING' && <iframe title="PayTR kart ödeme formu" src={frameUrl} referrerPolicy="strict-origin-when-cross-origin"/>}
+      {frameUrl && status==='PENDING' && <iframe key={frameUrl} title="PayTR kart ödeme formu" src={frameUrl} referrerPolicy="strict-origin-when-cross-origin"/>}
       {status==='SUCCEEDED' && <p role="status">Ödeme doğrulandı. Sipariş detayına dönebilirsiniz.</p>}
       {status==='FAILED' && <p role="status">PayTR ödemeyi tamamlayamadı. Pencereyi kapatıp siparişten tekrar deneyebilirsiniz.</p>}
       {statusError && <p role="status">Ödeme durumu şu anda alınamıyor. Bağlantı yeniden kontrol ediliyor.</p>}

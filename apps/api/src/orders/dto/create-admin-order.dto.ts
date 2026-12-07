@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsBoolean, IsArray, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 
 export class AdminOrderItemDto {
   @IsOptional() @IsIn([2,3,5]) packSize?: number;
@@ -15,6 +15,7 @@ export class CreateAdminOrderDto {
   @IsUUID() warehouseId!: string;
   @IsString() @MinLength(1) @MaxLength(160) recipientName!: string;
   @IsEmail() @MaxLength(254) contactEmail!: string;
+  @IsOptional() @IsBoolean() whatsappOrderUpdates?: boolean;
   @IsString() @MinLength(1) @MaxLength(40) phone!: string;
   @IsString() @MinLength(1) @MaxLength(100) city!: string;
   @IsString() @MinLength(1) @MaxLength(100) district!: string;

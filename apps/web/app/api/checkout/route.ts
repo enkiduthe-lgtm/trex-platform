@@ -6,6 +6,7 @@ type CheckoutRequest = {
   recipientName?: string;
   contactEmail?: string;
   phone?: string;
+  whatsappOrderUpdates?: boolean;
   city?: string;
   district?: string;
   addressLine?: string;
@@ -51,7 +52,7 @@ export async function POST(request: Request) {
     if (!fulfillmentResponse.ok || !fulfillment.id) return NextResponse.json({ message: 'Aktif teslimat deposu bulunamadı.' }, { status: 409 });
     const couponCode = typeof body.couponCode === 'string' ? body.couponCode.trim().toUpperCase() : undefined;
     const legalAcceptances = Array.isArray(body.legalAcceptances) ? body.legalAcceptances.filter(item => typeof item?.code === 'string' && typeof item.version === 'string') : undefined;
-    const checkout = await fetch(`${api}/v1/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ cartId: guest.id, guestKey: guest.guestKey, warehouseId: fulfillment.id, recipientName: body.recipientName, contactEmail: body.contactEmail, phone: body.phone, city: body.city, district: body.district, addressLine: body.addressLine, couponCode: couponCode || undefined, legalAcceptances, reservationMinutes: 20 }), cache: 'no-store' });
+    const checkout = await fetch(`${api}/v1/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ cartId: guest.id, guestKey: guest.guestKey, warehouseId: fulfillment.id, recipientName: body.recipientName, contactEmail: body.contactEmail, phone: body.phone, whatsappOrderUpdates: body.whatsappOrderUpdates===true || undefined, city: body.city, district: body.district, addressLine: body.addressLine, couponCode: couponCode || undefined, legalAcceptances, reservationMinutes: 20 }), cache: 'no-store' });
     const checkoutData = await checkout.json() as { checkoutId?: string };
     if (!checkout.ok || !checkoutData.checkoutId) return NextResponse.json({ message: message(checkoutData, 'Stok veya sipariş bilgisi doğrulanamadı.') }, { status: checkout.status });
     const payment = await fetch(`${api}/v1/payments/${paymentMethod === 'CARD' ? 'initialize' : 'manual'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(paymentMethod === 'CARD' ? { checkoutId: checkoutData.checkoutId, guestKey: guest.guestKey } : { checkoutId: checkoutData.checkoutId, guestKey: guest.guestKey, method: paymentMethod }), cache: 'no-store' });

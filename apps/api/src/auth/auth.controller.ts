@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Re
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
-import { IsInt, Min, Max, IsString, Length } from 'class-validator';
+import { IsInt, Min, Max, IsString, IsOptional, Length, MaxLength } from 'class-validator';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RequestUser } from './auth.types';
 import { AuthThrottleService } from './auth-throttle.service';
@@ -14,6 +14,7 @@ type UserRequest = Request & { user: RequestUser };
 class PanelProfileDto {
   @IsInt() @Min(0) @Max(9) avatar!: number;
   @IsString() @Length(1,60) name!: string;
+  @IsOptional() @IsString() @MaxLength(95000) photo?: string | null;
 }
 @Controller('auth')
 export class AuthController {
@@ -26,7 +27,7 @@ export class AuthController {
   @Post('refresh') @HttpCode(200) async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) { await this.throttle.refresh(req.ip ?? ''); const result = await this.auth.rotate(req.cookies?.trex_session ?? '', this.metadata(req)); this.cookie(res, result.refreshToken, result.expiresAt); return { accessToken: result.accessToken }; }
   @Post('logout') @HttpCode(204) async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) { const authorization = req.headers.authorization; const accessToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1]; await this.auth.logout(req.cookies?.trex_session ?? '', accessToken); res.clearCookie('trex_session', { path: '/v1/auth' }); }
   @Get('profile') @UseGuards(JwtAuthGuard) profile(@Req() req:UserRequest){return this.auth.profile(req.user.id);}
-  @Post('profile') @UseGuards(JwtAuthGuard) saveProfile(@Req() req:UserRequest,@Body() dto:PanelProfileDto){return this.auth.saveProfile(req.user.id,dto.avatar,dto.name);}
+  @Post('profile') @UseGuards(JwtAuthGuard) saveProfile(@Req() req:UserRequest,@Body() dto:PanelProfileDto){return this.auth.saveProfile(req.user.id,dto.avatar,dto.name,dto.photo);}
   @Get('me') @UseGuards(JwtAuthGuard) me(@Req() req: UserRequest) { return { user: req.user }; }
   @Get('sessions') @UseGuards(JwtAuthGuard) sessions(@Req() req: UserRequest) { return this.auth.listSessions({ sub: req.user.id, email: req.user.email, role: req.user.role, sid: req.user.sessionId }); }
   @Post('sessions/revoke-others') @UseGuards(JwtAuthGuard) revokeOtherSessions(@Req() req: UserRequest) { return this.auth.revokeOtherSessions({ sub: req.user.id, email: req.user.email, role: req.user.role, sid: req.user.sessionId }); }

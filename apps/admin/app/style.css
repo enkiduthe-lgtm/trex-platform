@@ -1170,3 +1170,12 @@ body :is(.table-card,.form-card) :is(input,select,textarea):focus-visible{outlin
 body .header-subnav{background:#e4f0e7;border-bottom:1px solid #bfd3c4}
 body .header-subnav a{color:#355640}
 body .header-subnav a:is(:hover,.active){color:#3b5444;background:#f0f5f1}
+
+body .admin-header .header-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));align-items:stretch;}
+body .admin-header .header-nav .nav-menu{display:grid;grid-template-columns:minmax(0,1fr) 26px;}
+body .admin-header .header-nav>:is(a,.nav-menu)>a,body .admin-header .header-nav>a{height:100%;padding:5px 6px;white-space:normal;overflow-wrap:anywhere;line-height:1.15;}
+body .admin-header .nav-menu>.nav-menu-toggle{width:26px;padding:0;}
+body .admin-header .header-nav a i{flex:none;width:16px;height:16px;}
+body .admin-header .header-nav .nav-menu.active{box-shadow:inset 0 -2px #4d8865;}
+body main h1:focus-visible{outline:2px solid #4d8865;outline-offset:4px;}
+@media(max-width:580px){body .admin-header .header-nav{grid-template-columns:repeat(auto-fit,minmax(min(104px,100%),1fr));}body .admin-header .header-nav>a,body .admin-header .header-nav .nav-menu>a{font-size:11px;}}

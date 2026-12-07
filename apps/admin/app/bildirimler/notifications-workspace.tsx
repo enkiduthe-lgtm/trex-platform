@@ -10,18 +10,18 @@ import { financeDateTime } from '../lib/finance-report';
 import { downloadXlsx } from '../lib/xlsx';
 import styles from './notifications.module.css';
 
-type Channel='IN_APP'|'EMAIL'|'SMS'|'PUSH';
+type Channel='IN_APP'|'EMAIL'|'SMS'|'PUSH'|'WHATSAPP';
 type Filters={q:string;channel:string;status:string};
-type Item={id:string;channel:Channel;recipient:string;subject:string|null;body:string;status:string;created_at:string;sent_at:string|null;attempt_count:number;last_attempt_at:string|null;next_attempt_at:string|null;failure_reason:string|null;delivery_mode:'IN_APP'|'MOCK'|'BREVO'|null;is_simulated:boolean;can_retry:boolean;needs_review:boolean};
-type Configuration={provider:string;simulated:boolean;queueConfigured:boolean;channels:{channel:Channel;available:boolean;reason:string}[]};
+type Item={id:string;channel:Channel;recipient:string;subject:string|null;body:string;status:string;created_at:string;sent_at:string|null;attempt_count:number;last_attempt_at:string|null;next_attempt_at:string|null;failure_reason:string|null;delivery_mode:'IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD'|null;is_simulated:boolean;can_retry:boolean;needs_review:boolean};
+type Configuration={provider:string;simulated:boolean;queueConfigured:boolean;whatsappOrderUpdates?:boolean;channels:{channel:Channel;available:boolean;reason:string}[]};
 type Counts={total:number;sent:number;pending:number;failed:number;unknown:number};
 type History={rows:Item[];next:string|null;counts:Counts;matchedCount:number;filters:Filters};
 const emptyFilters:Filters={q:'',channel:'',status:''};
-const channelNames:Record<string,string>={IN_APP:'Uygulama İçi',EMAIL:'E-posta',SMS:'SMS',PUSH:'Push'};
+const channelNames:Record<string,string>={IN_APP:'Uygulama İçi',EMAIL:'E-posta',SMS:'SMS',PUSH:'Push',WHATSAPP:'WhatsApp'};
 const statusNames:Record<string,string>={PENDING:'İletim Bekliyor',RETRYING:'İşleniyor',SENT:'Kayıt Tamamlandı',FAILED:'İletim Başarısız',UNKNOWN:'Sonuç Doğrulanamadı'};
 const sameFilters=(a:Filters,b:Filters)=>a.q.trim()===b.q.trim()&&a.channel===b.channel&&a.status===b.status;
-function stateLabel(item:Item){return item.status==='SENT'?(item.is_simulated?'Test Kaydı Tamamlandı':item.channel==='IN_APP'?'Uygulama İçinde Kaydedildi':item.delivery_mode==='BREVO'?'Sağlayıcıya İletildi':'İletim Kaydı Kontrol Edilmeli'):statusNames[item.status]??'Kontrol Bekliyor';}
-function modeLabel(item:Item){return item.is_simulated?'Test Kaydı':item.delivery_mode==='BREVO'?'Canlı E-posta':item.channel==='IN_APP'?'Uygulama İçi':'İletim Türü Kontrol Edilmeli';}
+function stateLabel(item:Item){return item.status==='SENT'?(item.is_simulated?'Test Kaydı Tamamlandı':item.channel==='IN_APP'?'Uygulama İçinde Kaydedildi':['BREVO','WHATSAPP_CLOUD'].includes(item.delivery_mode??'')?'Sağlayıcıya İletildi':'İletim Kaydı Kontrol Edilmeli'):statusNames[item.status]??'Kontrol Bekliyor';}
+function modeLabel(item:Item){return item.is_simulated?'Test Kaydı':item.delivery_mode==='WHATSAPP_CLOUD'?'WhatsApp Business':item.delivery_mode==='BREVO'?'Canlı E-posta':item.channel==='IN_APP'?'Uygulama İçi':'İletim Türü Kontrol Edilmeli';}
 function historyUrl(filters:Filters,before?:string){const query=new URLSearchParams();if(filters.q.trim())query.set('q',filters.q.trim());if(filters.channel)query.set('channel',filters.channel);if(filters.status)query.set('status',filters.status);if(before)query.set('before',before);return '/admin/notifications/history?'+query;}
 function validPage(value:History,snapshot:Filters){return Boolean(value&&Array.isArray(value.rows)&&value.filters&&sameFilters(value.filters,snapshot)&&(value.next===null||typeof value.next==='string')&&Number.isInteger(value.matchedCount)&&value.matchedCount>=value.rows.length&&value.counts&&['total','sent','pending','failed','unknown'].every(key=>Number.isInteger(value.counts[key as keyof Counts])&&value.counts[key as keyof Counts]>=0));}
 
@@ -100,7 +100,7 @@ export default function NotificationsWorkspace(){
   }
   return <main><AdminNav/><section className={styles.workspace}>
     <header className={styles.header}><h1>Bildirim Merkezi</h1><button type='button' className='secondary' disabled={blocked||historyLoading||configurationLoading} onClick={()=>void refresh()}>Kayıtları ve Kanalları Yenile</button></header>
-    <p>Bildirim kaydını ve iletim durumunu buradan takip edin. E-posta durumları sağlayıcıya iletimi gösterir.</p>
+    {configurationReady&&<p className={styles.note}>WhatsApp sipariş bildirimleri {configuration?.whatsappOrderUpdates?'etkin':'bağlantı bekliyor'}. İletim durumu mesajın sağlayıcıya ulaştığını gösterir.</p>}
     {accessError&&<div className='notice' role='alert'>{accessError}<button type='button' onClick={()=>void refreshPermissions()}>Yetkileri Yenile</button></div>}
     {message&&<p className='notice' role='status'>{message}</p>}
     {historyError&&<p className='notice' role='alert'>{historyError} Alınabilen son liste gösteriliyor; işlem yapmadan önce kayıtları yenileyin.</p>}

@@ -5,6 +5,8 @@ import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
 import { ProductMatches } from './product-matches';
+import { OrderSync } from './order-sync';
+import { N11ListingSync } from './n11-listing-sync';
 import { api } from '../../lib/api';
 import styles from './marketplace-view.module.css';
 
@@ -12,8 +14,9 @@ type Product = { id: string; name: string; sku: string; barcode: string | null; 
 type Order = { id: string; order_number: string; marketplace_name: string | null; status: string; total_amount: string };
 
 const views = {
+  'siparis-aktarimi': { title: 'Sipariş aktarımı', eyebrow: '', description: '' },
   eslestirmeler: { title: 'Ürün eşleştirmeleri', eyebrow: 'PAZARYERİ SENKRONİZASYONU', description: 'Trex ürünlerini mağaza kataloglarıyla eşleştirmek için önce mağaza API bağlantısı kurulmalıdır.' },
-  gonderimler: { title: 'Ürün gönderimleri', eyebrow: 'PAZARYERİ SENKRONİZASYONU', description: 'Ürün, fiyat ve stok gönderimi bu ekrandan yapılamaz.' },
+  gonderimler: { title: 'Stok ve fiyat', eyebrow: '', description: '' },
   'fiyat-rekabeti': { title: 'Fiyat rekabeti analizi', eyebrow: 'PAZARYERİ ANALİZİ', description: 'Fiyat karşılaştırması bu ekranda henüz kullanıma açık değil.' },
 } as const;
 
@@ -28,7 +31,7 @@ export default function MarketplaceView() {
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    if (params.view === 'eslestirmeler') return;
+    if (['eslestirmeler','siparis-aktarimi','gonderimler'].includes(params.view)) return;
     void Promise.all([api<Product[]>('/admin/products'), api<Order[]>('/admin/orders?channel=MARKETPLACE')])
       .then(([loadedProducts, loadedOrders]) => { setProducts(loadedProducts); setOrders(loadedOrders); })
       .catch((error) => setMessage(error instanceof Error ? error.message : 'Pazaryeri verileri yüklenemedi.'));
@@ -39,8 +42,8 @@ export default function MarketplaceView() {
 
   if (!view) return <main><AdminNav /><section><h1>Sayfa bulunamadı</h1></section></main>;
   return <main><AdminNav /><section className={styles.page}>
-    <nav className={styles.subnav} aria-label="Pazaryeri alt menüsü"><Link href="/pazaryeri">Mağazalar</Link><Link className={params.view === 'fiyat-rekabeti' ? styles.current : ''} href="/pazaryeri/fiyat-rekabeti">Fiyat rekabeti analizi</Link><Link className={params.view === 'eslestirmeler' ? styles.current : ''} href="/pazaryeri/eslestirmeler">İçerik ve ürün eşleştirmeleri</Link><Link className={params.view === 'gonderimler' ? styles.current : ''} href="/pazaryeri/gonderimler">Ürün gönderimleri</Link></nav>
-    {params.view === 'eslestirmeler' ? <ProductMatches/> : <>
+    <nav className={styles.subnav} aria-label="Pazaryeri alt menüsü"><Link href="/pazaryeri">Mağazalar</Link><Link aria-current={params.view==='siparis-aktarimi'?'page':undefined} className={params.view==='siparis-aktarimi'?styles.current:''} href="/pazaryeri/siparis-aktarimi">Sipariş Aktarımı</Link><Link className={params.view === 'fiyat-rekabeti' ? styles.current : ''} href="/pazaryeri/fiyat-rekabeti">Fiyat rekabeti analizi</Link><Link className={params.view === 'eslestirmeler' ? styles.current : ''} href="/pazaryeri/eslestirmeler">İçerik ve ürün eşleştirmeleri</Link><Link className={params.view === 'gonderimler' ? styles.current : ''} href="/pazaryeri/gonderimler">n11 Stok ve Fiyat</Link></nav>
+    {params.view === 'siparis-aktarimi' ? <OrderSync/> : params.view === 'gonderimler' ? <N11ListingSync/> : params.view === 'eslestirmeler' ? <ProductMatches/> : <>
     <div className={styles.heading}><div><p>{view.eyebrow}</p><h1>{view.title}</h1><span>{view.description}</span></div><Link href="/pazaryeri">Mağaza bağlantıları</Link></div>
     {message && <p className={styles.notice} role="status">{message}</p>}
     <div className={styles.metrics}><article><small>Aktif ürün</small><b>{products.filter((product) => product.status === 'ACTIVE').length}</b></article><article><small>Barkodlu ürün</small><b>{products.filter((product) => product.barcode).length}</b></article><article><small>Pazaryeri siparişi</small><b>{marketplaceOrders.length}</b></article></div>

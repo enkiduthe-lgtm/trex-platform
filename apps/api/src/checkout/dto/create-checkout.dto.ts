@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsEmail, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsBoolean, IsArray, IsEmail, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateNested } from 'class-validator';
 export class CheckoutLegalAcceptanceDto {
   @IsString() @MaxLength(80) code!: string;
   @IsString() @MaxLength(80) version!: string;
@@ -10,6 +10,7 @@ export class CreateCheckoutDto {
   @IsUUID() warehouseId!: string;
   @IsString() @MaxLength(160) recipientName!: string;
   @IsEmail() @MaxLength(254) contactEmail!: string;
+  @IsOptional() @IsBoolean() whatsappOrderUpdates?: boolean;
   @IsString() @MaxLength(40) phone!: string;
   @IsString() @MaxLength(100) city!: string;
   @IsString() @MaxLength(100) district!: string;

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { RequestUser } from '../auth/auth.types';
 import { DatabaseService } from '../database/database.service';
@@ -17,6 +17,10 @@ import { cents, formatCents } from '../orders/order-pricing';
 @Injectable()
 export class FinanceService {
   constructor(private readonly db: DatabaseService) {}
+  private assertCollectionWrite(actor:RequestUser) {
+    if(actor.role==='ADMIN')throw new ForbiddenException('Tahsilat işlemlerini yalnız Müdür yapabilir.');
+  }
+
   async paytrCash() {
     const [settings,receipts]=await Promise.all([
       this.db.query('SELECT commission_rate FROM paytr_finance_settings WHERE singleton=true'),
@@ -119,6 +123,7 @@ export class FinanceService {
       ORDER BY CASE WHEN s.status='PLANNED' THEN 0 ELSE 1 END,s.expected_payout_date ASC,s.created_at DESC LIMIT 200`)).rows;
   }
   async createCarrierSettlement(dto: CreateCarrierSettlementDto, actor: RequestUser,key?:string) {
+    this.assertCollectionWrite(actor);
     const carrierName=dto.carrierName.trim();
     if(!carrierName)throw new BadRequestException('Kargo firması zorunludur');
     const gross=cents(dto.grossCollectionAmount),shipping=cents(dto.shippingDeductionAmount??0),other=cents(dto.otherDeductionAmount??0),net=gross-shipping-other;
@@ -148,6 +153,7 @@ export class FinanceService {
     });
   }
   async markCarrierSettlementPaid(id:string, actor:RequestUser) {
+    this.assertCollectionWrite(actor);
     return this.db.transaction(async client => {
       const settlement=await client.query<{id:string;account_id:string;carrier_name:string;reference_number:string|null;net_payout_amount:string;expected_payout_date:string;status:string}>(`SELECT id,account_id,carrier_name,reference_number,net_payout_amount,expected_payout_date::text,status FROM carrier_settlements WHERE id=$1 FOR UPDATE`,[id]);
       if(!settlement.rowCount) throw new BadRequestException('Kargo tahsilat kaydı bulunamadı');
@@ -172,6 +178,7 @@ export class FinanceService {
     return (await this.db.query(`SELECT t.*, a.name AS account_name,a.currency,ARRAY(SELECT o.order_number FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id WHERE o.archived_at IS NULL AND o.status<>'CANCELLED' AND (${reportOrderStatus})<>'REFUNDED' AND o.currency=a.currency AND p.currency=a.currency AND p.status='PENDING' AND p.provider IN ('bank_transfer','trextea_site','cash','cash_on_delivery_cash','cash_on_delivery_card','cash_on_delivery') AND o.total_amount=t.amount+(SELECT COALESCE(sum(prior.amount),0) FROM finance_transactions prior JOIN finance_accounts acct ON acct.id=prior.account_id WHERE prior.order_id=o.id AND acct.currency=a.currency AND prior.kind='COLLECTION' AND prior.payment_status='PAID' AND prior.approved_at IS NOT NULL) ORDER BY o.order_number) AS candidates FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE ${pendingCollection} ORDER BY t.occurred_at ASC, t.id`)).rows;
   }
   async updatePendingCollection(id:string,dto:UpdatePendingCollectionDto,actor:RequestUser) {
+    this.assertCollectionWrite(actor);
     const description=dto.description.trim();
     if(!description)throw new BadRequestException('Havale açıklaması zorunludur');
     const amount=cents(dto.amount);
@@ -251,6 +258,7 @@ export class FinanceService {
       GROUP BY a.currency ORDER BY a.currency`,[canSeeAll,actor.id])).rows;
   }
   async createTransaction(dto: CreateFinanceTransactionDto, actor: RequestUser, key?:string) {
+    if(dto.kind==='COLLECTION')this.assertCollectionWrite(actor);
     const description=dto.description.trim();
     if(!description) throw new BadRequestException('İşlem açıklaması zorunludur');
     if(key!==undefined&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key))throw new BadRequestException('Geçerli finans işlem anahtarı gerekli');
@@ -276,17 +284,19 @@ export class FinanceService {
       return result.rows[0];
     });
   }
-  private async editableTransaction(client: import('pg').PoolClient,id:string) {
-    const result=await client.query<{locked:boolean}>(`SELECT NOT (${editableFinanceMovement}) AS locked
+  private async editableTransaction(client: import('pg').PoolClient,id:string,actor:RequestUser) {
+    const result=await client.query<{locked:boolean;kind:string}>(`SELECT t.kind, NOT (${editableFinanceMovement}) AS locked
       FROM finance_transactions t WHERE t.id=$1 FOR UPDATE OF t`,[id]);
     const transaction=result.rows[0];
     if(!transaction) throw new BadRequestException('Para hareketi bulunamadı');
+    if(transaction.kind==='COLLECTION')this.assertCollectionWrite(actor);
     if(transaction.locked) throw new BadRequestException('Başka Bir İşleme Bağlı Para Hareketi Değiştirilemez Veya Silinemez.');
   }
   async updateTransaction(id:string,dto:CreateFinanceTransactionDto,actor:RequestUser) {
+    if(dto.kind==='COLLECTION')this.assertCollectionWrite(actor);
     const description=dto.description.trim(); if(!description) throw new BadRequestException('İşlem açıklaması zorunludur');
     return this.db.transaction(async client=>{
-      await this.editableTransaction(client,id);
+      await this.editableTransaction(client,id,actor);
       const account=await client.query('SELECT id FROM finance_accounts WHERE id=$1 AND is_active=true FOR KEY SHARE',[dto.accountId]); if(!account.rowCount) throw new BadRequestException('Aktif finans hesabı bulunamadı');
       await client.query('UPDATE finance_transactions SET account_id=$1,kind=$2,amount=$3,payment_status=$4,counterparty_name=$5,reference_number=$6,expense_category=$7,cost_center=$8,document_url=$9,description=$10,occurred_at=COALESCE($11::timestamptz,occurred_at) WHERE id=$12',[dto.accountId,dto.kind,dto.amount,dto.paymentStatus??null,dto.counterpartyName?.trim()||null,dto.referenceNumber?.trim()||null,dto.expenseCategory?.trim()||null,dto.costCenter?.trim()||null,dto.documentUrl?.trim()||null,description,dto.occurredAt??null,id]);
       await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4)',[actor.id,'finance.transaction.updated','finance_transaction',id]); return {id};
@@ -294,17 +304,18 @@ export class FinanceService {
   }
   async deleteTransaction(id:string,actor:RequestUser) {
     return this.db.transaction(async client=>{
-      await this.editableTransaction(client,id);
+      await this.editableTransaction(client,id,actor);
       await client.query('DELETE FROM finance_transactions WHERE id=$1',[id]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4)',[actor.id,'finance.transaction.deleted','finance_transaction',id]); return {id,deleted:true};
     });
   }
   async createMarketplaceSettlement(dto: CreateMarketplaceSettlementDto, actor: RequestUser) {
+    this.assertCollectionWrite(actor);
     const commission = dto.commissionAmount ?? 0; const shipping = dto.shippingCostAmount ?? 0; const campaign = dto.campaignContributionAmount ?? 0; const refund = dto.refundAmount ?? 0;
     const net = Number((dto.grossSalesAmount - commission - shipping - campaign - refund).toFixed(2));
-    if (net < 0) throw new Error('Kesintiler brüt satış tutarından yüksek olamaz');
+    if (net < 0) throw new BadRequestException('Kesintiler brüt satış tutarından yüksek olamaz.');
     return this.db.transaction(async client => {
       const account = await client.query<{ id: string }>(`SELECT id FROM finance_accounts WHERE id=$1 AND account_type='MARKETPLACE' AND is_active=true FOR UPDATE`, [dto.accountId]);
-      if (!account.rowCount) throw new Error('Aktif bir pazar yeri hesabı seçin');
+      if (!account.rowCount) throw new BadRequestException('Aktif bir pazaryeri hesabı seçin.');
       const transaction = await client.query<{ id: string }>(`INSERT INTO finance_transactions(account_id,kind,amount,payment_status,counterparty_name,reference_number,description,occurred_at,created_by) VALUES ($1,'COLLECTION',$2,'PAID',$3,$4,$5,COALESCE($6::timestamptz,now()),$7) RETURNING id`, [dto.accountId, net, dto.marketplaceName.trim(), dto.referenceNumber?.trim() || null, `${dto.marketplaceName.trim()} net tahsilatı`, dto.occurredAt ?? null, actor.id]);
       const settlement = await client.query<{ id: string }>(`INSERT INTO marketplace_settlements(account_id,finance_transaction_id,marketplace_name,reference_number,gross_sales_amount,commission_amount,shipping_cost_amount,campaign_contribution_amount,refund_amount,net_collection_amount,occurred_at,note,created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::timestamptz,now()),$12,$13) RETURNING id`, [dto.accountId, transaction.rows[0].id, dto.marketplaceName.trim(), dto.referenceNumber?.trim() || null, dto.grossSalesAmount, commission, shipping, campaign, refund, net, dto.occurredAt ?? null, dto.note?.trim() || null, actor.id]);
       await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)', [actor.id, 'finance.marketplace_settlement.created', 'marketplace_settlement', settlement.rows[0].id, JSON.stringify({ net, marketplace: dto.marketplaceName.trim() })]);
@@ -342,6 +353,7 @@ export class FinanceService {
     });
   }
   async approveCollection(id: string, dto: ApproveCollectionDto, actor: RequestUser) {
+    this.assertCollectionWrite(actor);
     return this.db.transaction(async client => {
       const collection = await client.query<{ id: string; amount: string; currency:string }>(`SELECT t.id,t.amount,a.currency FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE t.id=$1 AND a.is_active AND ${pendingCollection} FOR UPDATE OF t`, [id]);
       if (!collection.rowCount) throw new BadRequestException('Bekleyen havale kaydı bulunamadı veya daha önce onaylandı');

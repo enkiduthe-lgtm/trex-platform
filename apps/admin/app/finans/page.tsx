@@ -83,7 +83,7 @@ export default function Finance() {
     }),
     [tx, setTx] = useState({
       accountId: "",
-      kind: "COLLECTION",
+      kind: "INCOME",
       amount: "",
       description: "",
       counterpartyName: "",
@@ -133,6 +133,7 @@ export default function Finance() {
   function resetTransactionForm(){setTx(current=>({...current,amount:'',description:'',counterpartyName:'',referenceNumber:''}));setEditingTx(null);}
   async function addTx(event:FormEvent){
     event.preventDefault();if(!(editingTx?permissions.financeEdit:permissions.financeCreate)||controlsDisabled)return;
+    if(tx.kind==='COLLECTION'&&!permissions.editCollection)return;
     if(editingTx&&!transactions.some(row=>row.id===editingTx&&row.can_edit)){setMessage('Bu para hareketi bağlı bir kayıttır; manuel değiştirilemez.');return;}
     if(!accounts.some(row=>row.id===tx.accountId&&row.is_active)||!validFinanceAmount(tx.amount)||!tx.description.trim()){setMessage('Aktif hesabı, geçerli tutarı ve açıklamayı girin.');return;}
     const body=JSON.stringify({...tx,amount:Number(tx.amount),description:tx.description.trim(),counterpartyName:tx.counterpartyName.trim()||undefined,referenceNumber:tx.referenceNumber.trim()||undefined});
@@ -152,7 +153,7 @@ export default function Finance() {
     await runOperation('remove-account',async()=>{await api(`/admin/finance/accounts/${id}`,{method:'DELETE'});return 'Hesap pasife alındı. Geçmiş hareketleri korunur.';});
   }
   async function removeTx(id:string){
-    if(controlsDisabled||!permissions.financeDelete||!transactions.some(row=>row.id===id&&row.can_edit)||!window.confirm('Bu manuel para hareketi silinsin mi?'))return;
+    if(controlsDisabled||!permissions.financeDelete||!transactions.some(row=>row.id===id&&row.can_edit&&(row.kind!=='COLLECTION'||permissions.editCollection))||!window.confirm('Bu manuel para hareketi silinsin mi?'))return;
     await runOperation('remove-transaction',async()=>{await api(`/admin/finance/transactions/${id}`,{method:'DELETE'});return 'Para hareketi silindi.';});
   }
   async function addTransfer(event:FormEvent){
@@ -174,7 +175,7 @@ export default function Finance() {
     requestAnimationFrame(()=>document.getElementById('finance-account-form')?.scrollIntoView({behavior:'smooth',block:'center'}));
   }
   function editTransaction(row:Transaction){
-    if(controlsDisabled||actionLock.current||!permissions.financeEdit||!row.can_edit)return;
+    if(controlsDisabled||actionLock.current||!permissions.financeEdit||!row.can_edit||row.kind==='COLLECTION'&&!permissions.editCollection)return;
     setEditingTx(row.id);setTx({accountId:row.account_id,kind:row.kind,amount:row.amount,description:row.description,counterpartyName:row.counterparty_name??'',referenceNumber:row.reference_number??'',paymentStatus:row.payment_status??'PAID'});
     requestAnimationFrame(()=>document.getElementById('finance-transaction-form')?.scrollIntoView({behavior:'smooth',block:'center'}));
   }
@@ -396,7 +397,7 @@ export default function Finance() {
                 onChange={(e) => setTx((x) => ({ ...x, kind: e.target.value }))}
               >
                 {Object.entries(kinds)
-                  .filter(([k]) => !k.startsWith("TRANSFER"))
+                  .filter(([k]) => !k.startsWith("TRANSFER") && (k!=='COLLECTION'||permissions.editCollection))
                   .map(([k, v]) => (
                     <option key={k} value={k}>
                       {v}
@@ -514,7 +515,7 @@ export default function Finance() {
               <p>
                 {t.counterparty_name ?? "—"} ·{" "}
                 {financeDateTime(t.occurred_at)}
-              </p>{t.can_edit?<div className="button-row">{permissions.financeEdit&&<button type="button" className="secondary" disabled={controlsDisabled} onClick={()=>editTransaction(t)}>Düzenle</button>}{permissions.financeDelete&&<button type="button" className="secondary" disabled={controlsDisabled} onClick={()=>void removeTx(t.id)}>Sil</button>}</div>:<small>Bağlı kayıt · Manuel değiştirilemez</small>}
+              </p>{t.can_edit&&(t.kind!=='COLLECTION'||permissions.editCollection)?<div className="button-row">{permissions.financeEdit&&<button type="button" className="secondary" disabled={controlsDisabled} onClick={()=>editTransaction(t)}>Düzenle</button>}{permissions.financeDelete&&<button type="button" className="secondary" disabled={controlsDisabled} onClick={()=>void removeTx(t.id)}>Sil</button>}</div>:<small>{t.kind==='COLLECTION'&&!permissions.editCollection?'Tahsilatı Müdür işler':'Bağlı kayıt · Manuel değiştirilemez'}</small>}
             </article>
           ))}
           {!shownTransactions.length && <article><p>{loading?'Para hareketleri yükleniyor…':!transactionsReady?'Para hareketleri alınamadı. Kayıtları yenileyin.':'Bu filtrede para hareketi yok.'}</p></article>}

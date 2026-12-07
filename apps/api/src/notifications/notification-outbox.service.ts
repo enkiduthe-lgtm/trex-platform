@@ -8,8 +8,9 @@ import { DEFAULT_QUEUE } from '../jobs/jobs.constants';
 import { BrevoEmailProvider } from './brevo-email.provider';
 import { NotificationsService } from './notifications.service';
 import { NotificationDeliveryError } from './notification-delivery-error';
+import { sendWhatsappOrderUpdate } from './whatsapp-order.provider';
 
-type DispatchRecord={channel:string;recipient:string;subject:string|null;body:string;delivery_mode:string|null};
+type DispatchRecord={channel:string;recipient:string;subject:string|null;body:string;delivery_mode:string|null;template_code:string|null;whatsapp_order_id:string|null;whatsapp_tracking_code:string|null};
 
 @Injectable()
 export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
@@ -38,7 +39,7 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
     const token=randomUUID();
     let row:DispatchRecord|undefined;
     try{
-      row=(await this.db.query<DispatchRecord>("UPDATE notifications SET status='RETRYING',attempt_count=attempt_count+1,last_attempt_at=now(),delivery_started_at=now(),delivery_token=$2,failure_reason=NULL WHERE id=$1 AND status='PENDING' RETURNING channel,recipient,subject,body,delivery_mode",[id,token])).rows[0];
+      row=(await this.db.query<DispatchRecord>("UPDATE notifications SET status='RETRYING',attempt_count=attempt_count+1,last_attempt_at=now(),delivery_started_at=now(),delivery_token=$2,failure_reason=NULL WHERE id=$1 AND status='PENDING' RETURNING channel,recipient,subject,body,delivery_mode,template_code,whatsapp_order_id,whatsapp_tracking_code",[id,token])).rows[0];
     }catch{throw new Error('Bildirim kaydı işleme alınamadı');}
     if(!row)return {claimed:false};
     try{
@@ -51,6 +52,14 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
         const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:row.body,idempotencyKey:token});
         if(!delivery?.providerReference)throw new NotificationDeliveryError('Sağlayıcı iletim numarası doğrulanamadı.',true);
         reference=delivery.providerReference;
+      }else if(row.channel==='WHATSAPP'&&row.delivery_mode==='WHATSAPP_CLOUD'&&row.whatsapp_order_id&&row.template_code){
+        const order=(await this.db.query<{order_number:string}>(`SELECT o.order_number FROM orders o
+          JOIN checkout_sessions cs ON cs.id=o.checkout_id JOIN order_addresses a ON a.order_id=o.id
+          WHERE o.id=$1 AND o.archived_at IS NULL AND o.status<>'CANCELLED'
+            AND cs.whatsapp_updates_phone=$2 AND whatsapp_order_phone(a.phone)=$2`,[row.whatsapp_order_id,row.recipient])).rows[0];
+        if(!order)throw new NotificationDeliveryError('Sipariş kapalı veya WhatsApp onayı güncel telefonla eşleşmiyor.',false);
+        reference=await sendWhatsappOrderUpdate({recipient:row.recipient,orderNumber:order.order_number,
+          template:row.template_code,tracking:row.whatsapp_tracking_code});
       }else throw new NotificationDeliveryError('Kaydın sağlayıcı bağlantısı doğrulanamadı. İletim başlatılmadı.',row.delivery_mode===null);
       await this.finish(id,token,'SENT',reference,null);
       return {claimed:true,status:'SENT'};
