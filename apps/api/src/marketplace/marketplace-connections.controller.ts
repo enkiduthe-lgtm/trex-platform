@@ -48,8 +48,9 @@ export class MarketplaceConnectionsController {
   }
 
   @Get(':provider/orders')
-  orders(@Param('provider') provider:string,@Query('page',new DefaultValuePipe(0),ParseIntPipe) page:number) {
-    return this.orderSync.list(provider,page);
+  orders(@Param('provider') provider:string,@Query('page',new DefaultValuePipe(0),ParseIntPipe) page:number,
+    @Query('search') search?:string) {
+    return this.orderSync.list(provider,page,search);
   }
 
   @Post(':provider/orders/sync')

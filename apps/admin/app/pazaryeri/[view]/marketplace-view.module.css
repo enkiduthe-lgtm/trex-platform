@@ -21,3 +21,10 @@
 
 .matchActions button[aria-pressed]{background:white;color:#315940;border:1px solid #c3d9ca}
 .matchActions button[aria-pressed=true]{background:#e1f0e4;color:#234832;border-color:#99bda2}
+
+.inboxOrder { margin-block: 14px; padding: 12px; border: 1px solid #cdded1; border-radius: 12px; }
+.inboxOrderHeader { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.inboxOrderHeader h3 { margin: 0 0 4px; font-size: 15px; }
+.inboxOrderHeader span { font-size: 12px; }
+.inboxOrder .tableWrap { margin-top: 10px; }
+.inboxOrder .tableWrap table { min-width: 720px; }

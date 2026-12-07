@@ -29,25 +29,44 @@ export class MarketplaceOrderSyncService implements OnModuleInit, OnModuleDestro
 
   onModuleDestroy() { if(this.timer)clearInterval(this.timer); }
 
-  async list(provider:string,page:number) {
+  async list(provider:string,page:number,search?:unknown) {
     if(!Number.isSafeInteger(page)||page<0||page>10000)throw new BadRequestException('Geçersiz sayfa.');
+    if(search!==undefined&&typeof search!=='string')throw new BadRequestException('Geçersiz arama.');
+    const query=search?.trim()??'';
+    if(query.length>200)throw new BadRequestException('Arama en fazla 200 karakter olabilir.');
     const connection=await this.connections.getConnection(provider);
     const key=storeKey(connection);
+    const pageSize=25;
     return this.db.transaction(async client=>{
       await this.assertCurrentStore(client,connection);
       const [settings,orders,history]=await Promise.all([
         client.query('SELECT interval_minutes,last_attempt_at,last_success_at FROM marketplace_order_sync_settings WHERE '+storeFilter,key),
-        client.query(`SELECT i.*,p.name AS matched_product
-          FROM marketplace_order_inbox i LEFT JOIN marketplace_product_matches m
+        client.query<{order_number:string}>(`WITH selected AS (
+          SELECT order_number,max(ordered_at) AS ordered_at
+          FROM marketplace_order_inbox
+          WHERE ${storeFilter}
+          GROUP BY order_number
+          HAVING $4='' OR bool_or(strpos(lower(order_number),lower($4))>0
+            OR strpos(lower(coalesce(package_number,'')),lower($4))>0
+            OR strpos(lower(coalesce(tracking_code,'')),lower($4))>0
+            OR strpos(lower(coalesce(carrier_barcode,'')),lower($4))>0
+            OR strpos(lower(coalesce(sku,'')),lower($4))>0)
+          ORDER BY max(ordered_at) DESC NULLS LAST,order_number DESC
+          LIMIT $5 OFFSET $6
+        ) SELECT i.*,p.name AS matched_product,p.status AS matched_product_status
+          FROM selected JOIN marketplace_order_inbox i ON i.order_number=selected.order_number
+            AND i.provider=$1 AND i.environment=$2 AND i.account_key=$3
+          LEFT JOIN marketplace_product_matches m
             ON m.provider=i.provider AND m.environment=i.environment AND m.account_key=i.account_key AND m.external_sku=i.sku
           LEFT JOIN products p ON p.id=m.product_id
-          WHERE i.provider=$1 AND i.environment=$2 AND i.account_key=$3
-          ORDER BY i.ordered_at DESC NULLS LAST,i.order_number DESC,i.external_id
-          LIMIT 51 OFFSET $4`,[...key,page*50]),
+          ORDER BY selected.ordered_at DESC NULLS LAST,i.order_number DESC,i.package_number NULLS LAST,i.external_id`,
+          [...key,query,pageSize+1,page*pageSize]),
         client.query('SELECT id,source,operation,status,imported_count,message,finished_at FROM marketplace_order_sync_runs WHERE '+storeFilter+' ORDER BY id DESC LIMIT 20',key),
       ]);
+      const orderNumbers=[...new Set(orders.rows.map(row=>row.order_number))];
+      const overflowOrder=orderNumbers[pageSize];
       return {environment:connection.environment,settings:settings.rows[0]??{interval_minutes:0,last_attempt_at:null,last_success_at:null},
-        orders:orders.rows.slice(0,50),hasNext:orders.rows.length>50,history:history.rows};
+        orders:orders.rows.filter(row=>row.order_number!==overflowOrder),hasNext:overflowOrder!==undefined,history:history.rows};
     });
   }
 
