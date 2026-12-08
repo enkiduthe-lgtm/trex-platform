@@ -15,8 +15,10 @@ type Filters={q:string;channel:string;status:string};
 type Item={id:string;channel:Channel;recipient:string;subject:string|null;body:string;status:string;created_at:string;sent_at:string|null;attempt_count:number;last_attempt_at:string|null;next_attempt_at:string|null;failure_reason:string|null;delivery_mode:'IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD'|null;is_simulated:boolean;can_retry:boolean;needs_review:boolean};
 type Configuration={provider:string;simulated:boolean;queueConfigured:boolean;whatsappOrderUpdates?:boolean;channels:{channel:Channel;available:boolean;reason:string}[]};
 type Counts={total:number;sent:number;pending:number;failed:number;unknown:number};
-type History={rows:Item[];next:string|null;counts:Counts;matchedCount:number;filters:Filters};
+type WhatsappQueue={pending:number;failed:number;unknown:number;oldestPendingAt:string|null};
+type History={rows:Item[];next:string|null;counts:Counts;whatsappQueue?:WhatsappQueue;matchedCount:number;filters:Filters};
 const emptyFilters:Filters={q:'',channel:'',status:''};
+const pendingWhatsappFilters:Filters={q:'',channel:'WHATSAPP',status:'PENDING'};
 const channelNames:Record<string,string>={IN_APP:'Uygulama İçi',EMAIL:'E-posta',SMS:'SMS',PUSH:'Push',WHATSAPP:'WhatsApp'};
 const statusNames:Record<string,string>={PENDING:'İletim Bekliyor',RETRYING:'İşleniyor',SENT:'Kayıt Tamamlandı',FAILED:'İletim Başarısız',UNKNOWN:'Sonuç Doğrulanamadı'};
 const sameFilters=(a:Filters,b:Filters)=>a.q.trim()===b.q.trim()&&a.channel===b.channel&&a.status===b.status;
@@ -29,6 +31,7 @@ export default function NotificationsWorkspace(){
   const {permissions,loading:accessLoading,error:accessError,refresh:refreshPermissions}=useOrderPermissions();
   const submission=useFinanceSubmission('/admin/notifications/idempotent','id','Bildirim',{storageScope:'notification-create',restoreWhen:!accessLoading&&!accessError&&permissions.notificationCreate});
   const [items,setItems]=useState<Item[]>([]),[configuration,setConfiguration]=useState<Configuration|null>(null),[counts,setCounts]=useState<Counts|null>(null),[matchedCount,setMatchedCount]=useState(0),[next,setNext]=useState<string|null>(null);
+  const [whatsappQueue,setWhatsappQueue]=useState<WhatsappQueue|null>(null);
   const [filters,setFilters]=useState<Filters>({...emptyFilters}),[applied,setApplied]=useState<Filters|null>(null);
   const [historyLoading,setHistoryLoading]=useState(true),[historyReady,setHistoryReady]=useState(false),[historyError,setHistoryError]=useState(''),[loadingOlder,setLoadingOlder]=useState(false),[olderError,setOlderError]=useState('');
   const [configurationLoading,setConfigurationLoading]=useState(true),[configurationReady,setConfigurationReady]=useState(false),[configurationError,setConfigurationError]=useState('');
@@ -54,18 +57,23 @@ export default function NotificationsWorkspace(){
     setHistoryReady(false);setHistoryLoading(true);setLoadingOlder(false);setHistoryError('');setOlderError('');
     try{const result=await api<History>(historyUrl(normalized));if(!alive.current||!historyGate.current.isCurrent(ticket))return false;
       if(!validPage(result,normalized))throw new Error('Bildirim geçmişi doğrulanamadı.');
-      setItems(result.rows);setCounts(result.counts);setMatchedCount(result.matchedCount);setNext(result.next);setApplied(normalized);setHistoryReady(true);historyRef.current={ready:true,filters:normalized,next:result.next};return true;
+      setItems(result.rows);setCounts(result.counts);setWhatsappQueue(result.whatsappQueue??null);setMatchedCount(result.matchedCount);setNext(result.next);setApplied(normalized);setHistoryReady(true);historyRef.current={ready:true,filters:normalized,next:result.next};return true;
     }catch(error){if(alive.current&&historyGate.current.isCurrent(ticket))setHistoryError(error instanceof Error?error.message:'Bildirim geçmişi yüklenemedi.');return false;}
     finally{if(alive.current&&historyGate.current.isCurrent(ticket))setHistoryLoading(false);}
   }
   async function refresh(){await Promise.all([loadConfiguration(),loadHistory()]);}
+  function showPendingWhatsapp(){
+    setFilters({...pendingWhatsappFilters});
+    void loadHistory(pendingWhatsappFilters);
+    document.getElementById('bildirim-filtreleri')?.focus();
+  }
   useEffect(()=>{alive.current=true;void refresh();return()=>{alive.current=false;historyRef.current.ready=false;configurationRef.current=false;historyGate.current.invalidate();configurationGate.current.invalidate();};},[]);
   async function loadOlder(){
     const snapshot=historyRef.current;if(!snapshot.ready||!snapshot.next||olderLock.current||actionLock.current.isLocked()||submission.pending||filtersChanged)return;
     const ticket=activeTicket.current,cursor=snapshot.next;olderLock.current=true;setLoadingOlder(true);setOlderError('');
     try{const result=await api<History>(historyUrl(snapshot.filters,cursor));if(!alive.current||!historyGate.current.isCurrent(ticket)||historyRef.current.next!==cursor)return;
       if(!validPage(result,snapshot.filters)||result.next===cursor||result.rows.some(item=>item.id===cursor))throw new Error('Önceki bildirim sayfası doğrulanamadı.');
-      setItems(current=>{const ids=new Set(current.map(item=>item.id));return [...current,...result.rows.filter(item=>!ids.has(item.id))];});setNext(result.next);setCounts(result.counts);setMatchedCount(result.matchedCount);historyRef.current.next=result.next;
+      setItems(current=>{const ids=new Set(current.map(item=>item.id));return [...current,...result.rows.filter(item=>!ids.has(item.id))];});setNext(result.next);setCounts(result.counts);setWhatsappQueue(result.whatsappQueue??null);setMatchedCount(result.matchedCount);historyRef.current.next=result.next;
     }catch(error){if(alive.current&&historyGate.current.isCurrent(ticket))setOlderError(error instanceof Error?error.message:'Önceki kayıtlar yüklenemedi.');}
     finally{if(alive.current&&historyGate.current.isCurrent(ticket)){olderLock.current=false;setLoadingOlder(false);}}
   }
@@ -100,7 +108,19 @@ export default function NotificationsWorkspace(){
   }
   return <main><AdminNav/><section className={styles.workspace}>
     <header className={styles.header}><h1>Bildirim Merkezi</h1><button type='button' className='secondary' disabled={blocked||historyLoading||configurationLoading} onClick={()=>void refresh()}>Kayıtları ve Kanalları Yenile</button></header>
-    {configurationReady&&<p className={styles.note}>WhatsApp sipariş bildirimleri {configuration?.whatsappOrderUpdates?'etkin':'bağlantı bekliyor'}. İletim durumu mesajın sağlayıcıya ulaştığını gösterir.</p>}
+    {configurationReady&&<section className='form-card' aria-labelledby='whatsapp-kuyrugu'>
+      <h2 id='whatsapp-kuyrugu'>WhatsApp Sipariş Bildirimleri</h2>
+      <div className={styles.footer}>
+        <p className={styles.note}>Otomatik gönderim {configuration?.whatsappOrderUpdates?'etkin':'kapalı'}. {configuration?.whatsappOrderUpdates?'Alıcıya teslim durumu WhatsApp sağlayıcısından kontrol edilir.':'Gönderimi açmadan önce bekleyen kayıtları kontrol edin.'}</p>
+        <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={showPendingWhatsapp}>Bekleyen WhatsApp Bildirimleri</button>
+      </div>
+      {historyReady&&whatsappQueue&&<div className={styles.metrics}>
+        <article><p>Bekleyen</p><strong>{whatsappQueue.pending}</strong></article>
+        <article><p>Başarısız</p><strong>{whatsappQueue.failed}</strong></article>
+        <article><p>Sonucu Belirsiz</p><strong>{whatsappQueue.unknown}</strong></article>
+        <article><p>En Eski Bekleyen</p><strong>{whatsappQueue.oldestPendingAt?financeDateTime(whatsappQueue.oldestPendingAt):'—'}</strong></article>
+      </div>}
+    </section>}
     {accessError&&<div className='notice' role='alert'>{accessError}<button type='button' onClick={()=>void refreshPermissions()}>Yetkileri Yenile</button></div>}
     {message&&<p className='notice' role='status'>{message}</p>}
     {historyError&&<p className='notice' role='alert'>{historyError} Alınabilen son liste gösteriliyor; işlem yapmadan önce kayıtları yenileyin.</p>}
@@ -117,7 +137,7 @@ export default function NotificationsWorkspace(){
       <label className={styles.wide}>Mesaj<textarea required maxLength={10000} value={form.body} onChange={event=>setForm(current=>({...current,body:event.target.value}))}/></label></div>
       <p className={styles.note}>{selectedChannel?.reason??'Hazır bir kanal seçin.'}</p><div className={styles.actions}><button disabled={writeBlocked||!selectedChannel?.available}>{form.channel==='IN_APP'?'Uygulama İçinde Kaydet':configuration?.simulated?'Test Kaydı Oluştur':'Kaydet ve İletime Al'}</button></div>
     </fieldset></form>}
-    <section className={styles.filters} aria-label='Bildirim Filtreleri'><label className={styles.search}>Alıcı, Başlık veya Mesaj Ara<input maxLength={200} disabled={blocked} value={filters.q} onChange={event=>setFilters(current=>({...current,q:event.target.value}))}/></label><label>Kanal<select disabled={blocked} value={filters.channel} onChange={event=>setFilters(current=>({...current,channel:event.target.value}))}><option value=''>Tüm Kanallar</option>{Object.entries(channelNames).map(([channel,name])=><option key={channel} value={channel}>{name}</option>)}</select></label><label>Durum<select disabled={blocked} value={filters.status} onChange={event=>setFilters(current=>({...current,status:event.target.value}))}><option value=''>Tüm Durumlar</option>{Object.entries(statusNames).map(([status,name])=><option key={status} value={status}>{name}</option>)}</select></label><button type='button' disabled={blocked||historyLoading} onClick={()=>void loadHistory(filters)}>Filtreyi Uygula</button><button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>{setFilters({...emptyFilters});void loadHistory({...emptyFilters});}}>Filtreyi Temizle</button></section>
+    <section id='bildirim-filtreleri' tabIndex={-1} className={styles.filters} aria-label='Bildirim Filtreleri'><label className={styles.search}>Alıcı, Başlık veya Mesaj Ara<input maxLength={200} disabled={blocked} value={filters.q} onChange={event=>setFilters(current=>({...current,q:event.target.value}))}/></label><label>Kanal<select disabled={blocked} value={filters.channel} onChange={event=>setFilters(current=>({...current,channel:event.target.value}))}><option value=''>Tüm Kanallar</option>{Object.entries(channelNames).map(([channel,name])=><option key={channel} value={channel}>{name}</option>)}</select></label><label>Durum<select disabled={blocked} value={filters.status} onChange={event=>setFilters(current=>({...current,status:event.target.value}))}><option value=''>Tüm Durumlar</option>{Object.entries(statusNames).map(([status,name])=><option key={status} value={status}>{name}</option>)}</select></label><button type='button' disabled={blocked||historyLoading} onClick={()=>void loadHistory(filters)}>Filtreyi Uygula</button><button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>{setFilters({...emptyFilters});void loadHistory({...emptyFilters});}}>Filtreyi Temizle</button></section>
     {applied&&filtersChanged&&<p className='notice' role='status'>Listede önceki filtre sonuçları var. Yeni seçimi uygulamak için Filtreyi Uygula düğmesine basın.</p>}
     <div className={styles.footer}><p>{items.length} kayıt yüklendi{historyReady?' · Filtreye uyan '+matchedCount+' kayıt':''}. Özet kutuları tüm bildirimleri kapsar.</p><button type='button' className='secondary' disabled={!historyReady||historyLoading||loadingOlder||filtersChanged||blocked||!items.length} onClick={exportRecords}>Yüklenenleri Excel&apos;e Aktar</button></div>
     {historyLoading&&<p role='status'>Bildirimler yükleniyor…</p>}

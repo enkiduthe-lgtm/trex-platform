@@ -6,9 +6,9 @@ import { DatabaseService } from '../database/database.service';
 import { normalizeRedisUrl } from '../config/environment';
 import { DEFAULT_QUEUE } from '../jobs/jobs.constants';
 import { BrevoEmailProvider } from './brevo-email.provider';
-import { NotificationsService } from './notifications.service';
+import { noEarlierWhatsappPending, NotificationsService } from './notifications.service';
 import { NotificationDeliveryError } from './notification-delivery-error';
-import { sendWhatsappOrderUpdate } from './whatsapp-order.provider';
+import { sendWhatsappOrderUpdate, whatsappOrderUpdatesReady } from './whatsapp-order.provider';
 
 type DispatchRecord={channel:string;recipient:string;subject:string|null;body:string;delivery_mode:string|null;template_code:string|null;whatsapp_order_id:string|null;whatsapp_tracking_code:string|null};
 
@@ -39,7 +39,9 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
     const token=randomUUID();
     let row:DispatchRecord|undefined;
     try{
-      row=(await this.db.query<DispatchRecord>("UPDATE notifications SET status='RETRYING',attempt_count=attempt_count+1,last_attempt_at=now(),delivery_started_at=now(),delivery_token=$2,failure_reason=NULL WHERE id=$1 AND status='PENDING' RETURNING channel,recipient,subject,body,delivery_mode,template_code,whatsapp_order_id,whatsapp_tracking_code",[id,token])).rows[0];
+      row=(await this.db.query<DispatchRecord>(`UPDATE notifications n SET status='RETRYING',attempt_count=attempt_count+1,last_attempt_at=now(),delivery_started_at=now(),delivery_token=$2,failure_reason=NULL
+        WHERE id=$1 AND status='PENDING' AND (delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($3::boolean AND ${noEarlierWhatsappPending}))
+        RETURNING channel,recipient,subject,body,delivery_mode,template_code,whatsapp_order_id,whatsapp_tracking_code`,[id,token,whatsappOrderUpdatesReady()])).rows[0];
     }catch{throw new Error('Bildirim kaydı işleme alınamadı');}
     if(!row)return {claimed:false};
     try{

@@ -5,9 +5,9 @@ import { Worker } from 'bullmq';
 jest.mock('bullmq',()=>({Worker:jest.fn().mockImplementation(()=>({on:jest.fn(),close:jest.fn().mockResolvedValue(undefined)})),Queue:class{}}));
 
 describe('Exclusive notification delivery claims',()=>{
-  const id='00000000-0000-4000-8000-000000000001',saved={node:process.env.NODE_ENV,provider:process.env.NOTIFICATION_PROVIDER};
+  const id='00000000-0000-4000-8000-000000000001',saved={node:process.env.NODE_ENV,provider:process.env.NOTIFICATION_PROVIDER,whatsapp:process.env.WHATSAPP_ORDER_UPDATES};
   beforeEach(()=>{process.env.NODE_ENV='test';process.env.NOTIFICATION_PROVIDER='brevo';});
-  afterEach(()=>{if(saved.node===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=saved.node;if(saved.provider===undefined)delete process.env.NOTIFICATION_PROVIDER;else process.env.NOTIFICATION_PROVIDER=saved.provider;jest.useRealTimers();});
+  afterEach(()=>{if(saved.node===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=saved.node;if(saved.provider===undefined)delete process.env.NOTIFICATION_PROVIDER;else process.env.NOTIFICATION_PROVIDER=saved.provider;if(saved.whatsapp===undefined)delete process.env.WHATSAPP_ORDER_UPDATES;else process.env.WHATSAPP_ORDER_UPDATES=saved.whatsapp;jest.useRealTimers();});
   function setup(row:any={channel:'EMAIL',recipient:'recipient@example.test',subject:'Test',body:'Test',delivery_mode:'BREVO'}){
     const query=jest.fn().mockResolvedValueOnce({rows:row?[row]:[],rowCount:row?1:0}).mockResolvedValue({rows:[],rowCount:1});
     const brevo={send:jest.fn().mockResolvedValue({providerReference:'provider-reference'})};
@@ -16,11 +16,19 @@ describe('Exclusive notification delivery claims',()=>{
   }
   it('claims only pending records and binds the acknowledgement to its token',async()=>{
     const s=setup();await expect(s.service.dispatch(id)).resolves.toMatchObject({claimed:true,status:'SENT'});
-    expect(s.query.mock.calls[0][0]).toContain("WHERE id=$1 AND status='PENDING'");expect(s.query.mock.calls[0][0]).not.toContain("status IN ('PENDING','RETRYING')");
+    expect(s.query.mock.calls[0][0]).toContain("WHERE id=$1 AND status='PENDING'");
     const token=s.query.mock.calls[0][1][1];expect(s.brevo.send.mock.calls[0][0].idempotencyKey).toBe(token);expect(s.query.mock.calls[1][0]).toContain('delivery_token=$2');expect(s.query.mock.calls[1][1]).toEqual([id,token,'SENT','provider-reference',null]);
   });
   it('does not deliver a duplicate job when no claim is available',async()=>{
     const s=setup(null);await expect(s.service.dispatch(id)).resolves.toEqual({claimed:false});expect(s.brevo.send).not.toHaveBeenCalled();expect(s.query).toHaveBeenCalledTimes(1);
+  });
+  it('does not claim an already queued WhatsApp job when sending is paused',async()=>{
+    process.env.WHATSAPP_ORDER_UPDATES='false';
+    const s=setup(null);
+    await expect(s.service.dispatch(id)).resolves.toEqual({claimed:false});
+    expect(s.query).toHaveBeenCalledTimes(1);
+    expect(s.query.mock.calls[0][0]).toContain("delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($3::boolean");
+    expect(s.query.mock.calls[0][1]).toEqual([id,expect.any(String),false]);
   });
   it.each([false,true])('distinguishes definite rejection from uncertainty: %s',async uncertain=>{
     const s=setup();s.brevo.send.mockRejectedValue(new NotificationDeliveryError('Controlled failure',uncertain));await expect(s.service.dispatch(id)).resolves.toMatchObject({status:uncertain?'UNKNOWN':'FAILED'});expect(s.query.mock.calls[1][1][2]).toBe(uncertain?'UNKNOWN':'FAILED');

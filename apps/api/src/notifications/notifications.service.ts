@@ -10,10 +10,20 @@ import { whatsappOrderUpdatesReady } from './whatsapp-order.provider';
 type DeliveryMode='IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD';
 type NotificationRow={id:string;channel:NotificationChannel;status:string;delivery_mode:DeliveryMode|null;provider_reference?:string|null;is_simulated?:boolean;is_sensitive?:boolean;attempt_count?:number};
 type RequestInfo={actorId:string;key?:string};
+type HistoryCounts={
+  total:number;sent:number;pending:number;failed:number;unknown:number;
+  whatsapp_pending:number;whatsapp_failed:number;whatsapp_unknown:number;whatsapp_oldest_pending:Date|null;
+};
 const sensitiveRecord="COALESCE(template_code='PASSWORD_RESET' OR concat_ws(' ',subject,body) ILIKE '%/sifre-sifirla?token=%',false)";
 const publicSubject=`CASE WHEN ${sensitiveRecord} THEN 'Hesap güvenliği bildirimi' ELSE subject END`;
 const publicBody=`CASE WHEN ${sensitiveRecord} THEN 'Hesap güvenliği bildiriminin içeriği gizlidir.' ELSE body END`;
 const columns=`id,channel,recipient,${publicSubject} AS subject,${publicBody} AS body,status,sent_at,created_at,attempt_count,last_attempt_at,next_attempt_at,CASE WHEN ${sensitiveRecord} THEN NULL ELSE failure_reason END AS failure_reason,delivery_mode,${sensitiveRecord} AS is_sensitive,COALESCE(delivery_mode='MOCK' OR starts_with(provider_reference,'mock_notification_'),false) AS is_simulated`;
+export const noEarlierWhatsappPending=`NOT EXISTS (
+  SELECT 1 FROM notifications earlier
+  WHERE earlier.whatsapp_order_id=n.whatsapp_order_id AND earlier.status IN ('PENDING','RETRYING')
+    AND (CASE earlier.template_code WHEN 'ORDER_PREPARED' THEN 1 WHEN 'ORDER_SHIPPED' THEN 2 ELSE 3 END)
+      < CASE n.template_code WHEN 'ORDER_PREPARED' THEN 1 WHEN 'ORDER_SHIPPED' THEN 2 ELSE 3 END
+)`;
 @Injectable()
 export class NotificationsService {
   private pumping=false;
@@ -111,10 +121,21 @@ export class NotificationsService {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       if(query.before&&!(await client.query('SELECT id FROM notifications WHERE id=$1',[query.before])).rowCount)throw new BadRequestException('Bildirim sayfası başlangıcı bulunamadı. Listeyi yenileyin.');
       const filter=`($1::notification_channel IS NULL OR channel=$1) AND ($2::notification_status IS NULL OR status=$2) AND ($3::text IS NULL OR concat_ws(' ',recipient,${publicSubject},${publicBody}) ILIKE $3)`;
-      const counts=(await client.query<{total:number;sent:number;pending:number;failed:number;unknown:number}>("SELECT count(*)::int total,count(*) FILTER(WHERE status='SENT')::int sent,count(*) FILTER(WHERE status IN ('PENDING','RETRYING'))::int pending,count(*) FILTER(WHERE status='FAILED')::int failed,count(*) FILTER(WHERE status='UNKNOWN')::int unknown FROM notifications")).rows[0];
+      const {whatsapp_pending,whatsapp_failed,whatsapp_unknown,whatsapp_oldest_pending,...counts}=(await client.query<HistoryCounts>(`
+        SELECT count(*)::int AS total,
+          count(*) FILTER (WHERE status='SENT')::int AS sent,
+          count(*) FILTER (WHERE status IN ('PENDING','RETRYING'))::int AS pending,
+          count(*) FILTER (WHERE status='FAILED')::int AS failed,
+          count(*) FILTER (WHERE status='UNKNOWN')::int AS unknown,
+          count(*) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='PENDING')::int AS whatsapp_pending,
+          count(*) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='FAILED')::int AS whatsapp_failed,
+          count(*) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='UNKNOWN')::int AS whatsapp_unknown,
+          min(created_at) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='PENDING') AS whatsapp_oldest_pending
+        FROM notifications`)).rows[0];
+      const whatsappQueue={pending:whatsapp_pending,failed:whatsapp_failed,unknown:whatsapp_unknown,oldestPendingAt:whatsapp_oldest_pending};
       const matched=(await client.query<{count:number}>(`SELECT count(*)::int count FROM notifications WHERE ${filter}`,[channel,status,term])).rows[0].count;
       const result=await client.query<NotificationRow>(`SELECT ${columns} FROM notifications WHERE ${filter} AND ($4::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM notifications WHERE id=$4)) ORDER BY created_at DESC,id DESC LIMIT 101`,[channel,status,term,query.before??null]);
-      const rows=result.rows.slice(0,100);return {rows:rows.map(row=>this.decorate(row)),next:result.rows.length>100?rows.at(-1)?.id??null:null,counts,matchedCount:matched,filters:{channel:channel??'',status:status??'',q:text??''}};
+      const rows=result.rows.slice(0,100);return {rows:rows.map(row=>this.decorate(row)),next:result.rows.length>100?rows.at(-1)?.id??null:null,counts,whatsappQueue,matchedCount:matched,filters:{channel:channel??'',status:status??'',q:text??''}};
     });
   }
   async retry(id:string,actorId?:string){
@@ -137,12 +158,7 @@ export class NotificationsService {
       await this.db.query("UPDATE notifications SET status='UNKNOWN',failure_reason='İletim sonucu doğrulanamadı. Tekrar göndermeden önce sağlayıcı kaydını kontrol edin.',next_attempt_at=NULL WHERE status='RETRYING' AND COALESCE(delivery_started_at,last_attempt_at,created_at)<now()-interval '5 minutes'");
       const rows=(await this.db.query<{id:string}>(`SELECT n.id FROM notifications n
         WHERE n.status='PENDING' AND COALESCE(n.next_attempt_at,n.created_at)<=now()
-          AND (n.delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($1::boolean AND NOT EXISTS (
-            SELECT 1 FROM notifications earlier
-            WHERE earlier.whatsapp_order_id=n.whatsapp_order_id AND earlier.status IN ('PENDING','RETRYING')
-              AND (CASE earlier.template_code WHEN 'ORDER_PREPARED' THEN 1 WHEN 'ORDER_SHIPPED' THEN 2 ELSE 3 END)
-                < CASE n.template_code WHEN 'ORDER_PREPARED' THEN 1 WHEN 'ORDER_SHIPPED' THEN 2 ELSE 3 END
-          )))
+          AND (n.delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($1::boolean AND ${noEarlierWhatsappPending}))
         ORDER BY n.created_at,n.id LIMIT 20`,[whatsappOrderUpdatesReady()])).rows;
       for(let index=0;index<rows.length;index+=5)await Promise.all(rows.slice(index,index+5).map(row=>this.enqueue(row.id)));
       return {checked:rows.length};
