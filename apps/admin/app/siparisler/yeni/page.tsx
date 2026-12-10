@@ -13,7 +13,7 @@ import { matchesCustomer } from '../../lib/customer-search';
 import { clearPendingOrderIntent, restorePendingOrderIntent, storePendingOrderIntent, type PendingOrderIntent } from '../../lib/pending-order-intent';
 
 const money = (value:number,currency='TRY') => value.toLocaleString('tr-TR',{style:'currency',currency});
-const emptyOrderForm={salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:'',whatsappOrderUpdates:false};
+const emptyOrderForm={salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:'',whatsappOrderUpdates:false,note:''};
 export default function NewOrder() {
   const router = useRouter();
   const { permissions, checking: accessLoading, error: accessError, accessRef, refresh:refreshAccess } = useOrderPermissions();
@@ -141,6 +141,7 @@ export default function NewOrder() {
         <label>İlçe<input required maxLength={100} value={form.district} onChange={event=>setForm({...form,district:event.target.value})}/></label>
         <label>Posta kodu<input maxLength={20} value={form.postalCode} onChange={event=>setForm({...form,postalCode:event.target.value})}/></label>
         <label className={styles.fullWidth}>Teslimat adresi<textarea required maxLength={500} value={form.addressLine} onChange={event=>setForm({...form,addressLine:event.target.value})}/></label>
+        <label className={styles.fullWidth}>Sipariş açıklaması (isteğe bağlı)<textarea maxLength={1000} value={form.note} onChange={event=>setForm({...form,note:event.target.value})}/></label>
       </div><label style={{display:'flex',alignItems:'center',gap:8}}><input style={{width:'auto'}} type="checkbox" checked={form.whatsappOrderUpdates} onChange={event=>setForm({...form,whatsappOrderUpdates:event.target.checked})}/> Müşteri bu numaraya WhatsApp sipariş bildirimleri gönderilmesini onayladı.</label></fieldset>
       {unavailable&&<p role="alert">Önce aktif bir depo ve TL fiyatı olan aktif ürün ekleyin.</p>}
       <fieldset disabled={accessLoading||!recoveryReady||!permissions.create||busy||unavailable||!!receipt||uncertain||expiredRecoveryHold}><legend>Ürünler</legend>

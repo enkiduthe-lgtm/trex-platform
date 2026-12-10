@@ -208,7 +208,7 @@ export class OrdersService {
       'SELECT id,admin_note FROM orders WHERE archived_at IS NULL AND admin_note IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 100',
     )).rows;
   }
-  async updateNote(id:string,note:string|undefined,userId:string) {
+  async updateNote(id:string,note:string|undefined,userId:string,expectedNote?:string|null) {
     const value=note?.trim()||null;
     return this.db.transaction(async client=>{
       const order=await client.query<{id:string;admin_note:string|null}>(
@@ -216,6 +216,9 @@ export class OrdersService {
       );
       if(!order.rows[0])throw new NotFoundException('Aktif sipariş bulunamadı');
       if(order.rows[0].admin_note===value)return order.rows[0];
+      if(expectedNote!==undefined&&order.rows[0].admin_note!==expectedNote){
+        throw new ConflictException('Sipariş açıklaması başka bir işlemde değişti. Güncel açıklamayı yükleyip taslağınızı kontrol edin.');
+      }
       const updated=await client.query<{id:string;admin_note:string|null}>(
         'UPDATE orders SET admin_note=$1 WHERE id=$2 RETURNING id,admin_note',[value,id],
       );
@@ -321,7 +324,7 @@ export class OrdersService {
   }
   async detail(id:string) {
     const result=await this.db.query<{contact_name:string|null;contact_email:string|null}>(`SELECT o.id,o.customer_id,dealer.id AS dealer_id,COALESCE(NULLIF(dealer.company_name,''),dealer.contact_name) AS dealer_name,level.name AS dealer_level_name,o.order_number,o.status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${canCancelOrder} AS can_cancel,o.sales_channel,o.total_amount,o.cod_service_fee,o.currency,o.created_at,COALESCE(c.email,cs.contact_email) AS customer_email,cs.contact_email,cs.contact_name,
-      o.archived_at,o.archive_reason,COALESCE(cs.discount_amount,0)::text AS discount_amount,
+      o.archived_at,o.archive_reason,o.admin_note,COALESCE(cs.discount_amount,0)::text AS discount_amount,
       (${orderPriceEditable} AND COALESCE(cs.discount_amount,0)=0) AS price_editable,
       (${orderPriceEditable} AND COALESCE(cs.discount_amount,0)=0
       AND NOT EXISTS(SELECT 1 FROM picking_sessions ps WHERE ps.order_id=o.id AND ps.status<>'OPEN')

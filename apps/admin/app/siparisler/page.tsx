@@ -362,10 +362,11 @@ function OrdersContent() {
     try {
       const result = await apiInView<OrderNote>(inView,`/admin/orders/${order.id}/note`, {
         method: "PATCH",
-        body: JSON.stringify({ note: submittedNote }),
+        body: JSON.stringify({ note: submittedNote, expectedNote: order.admin_note??null }),
       });
       if(!active())return;
       if(!result||typeof result.id!=='string'||result.id.toLowerCase()!==order.id.toLowerCase()||!(result.admin_note===null||typeof result.admin_note==='string'))throw new Error('Kaydedilen açıklama yanıtı doğrulanamadı. Taslağınız korunuyor.');
+      setOrders(current=>current.map(item=>item.id===order.id?{...item,admin_note:result.admin_note}:item));
       if ((noteRevisions.current.get(order.id) ?? 0) === submittedRevision) {
         dirtyNotes.current.delete(order.id);
         setOrderNotes((current) => ({ ...current, [order.id]: result.admin_note ?? "" }));
@@ -721,6 +722,7 @@ function OrdersContent() {
                       style={{ minWidth: 160, minHeight: 42, resize: "vertical" }}
                     /> : <small>{orderNotes[order.id] || "—"}</small>}
                     {savingNotes.has(order.id) && <small>Kaydediliyor…</small>}
+                    {canEdit&&dirtyNotes.current.has(order.id)&&<small>Kayıtlı açıklama: {order.admin_note??'—'}</small>}
                     {canEdit && dirtyNotes.current.has(order.id) && !savingNotes.has(order.id) && <button type="button" className={styles.approveLink} disabled={actionsDisabled} onClick={() => void saveOrderNote(order)}>Açıklamayı Kaydet</button>}
                   </td>
                 </tr>

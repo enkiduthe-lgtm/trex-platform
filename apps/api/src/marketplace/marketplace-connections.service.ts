@@ -224,8 +224,14 @@ export class MarketplaceConnectionsService {
         const id = hb ? row.hepsiburadaSku ?? row.HepsiburadaSku ?? row.hbSku : row.n11ProductId ?? row.id;
         const name = hb ? row.productName ?? row.ProductName : row.title;
         const barcode = row.barcode ?? row.Barcode;
+        const stock=row.availableStock??row.AvailableStock,price=row.price??row.Price;
+        const storeListing=hb&&!testCatalog?{
+          stock:typeof stock==='number'&&Number.isSafeInteger(stock)&&stock>=0?stock:null,
+          price:typeof price==='number'&&Number.isFinite(price)&&price>=0?price:null,
+        }:undefined;
         return [{sku: code.trim(), externalId: typeof id === 'string' || typeof id === 'number' ? String(id).slice(0,200) : null,
-          name: typeof name === 'string' ? name.slice(0,300) : code.trim(), barcode: typeof barcode === 'string' ? barcode : null}];
+          name: typeof name === 'string' ? name.slice(0,300) : code.trim(), barcode: typeof barcode === 'string' ? barcode : null,
+          ...(storeListing?{storeListing}:{})}];
       });
       const count = hb && !testCatalog ? body.totalCount ?? body.TotalCount : body.totalElements;
       return {status: 'CONNECTED' as const, httpStatus, products, hasNext: typeof count === 'number' ? (page + 1) * size < count : rows.length >= size};
@@ -258,7 +264,11 @@ export class MarketplaceConnectionsService {
     this.requireProducts(result, connection.environment);
     const storeProducts = lookup ? result.products.filter(product => product.sku === lookup) : result.products;
     const [products, matches] = await Promise.all([
-      this.db.query<{id:string;name:string;sku:string;barcode:string|null}>("SELECT id,name,sku,barcode FROM products WHERE status='ACTIVE' ORDER BY name,id"),
+      this.db.query<{id:string;name:string;sku:string;barcode:string|null;available_quantity:number|null}>(`SELECT p.id,p.name,p.sku,p.barcode,
+          (i.physical_quantity-i.reserved_quantity)::int AS available_quantity FROM products p
+        LEFT JOIN inventory i ON i.product_id=p.id AND i.warehouse_id=(
+          SELECT id FROM warehouses WHERE is_active=true ORDER BY (code='GENEL_STOK') DESC,name,id LIMIT 1
+        ) WHERE p.status='ACTIVE' ORDER BY p.name,p.id`),
       this.db.query<{external_sku:string;product_id:string}>(`SELECT external_sku,product_id FROM marketplace_product_matches
         WHERE provider=$1 AND environment=$2 AND account_key=$3 AND external_sku = ANY($4::text[])`,
         [connection.provider, connection.environment, connection.accountKey, storeProducts.map(product => product.sku)]),

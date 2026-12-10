@@ -63,7 +63,7 @@ export class CheckoutService {
         await client.query('UPDATE inventory SET reserved_quantity=reserved_quantity+$1, updated_at=now() WHERE product_id=$2 AND warehouse_id=$3', [item.quantity, item.product_id, dto.warehouseId]);
       }
       const checkout = await client.query<{ id: string }>("INSERT INTO checkout_sessions (cart_id,total_amount,coupon_id,discount_amount,contact_email,contact_name,expires_at,whatsapp_updates_phone) VALUES ($1,$2,$3,$4,$5,$6,now() + ($7 * interval '1 minute'),CASE WHEN $8 THEN whatsapp_order_phone($9) END) RETURNING id", [dto.cartId, formatCents(total), couponId, formatCents(discount), dto.contactEmail.trim().toLowerCase(), dto.recipientName.trim(), dto.reservationMinutes,dto.whatsappOrderUpdates===true,dto.phone]);
-      const activeLegal = await client.query<{ id: string; code: string; version: string }>("SELECT id,code,version FROM legal_documents WHERE is_active=true AND published_at IS NOT NULL ORDER BY code");
+      const activeLegal = await client.query<{ id: string; code: string; version: string }>("SELECT id,code,version FROM legal_documents WHERE is_active=true AND published_at IS NOT NULL AND code<>'bayilik-sozlesmesi' ORDER BY code");
       const accepted = new Set((dto.legalAcceptances ?? []).map(item => `${item.code}:${item.version}`));
       if (activeLegal.rows.some(document => !accepted.has(`${document.code}:${document.version}`))) throw new ConflictException('Devam etmek için güncel yasal metinleri onaylayın.');
       for (const document of activeLegal.rows) {

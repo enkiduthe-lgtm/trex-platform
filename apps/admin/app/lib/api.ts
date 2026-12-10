@@ -49,20 +49,52 @@ export async function logout() {
 }
 let refreshInFlight:Promise<boolean>|null=null;
 let refreshGeneration:number|null=null;
+let readinessInFlight:Promise<boolean>|null=null;
+const serverUnavailable='Sunucuya geçici olarak ulaşılamıyor. Biraz sonra bilgileri yeniden yükleyin.';
+
+function isGatewayFailure(response:Response){
+  return [502,503,504].includes(response.status)
+    || (response.status===500&&!response.headers.get('content-type')?.includes('json'));
+}
+
+function waitForPanelApi(){
+  if(!readinessInFlight){
+    readinessInFlight=(async()=>{
+      const deadline=Date.now()+55_000;
+      while(Date.now()<deadline){
+        try{
+          const response=await fetch(`${apiBaseUrl}/health`,{
+            cache:'no-store',signal:AbortSignal.timeout(Math.min(5000,Math.max(1,deadline-Date.now()))),
+          });
+          const ready=response.ok&&response.headers.get('content-type')?.includes('json');
+          void response.body?.cancel().catch(()=>{});
+          if(ready)return true;
+        }catch{}
+        const remaining=deadline-Date.now();
+        if(remaining>0)await new Promise(resolve=>setTimeout(resolve,Math.min(2200,remaining)));
+      }
+      return false;
+    })().finally(()=>{readinessInFlight=null;});
+  }
+  return readinessInFlight;
+}
 function refreshAccessToken(){
   if(!refreshInFlight||refreshGeneration!==sessionGeneration){
     const generation=sessionGeneration;
-    const current=performRefresh(generation).catch(()=>false).finally(()=>{if(refreshInFlight===current){refreshInFlight=null;refreshGeneration=null;}});
+    const current=performRefresh(generation).finally(()=>{if(refreshInFlight===current){refreshInFlight=null;refreshGeneration=null;}});
     refreshInFlight=current;refreshGeneration=generation;
   }
   return refreshInFlight;
 }
 async function performRefresh(generation:number) {
   const startingToken=getToken(),expectedSubject=boundSubject??tokenSubject(startingToken);
-  const response = await fetch(`${apiBaseUrl}/auth/refresh`, { method: 'POST', credentials: 'include', cache: 'no-store' });
-  if (!response.ok) return false;
+  const response=await fetch(`${apiBaseUrl}/auth/refresh`,{method:'POST',credentials:'include',cache:'no-store'})
+    .catch(()=>{throw new ApiError(serverUnavailable,503);});
+  if(response.status===401||response.status===403)return false;
+  if(!response.ok)throw new ApiError(serverUnavailable,response.status);
   const body = await response.json().catch(() => null);
-  if(typeof body?.accessToken!=='string'||!body.accessToken||generation!==sessionGeneration||getToken()!==startingToken)return false;
+  if(generation!==sessionGeneration||getToken()!==startingToken)return false;
+  if(typeof body?.accessToken!=='string'||!body.accessToken)throw new ApiError(serverUnavailable,503);
   if(expectedSubject&&tokenSubject(body.accessToken)!==expectedSubject)return false;
   setToken(body.accessToken,false);
   return true;
@@ -92,13 +124,37 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
     if(subject&&tokenSubject(getToken())!==subject){sessionGeneration++;returnToLogin();throw new SessionChangedError();}
   };
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+  const request=()=>fetch(`${apiBaseUrl}${path}`,{
+    ...init,credentials:'include',cache:'no-store',
+    headers:{...(init.body&&!isFormData?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{}),...init.headers},
+  });
+  const mayRetryRead=()=>!changesData&&!init.signal?.aborted&&isFeedbackCurrent();
+  const retryRead=async()=>{
+    const ready=await waitForPanelApi();assertSession();
+    init.signal?.throwIfAborted();
+    if(!isFeedbackCurrent())throw new DOMException('Ekran değişti.','AbortError');
+    if(!ready)throw new ApiError(serverUnavailable,503);
+    return request();
+  };
   let response:Response;
-  try{response = await fetch(`${apiBaseUrl}${path}`, {
-    ...init,
-    credentials: 'include',
-    cache: 'no-store',
-    headers: { ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
-  });}catch(error){assertSession();if(changesData&&isFeedbackCurrent())notifyPanelError('Sunucuya ulaşılamadı. İşlemin kaydedilip kaydedilmediğini kontrol etmeden tekrar göndermeyin.',undefined,feedbackScope);throw error;}
+  let repeatedRead=false;
+  try{
+    try{response=await request();}catch(error){
+      assertSession();
+      if(!mayRetryRead()||!(error instanceof TypeError))throw error;
+      repeatedRead=true;response=await retryRead();
+    }
+    assertSession();
+    if(!repeatedRead&&mayRetryRead()&&isGatewayFailure(response)){
+      void response.body?.cancel().catch(()=>{});
+      response=await retryRead();
+    }
+  }catch(error){
+    assertSession();
+    if(changesData&&isFeedbackCurrent())notifyPanelError('Sunucuya ulaşılamadı. İşlemin kaydedilip kaydedilmediğini kontrol etmeden tekrar göndermeyin.',undefined,feedbackScope);
+    if(!changesData&&error instanceof TypeError)throw new ApiError(serverUnavailable,503);
+    throw error;
+  }
   assertSession();
   // Access tokens are intentionally short-lived. Renew once through the secure
   // refresh-cookie flow so an active panel session does not appear empty.
@@ -106,11 +162,12 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
     if(!retried&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent);
     throw new SessionChangedError();
   }
-  if(response.status===401&&!retried&&!['/auth/refresh','/auth/login'].includes(path)){
-    const refreshed=await refreshAccessToken();assertSession();
+  if(response.status===401&&!retried&&!['/auth/refresh','/auth/login','/auth/login-challenge'].includes(path)){
+    let refreshed:boolean;
+    try{refreshed=await refreshAccessToken();}finally{assertSession();}
     if(refreshed||getToken()!==token&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent);
   }
-  if (response.status === 401 && !['/auth/login','/auth/refresh','/auth/logout'].includes(path)) {
+  if (response.status === 401 && !['/auth/login','/auth/login-challenge','/auth/refresh','/auth/logout'].includes(path)) {
     clearToken();
     if (typeof window !== 'undefined' && window.location.pathname !== '/giris') window.location.replace('/giris');
   }
@@ -119,7 +176,7 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
     const body = await response.json().catch(() => null);
     if(failureGeneration!==sessionGeneration)throw new SessionChangedError();
     const message=Array.isArray(body?.message)?body.message.join(' · '):body?.message;
-    const explanation=String(message??`İşlem tamamlanamadı (${response.status})`);
+    const explanation=String(message??(isGatewayFailure(response)?serverUnavailable:`İşlem tamamlanamadı (${response.status})`));
     if(changesData&&isFeedbackCurrent())notifyPanelError(explanation,response.status,feedbackScope);
     throw new ApiError(explanation,response.status);
   }

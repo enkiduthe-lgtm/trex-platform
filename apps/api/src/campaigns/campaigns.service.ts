@@ -10,7 +10,32 @@ type Receipt={id:string;replayed?:boolean};
 @Injectable()
 export class CampaignsService {
   constructor(private readonly db:DatabaseService){}
-  async list(){return (await this.db.query(`SELECT p.id,p.name,p.status,p.starts_at,p.ends_at,p.created_at,COUNT(c.id)::int AS coupon_count FROM campaigns p LEFT JOIN coupons c ON c.campaign_id=p.id GROUP BY p.id ORDER BY p.created_at DESC,p.id DESC`)).rows;}
+  async list(){
+    return (await this.db.query(`SELECT c.id,c.name,c.status,c.starts_at,c.ends_at,c.created_at,
+      (SELECT count(*)::int FROM coupons WHERE campaign_id=c.id) AS coupon_count,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'sku',p.sku) ORDER BY p.name,p.id)
+        FROM campaign_dealer_products cp JOIN products p ON p.id=cp.product_id WHERE cp.campaign_id=c.id),'[]'::jsonb) AS dealer_products
+      FROM campaigns c ORDER BY c.created_at DESC,c.id DESC`)).rows;
+  }
+  async listDealerProducts(){
+    return (await this.db.query("SELECT id,name,sku FROM products WHERE status='ACTIVE' ORDER BY name,id")).rows;
+  }
+  async setDealerProduct(campaignId:string,productId:string,enabled:boolean,actorId:string){
+    return this.db.transaction(async client=>{
+      const campaign=(await client.query<{status:string}>('SELECT status FROM campaigns WHERE id=$1 FOR UPDATE',[campaignId])).rows[0];
+      if(!campaign)throw new NotFoundException('Kampanya bulunamadı.');
+      if(campaign.status==='ARCHIVED')throw new ConflictException('Arşivlenen kampanyanın ürünleri değiştirilemez.');
+      if(enabled){
+        const product=await client.query("SELECT id FROM products WHERE id=$1 AND status='ACTIVE' FOR SHARE",[productId]);
+        if(!product.rowCount)throw new NotFoundException('Aktif ürün bulunamadı.');
+      }
+      const result=await client.query(enabled
+        ? 'INSERT INTO campaign_dealer_products(campaign_id,product_id) VALUES($1,$2) ON CONFLICT DO NOTHING'
+        : 'DELETE FROM campaign_dealer_products WHERE campaign_id=$1 AND product_id=$2',[campaignId,productId]);
+      if(result.rowCount)await this.audit(client,actorId,enabled?'campaign.dealer_product.added':'campaign.dealer_product.removed','campaign',campaignId,{productId});
+      return {campaignId,productId,enabled};
+    });
+  }
   async listCoupons(){return (await this.db.query(`SELECT c.id,c.campaign_id,c.code,c.discount_type,c.discount_value,c.usage_limit,c.used_count,c.starts_at,c.ends_at,p.name AS campaign_name,p.status AS campaign_status FROM coupons c JOIN campaigns p ON p.id=c.campaign_id ORDER BY c.created_at DESC,c.id DESC`)).rows;}
   async create(name:string,actorId:string,startsAt?:string,endsAt?:string,key?:string){
     const title=name.trim(),window=this.validateWindow(startsAt,endsAt);

@@ -24,9 +24,7 @@ export default function LoginPage() {
     setChallengeError(false);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 65_000);
-    void fetch(apiBaseUrl + '/auth/login-challenge', { cache: 'no-store', signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error('Login challenge unavailable');
-      const result: { siteKey?: unknown } = await response.json();
+    void api<{siteKey?:unknown}>('/auth/login-challenge',{signal:controller.signal}).then(result => {
       if (result.siteKey !== null && (typeof result.siteKey !== 'string' || !result.siteKey)) {
         throw new Error('Invalid login challenge configuration');
       }

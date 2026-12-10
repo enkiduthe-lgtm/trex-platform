@@ -10,7 +10,8 @@ import { createActionLock, createRequestGate } from '../lib/async-controls';
 import { financeDateTime } from '../lib/finance-report';
 import styles from './workspace.module.css';
 
-type Campaign={id:string;name:string;status:'DRAFT'|'ACTIVE'|'PAUSED'|'ARCHIVED';starts_at:string|null;ends_at:string|null;coupon_count:number};
+type CampaignProduct={id:string;name:string;sku:string};
+type Campaign={id:string;name:string;status:'DRAFT'|'ACTIVE'|'PAUSED'|'ARCHIVED';starts_at:string|null;ends_at:string|null;coupon_count:number;dealer_products?:CampaignProduct[]};
 type Coupon={id:string;campaign_id:string;campaign_name:string;campaign_status:string;code:string;discount_type:'FIXED_TRY'|'PERCENT';discount_value:string;usage_limit:number|null;used_count:number;starts_at:string|null;ends_at:string|null};
 const emptyCampaign=()=>({name:'',startsAt:'',endsAt:''});
 const emptyCoupon=()=>({campaignId:'',code:'',discountType:'PERCENT',discountValue:'',usageLimit:'',startsAt:'',endsAt:''});
@@ -33,12 +34,32 @@ export function CampaignsWorkspace(){
   const [campaignError,setCampaignError]=useState(''),[couponError,setCouponError]=useState(''),[message,setMessage]=useState('');
   const [campaign,setCampaign]=useState(emptyCampaign),[coupon,setCoupon]=useState(emptyCoupon),[editor,setEditor]=useState<'campaign'|'coupon'|null>(null);
   const [busy,setBusy]=useState(false),[query,setQuery]=useState(''),[statusFilter,setStatusFilter]=useState('');
+  const [productCampaignId,setProductCampaignId]=useState(''),[productId,setProductId]=useState('');
+  const [dealerProducts,setDealerProducts]=useState<CampaignProduct[]|null>(null),[productError,setProductError]=useState('');
   const campaignSubmission=useFinanceSubmission('/admin/campaigns/idempotent','id','Kampanya',{storageScope:'campaign-create',restoreWhen:!accessLoading&&!accessError&&permissions.campaignCreate});
   const couponSubmission=useFinanceSubmission('/admin/campaigns/'+coupon.campaignId+'/coupons/idempotent','id','Hediye Çeki',{storageScope:'coupon-create',restoreWhen:!accessLoading&&!accessError&&permissions.campaignCreate});
   const alive=useRef(true),campaignGate=useRef(createRequestGate()),couponGate=useRef(createRequestGate()),actionLock=useRef(createActionLock()),campaignReadyRef=useRef(false),couponReadyRef=useRef(false);
   const pending=Boolean(campaignSubmission.pending||couponSubmission.pending),expiredHold=(campaignSubmission.recoveryExpired&&!campaignSubmission.expiredAcknowledged)||(couponSubmission.recoveryExpired&&!couponSubmission.expiredAcknowledged),blocked=busy||campaignSubmission.busy||couponSubmission.busy||pending,writeBlocked=blocked||expiredHold;
   const shownCampaigns=campaigns.filter(item=>(!statusFilter||item.status===statusFilter)&&(!query.trim()||item.name.toLocaleLowerCase('tr-TR').includes(query.trim().toLocaleLowerCase('tr-TR'))));
   const shownCoupons=coupons.filter(item=>(!statusFilter||item.campaign_status===statusFilter)&&(!query.trim()||(item.code+' '+item.campaign_name).toLocaleLowerCase('tr-TR').includes(query.trim().toLocaleLowerCase('tr-TR'))));
+  const productCampaign=campaigns.find(item=>item.id===productCampaignId&&item.status!=='ARCHIVED');
+  const attachedProducts=productCampaign?.dealer_products??[];
+  const mayEditProducts=campaignReady&&!accessLoading&&!writeBlocked&&permissions.campaignEdit;
+  async function loadDealerProducts(){
+    setProductError('');
+    try{setDealerProducts(await api<CampaignProduct[]>('/admin/campaigns/dealer-products'));}
+    catch(error){setProductError(error instanceof Error?error.message:'Ürün listesi alınamadı.');}
+  }
+  async function updateDealerProduct(id:string,enabled:boolean){
+    if(!id||!productCampaign||!mayEditProducts||!actionLock.current.acquire())return;
+    setBusy(true);setProductError('');setMessage('');
+    try{
+      const result=await api<{campaignId:string;productId:string;enabled:boolean}>('/admin/campaigns/'+productCampaign.id+'/dealer-products/'+id,{method:'PUT',body:JSON.stringify({enabled})});
+      if(result?.campaignId!==productCampaign.id||result.productId!==id||result.enabled!==enabled)throw new Error('Kampanya ürününün durumu doğrulanamadı.');
+      setProductId('');await loadCampaigns();
+    }catch(error){setProductError(error instanceof Error?error.message:'Kampanya ürünü kaydedilemedi.');await loadCampaigns();}
+    finally{actionLock.current.release();setBusy(false);}
+  }
   async function loadCampaigns(){
     const ticket=campaignGate.current.begin();campaignReadyRef.current=false;setCampaignReady(false);setCampaignLoading(true);setCampaignError('');
     try{const result=await api<Campaign[]>('/admin/campaigns');if(!alive.current||!campaignGate.current.isCurrent(ticket))return;
@@ -106,6 +127,24 @@ export function CampaignsWorkspace(){
     <ExpiredWriteNotice expired={campaignSubmission.recoveryExpired} acknowledged={campaignSubmission.expiredAcknowledged} canAcknowledge={campaignReady&&!campaignLoading} onAcknowledge={campaignSubmission.acknowledgeExpiredRecovery} itemName='Kampanya'/>
     <ExpiredWriteNotice expired={couponSubmission.recoveryExpired} acknowledged={couponSubmission.expiredAcknowledged} canAcknowledge={campaignReady&&couponReady&&!campaignLoading&&!couponLoading} onAcknowledge={couponSubmission.acknowledgeExpiredRecovery} itemName='Hediye Çeki'/>
     <div className={styles.metrics}><article><p>Toplam Kampanya</p><h2>{campaignReady?campaigns.length:'—'}</h2></article><article><p>Etkin Kampanya</p><h2>{campaignReady?campaigns.filter(item=>item.status==='ACTIVE').length:'—'}</h2></article><article><p>Hediye Çeki</p><h2>{couponReady?coupons.length:'—'}</h2></article><article><p>Kullanılan Çek</p><h2>{couponReady?coupons.reduce((sum,item)=>sum+item.used_count,0):'—'}</h2></article></div>
+    {tab==='campaigns'&&campaigns.some(item=>item.status!=='ARCHIVED')&&<section className='form-card' aria-label='Bayi kampanya ürünleri'>
+      <h2>Bayi Kampanya Ürünleri</h2>
+      <p>Etkin kampanyanın ürünleri bayi kataloğunda işaretlenir. Alım fiyatı bayi seviyesinden gelir. Sipariş için aktif ürün, tanımlı tekli bayi fiyatı ve stok gerekir.</p>
+      <div className={styles.formGrid}>
+        <label>Kampanya<select value={productCampaignId} disabled={!campaignReady||busy} onChange={event=>{setProductCampaignId(event.target.value);setProductId('');setProductError('');if(event.target.value&&permissions.campaignEdit&&!dealerProducts)void loadDealerProducts();}}>
+          <option value=''>Kampanya seçin</option>{campaigns.filter(item=>item.status!=='ARCHIVED').map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        {productCampaign&&permissions.campaignEdit&&<label>Ürün<select value={productId} disabled={!mayEditProducts||!dealerProducts} onChange={event=>setProductId(event.target.value)}>
+          <option value=''>{dealerProducts?'Ürün seçin':'Ürün listesi bekleniyor'}</option>{dealerProducts?.filter(item=>!attachedProducts.some(attached=>attached.id===item.id)).map(item=><option key={item.id} value={item.id}>{item.name} · {item.sku}</option>)}
+        </select></label>}
+      </div>
+      {productError&&<p className='notice' role='alert'>{productError}</p>}
+      {productCampaign&&permissions.campaignEdit&&<div className={styles.actions}>
+        {!dealerProducts&&productError&&<button type='button' className='secondary' onClick={()=>void loadDealerProducts()}>Ürün Listesini Yenile</button>}
+        <button type='button' disabled={!productId||!mayEditProducts} onClick={()=>void updateDealerProduct(productId,true)}>Kampanyaya Ürün Ekle</button>
+      </div>}
+      {productCampaign&&<ul>{attachedProducts.map(item=><li key={item.id}>{item.name} · {item.sku} {permissions.campaignEdit&&<button type='button' className='secondary' disabled={!mayEditProducts} onClick={()=>void updateDealerProduct(item.id,false)}>Kaldır</button>}</li>)}</ul>}
+    </section>}
     {editor&&permissions.campaignCreate&&<form className='form-card' onSubmit={event=>submit(event,editor)}><h2>{editor==='campaign'?'Yeni Kampanya':'Yeni Hediye Çeki'}</h2><fieldset className={styles.fields} disabled={writeBlocked||accessLoading||!campaignReady||editor==='coupon'&&!couponReady}><div className={styles.formGrid}>
       {editor==='campaign'?<label className={styles.wide}>Kampanya Adı<input required maxLength={160} value={campaign.name} onChange={event=>setCampaign(current=>({...current,name:event.target.value}))}/></label>:<>
       <label>Kampanya<select required value={coupon.campaignId} onChange={event=>setCoupon(current=>({...current,campaignId:event.target.value}))}><option value=''>Kampanya Seçin</option>{campaigns.filter(item=>item.status!=='ARCHIVED').map(item=><option key={item.id} value={item.id}>{item.name} · {statusNames[item.status]}</option>)}</select></label>

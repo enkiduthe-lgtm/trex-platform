@@ -7,8 +7,8 @@ import styles from './marketplace-view.module.css';
 import { SavedMatches } from './saved-matches';
 
 type Provider = 'HEPSIBURADA' | 'N11';
-type StoreProduct = { sku: string; name: string; externalId: string | null; barcode: string | null };
-type LocalProduct = { id: string; name: string; sku: string; barcode: string | null };
+type StoreProduct = { sku: string; name: string; externalId: string | null; barcode: string | null;storeListing?:{stock:number|null;price:number|null} };
+type LocalProduct = { id: string; name: string; sku: string; barcode: string | null;available_quantity?:number|null };
 type Catalog = {
   environment: 'sandbox' | 'production'; products: StoreProduct[]; localProducts: LocalProduct[];
   matches: Record<string, string>; hasNext: boolean; revision: string;
@@ -27,9 +27,21 @@ export function ProductMatches() {
   const [saving, setSaving] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const showListing=provider==='HEPSIBURADA'&&catalog?.environment==='production';
+  const [initialized,setInitialized] = useState(false);
+
+  useEffect(()=>{
+    const query=new URLSearchParams(window.location.search);
+    const store=query.get('provider');
+    const sku=query.get('sku')?.trim().slice(0,200)??'';
+    if(store==='HEPSIBURADA'||store==='N11')setProvider(store);
+    setDraftSku(sku);
+    setSearchSku(sku);
+    setInitialized(true);
+  },[]);
 
   useEffect(() => {
-    if (view !== 'catalog') return;
+    if (!initialized||view !== 'catalog') return;
     let active = true;
     setLoading(true);
     setCatalog(null);
@@ -55,7 +67,7 @@ export function ProductMatches() {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [provider,page,attempt,searchSku,view]);
+  }, [initialized,provider,page,attempt,searchSku,view]);
 
   async function changeMatch(sku: string, method: 'PUT' | 'DELETE') {
     const productId = method === 'DELETE' ? catalog?.matches[sku] : choices[sku];
@@ -114,10 +126,12 @@ export function ProductMatches() {
     {catalog && !catalog.products.length && <p className={styles.empty}>{searchSku ? 'Bu stok koduyla mağaza ürünü bulunamadı.' : 'Bağlantı başarılı. Bu sayfada eşleştirilecek mağaza ürünü yok.'}</p>}
     {catalog && catalog.products.length > 0 && <div className={styles.tableWrap}>
       <table className={styles.matchTable}>
-        <thead><tr><th scope="col">Mağaza ürünü</th><th scope="col">TREX ürünü</th><th scope="col">Eşleştirme</th></tr></thead>
+        <thead><tr><th scope="col">Mağaza ürünü</th><th scope="col">TREX ürünü</th>{showListing&&<th scope="col">Hepsiburada stok ve fiyatı</th>}<th scope="col">Eşleştirme</th></tr></thead>
         <tbody>{catalog.products.map(product => {
           const selected = Object.hasOwn(choices, product.sku) ? choices[product.sku] : '';
           const saved = Object.hasOwn(catalog.matches, product.sku) ? catalog.matches[product.sku] : '';
+          const quantity=catalog.localProducts.find(local=>local.id===saved)?.available_quantity;
+          const stock=product.storeListing?.stock,price=product.storeListing?.price;
           return <tr key={product.sku}>
             <td><b>{product.name}</b><small>{product.sku}{product.externalId && ` · ${product.externalId}`}</small></td>
             <td><select aria-label={`${product.sku} için TREX ürünü`} value={selected} disabled={!!saving} onChange={event=>setChoices(current=>({...current,[product.sku]:event.target.value}))}>
@@ -125,6 +139,11 @@ export function ProductMatches() {
               {saved && !catalog.localProducts.some(local=>local.id===saved) && <option value={saved} disabled>Kayıtlı ürün artık aktif değil</option>}
               {catalog.localProducts.map(local=><option key={local.id} value={local.id}>{local.name} · {local.sku}</option>)}
             </select></td>
+            {showListing&&<td>
+              <strong>{price==null?'Fiyat bilgisi yok':price.toLocaleString('tr-TR',{style:'currency',currency:'TRY'})}</strong>
+              <small>Mağaza stoku {stock??'—'} · TREX sevk stoku {quantity??'—'}</small>
+              {stock!=null&&quantity!=null&&stock!==quantity&&<small className={styles.waiting}>Stok farkı var</small>}
+            </td>}
             <td><div className={styles.matchActions}>
               {saved && selected===saved ? <span className={styles.storeStatus}>Eşleştirildi</span> :
                 <button type="button" disabled={!selected || !!saving} onClick={()=>void changeMatch(product.sku,'PUT')}>Eşleştirmeyi kaydet</button>}

@@ -36,6 +36,18 @@ describe('Marketplace product matches', () => {
     expect(result.hasNext).toBe(false);
   });
 
+  it('keeps sold-out stock and the listing price visible for live Hepsiburada comparisons',async()=>{
+    const {service}=setup('production',{merchantId:'shop-id',username:'test-user',password:'test-password'});
+    global.fetch=jest.fn().mockResolvedValue(Response.json({listings:[
+      {MerchantSku:'TEA-01',AvailableStock:0,Price:749.99},
+      {MerchantSku:'TEA-02',AvailableStock:-1,Price:null},
+    ]}));
+    const {products}=await service.catalog('HEPSIBURADA',0);
+    expect(products.map(product=>product.storeListing)).toEqual([
+      {stock:0,price:749.99},{stock:null,price:null},
+    ]);
+  });
+
   it('prevents saving an n11 SKU absent from the selected store', async () => {
     const {service,query} = setup('production',{apiKey:'test-key',apiSecret:'test-secret'});
     const fetchMock = jest.fn().mockImplementation(async () => new Response(JSON.stringify({content:[],totalElements:0}),{status:200}));

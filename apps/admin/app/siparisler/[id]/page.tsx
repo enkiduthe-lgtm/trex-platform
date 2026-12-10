@@ -11,6 +11,7 @@ import { financeDateTime } from "../../lib/finance-report";
 import { createActionLock } from "../../lib/async-controls";
 import { useOrderPermissions } from '../../lib/use-order-permissions';
 import { needsTransferMatching, nextPreparationAction, orderQueueStatus } from "../../lib/order-queue";
+import { OrderNote } from "./order-note";
 import styles from "../orders.module.css";
 
 const preparationAction = (order:Detail) => nextPreparationAction({
@@ -28,6 +29,7 @@ type Detail = {
   customer_id?: string | null;
   dealer_id?: string | null; dealer_name?: string | null; dealer_level_name?: string | null;
   order_number: string;
+  admin_note?:string|null;
   sales_channel: string;
   status: string;
   sales_status?: string;
@@ -633,6 +635,10 @@ export default function OrderDetail() {
                 {canEdit && data.price_editable && ["PENDING_PAYMENT", "PROCESSING"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/fiyatlar`}>Sipariş fiyatlarını değiştir</Link>}
               </div>
             </section>
+            <OrderNote key={data.id} id={data.id} note={data.admin_note??null}
+              editable={permissionsReady&&!permissionsError&&canEdit&&!data.archived_at}
+              blocked={flowBusy||cancelling} onRefresh={()=>void refreshDetails()}
+              onSaved={note=>setData(current=>current?.id===data.id?{...current,admin_note:note}:current)}/>
             <section className={styles.detailCard}>
               {data.dealer_id && <div className={styles.cardActions}><strong>Siparişi Veren Bayi: {data.dealer_name || 'Bayi'}</strong><DealerLevelBadge name={data.dealer_level_name}/>{canViewDealer && <Link className={styles.secondaryAction} href={`/bayiler/${data.dealer_id}`}>Bayi Kartını Aç</Link>}</div>}
               <div id="musteri" className={styles.cardHeader}><h2>Müşteri Ve Teslimat</h2><span>Müşteri Kartı</span></div>

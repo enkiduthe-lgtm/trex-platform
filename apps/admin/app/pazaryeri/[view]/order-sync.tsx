@@ -17,7 +17,10 @@ export function OrderSync() {
   const [provider,setProvider]=useState('HEPSIBURADA'),[page,setPage]=useState(0),[revision,setRevision]=useState(0);
   const [data,setData]=useState<Inbox|null>(null),[minutes,setMinutes]=useState(0);
   const [searchText,setSearchText]=useState(''),[search,setSearch]=useState('');
+  const [match,setMatch]=useState('');
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
+  const [olderRuns,setOlderRuns]=useState<Run[]>([]),[historyEnd,setHistoryEnd]=useState(false),[historyBusy,setHistoryBusy]=useState(false),[historyError,setHistoryError]=useState('');
+  const historyRequest=useRef<AbortController|null>(null);
   const inFlight=useRef(false);
   const path='/admin/marketplace-connections/'+provider+'/orders';
 
@@ -26,13 +29,35 @@ export function OrderSync() {
     setData(null);
     const params=new URLSearchParams({page:String(page)});
     if(search)params.set('search',search);
+    if(match)params.set('match',match);
     void api<Inbox>(path+'?'+params).then(result=>{
       if(!active)return;
       setData(result);setMinutes(result.settings.interval_minutes);
     }).catch(reason=>{if(active)setError(reason instanceof Error?reason.message:'Mağaza kayıtları yüklenemedi.');});
     return ()=>{active=false;};
-  },[path,page,revision,search]);
+  },[path,page,revision,search,match]);
 
+  useEffect(()=>{
+    setOlderRuns([]);setHistoryEnd(false);setHistoryBusy(false);setHistoryError('');
+    return ()=>{historyRequest.current?.abort();historyRequest.current=null;};
+  },[path,revision]);
+
+  async function loadOlderRuns(){
+    const before=(olderRuns.at(-1)??data?.history.at(-1))?.id;
+    if(!before||historyRequest.current||historyEnd)return;
+    const request=new AbortController();
+    historyRequest.current=request;setHistoryBusy(true);setHistoryError('');
+    try{
+      const result=await api<{history:Run[];next:string|null}>(path+'/history?'+new URLSearchParams({before}),{signal:request.signal});
+      if(request.signal.aborted)return;
+      setOlderRuns(current=>[...current,...result.history]);
+      setHistoryEnd(!result.next);
+    }catch(reason){
+      if(!request.signal.aborted)setHistoryError(reason instanceof Error?reason.message:'Önceki işlemler alınamadı.');
+    }finally{
+      if(historyRequest.current===request){historyRequest.current=null;setHistoryBusy(false);}
+    }
+  }
   async function perform(action:'sync'|'settings'|'prepare',line?:ImportedLine) {
     if(!data||inFlight.current)return;
     if(action==='prepare'&&(!line||!window.confirm(line.order_number+' numaralı siparişin '+line.quantity+' adet ürün satırı n11’de hazırlığa alınacak. Devam edilsin mi?')))return;
@@ -78,7 +103,11 @@ export function OrderSync() {
         <label>Mağaza<select value={provider} disabled={busy} onChange={event=>{setData(null);setMessage('');setError('');setPage(0);setSearch('');setSearchText('');setProvider(event.target.value);}}><option value="HEPSIBURADA">Hepsiburada</option><option value="N11">n11</option></select></label>
         <label>Otomatik kontrol<select value={minutes} disabled={busy||!data} onChange={event=>setMinutes(Number(event.target.value))}>{intervals.map(interval=><option key={interval} value={interval}>{interval?interval+' dakikada bir':'Kapalı'}</option>)}</select></label>
       </div>
+      <label>Ürün eşleşmesi<select value={match} disabled={busy} onChange={event=>{setPage(0);setError('');setMatch(event.target.value);}}>
+        <option value="">Tüm siparişler</option><option value="needs-match">Eşleşme kontrolü gerekenler</option><option value="matched">Tüm ürünleri eşleşenler</option>
+      </select></label>
       {data && <p><strong>{data.environment==='sandbox'?'Test ortamı':'Canlı mağaza ortamı'}</strong> · Son başarılı senkronizasyon {data.settings.last_success_at?financeDateTime(data.settings.last_success_at):'henüz yok'}</p>}
+      {data?.settings.last_attempt_at&&<p>Son deneme {financeDateTime(data.settings.last_attempt_at)}</p>}
       <div className="button-row"><button type="button" disabled={busy||!data} onClick={()=>void perform('sync')}>{busy?'İşleniyor…':'Siparişleri Çek'}</button><button type="button" className="secondary" disabled={busy||!data||minutes===data.settings.interval_minutes} onClick={()=>void perform('settings')}>Aralığı Kaydet</button><button type="button" className="secondary" disabled={busy} onClick={()=>{setError('');setRevision(current=>current+1);}}>Ekranı Yenile</button></div>
         <form className={styles.matchToolbar} onSubmit={searchOrders} role="search" aria-label="Pazaryeri siparişlerinde ara">
           <label>Sipariş ara<input type="search" maxLength={200} value={searchText} onChange={event=>setSearchText(event.target.value)} placeholder="Sipariş, paket, takip no, barkod veya SKU"/></label>
@@ -107,19 +136,25 @@ export function OrderSync() {
                 <td>{row.package_number??'—'}</td>
                 <td>{row.remote_status??'—'}</td>
                 <td>{row.product_name??'—'}<small>{row.sku??'Mağaza SKU’su yok'}</small></td>
-                <td>{row.matched_product??'Eşleştirme bekliyor'}{row.matched_product&&row.matched_product_status!==undefined&&row.matched_product_status!=='ACTIVE'&&<small>TREX ürünü aktif değil</small>}</td>
+                <td>{row.matched_product??'Eşleştirme bekliyor'}{row.matched_product&&row.matched_product_status!==undefined&&row.matched_product_status!=='ACTIVE'&&<small>TREX ürünü aktif değil</small>}
+                  {row.sku&&(!row.matched_product||row.matched_product_status!==undefined&&row.matched_product_status!=='ACTIVE')&&<small>
+                    <Link href={{pathname:'/pazaryeri/eslestirmeler',query:{provider,sku:row.sku}}}>Ürünü Eşleştir</Link>
+                  </small>}
+                </td>
                 <td>{row.quantity}</td>
                 <td>{row.tracking_code??'—'}{row.carrier_barcode&&<small>Barkod {row.carrier_barcode}</small>}</td>
                 {provider==='N11'&&<td>{row.remote_status==='Created'&&<button type="button" disabled={busy} onClick={()=>void perform('prepare',row)}>n11’de Hazırlığa Al</button>}</td>}
               </tr>)}</tbody>
             </table></div>
           </article>;
-        }):<p>{search?'Aramaya uygun sipariş bulunamadı.':'Bu sayfada sipariş kaydı bulunamadı.'}</p>}
+        }):<p>{search||match?'Filtreye uyan sipariş bulunamadı.':'Bu sayfada sipariş kaydı bulunamadı.'}</p>}
         <div className="button-row"><button type="button" className="secondary" disabled={!page||busy} onClick={()=>setPage(current=>current-1)}>Önceki</button><span>Sayfa {page+1}</span><button type="button" className="secondary" disabled={!data.hasNext||busy} onClick={()=>setPage(current=>current+1)}>Sonraki</button></div>
       </section>
       <section className="table-card"><h2>İşlem geçmişi</h2>
         {data.history.length?<div className={styles.tableWrap}><table><thead><tr><th>Zaman</th><th>İşlem</th><th>Kaynak</th><th>Sonuç</th><th>Satır</th><th>Açıklama</th></tr></thead>
-        <tbody>{data.history.map(run=><tr key={run.id}><td>{financeDateTime(run.finished_at)}</td><td>{run.operation==='PREPARE'?'Hazırlığa alma':'Sipariş çekme'}</td><td>{run.source==='AUTOMATIC'?'Otomatik':'Manuel'}</td><td>{states[run.status]}</td><td>{run.imported_count}</td><td>{run.message??'—'}</td></tr>)}</tbody></table></div>:<p>Henüz senkronizasyon işlemi yapılmadı.</p>}
+        <tbody>{[...new Map([...data.history,...olderRuns].map(run=>[run.id,run])).values()].map(run=><tr key={run.id}><td>{financeDateTime(run.finished_at)}</td><td>{run.operation==='PREPARE'?'Hazırlığa alma':'Sipariş çekme'}</td><td>{run.source==='AUTOMATIC'?'Otomatik':'Manuel'}</td><td>{states[run.status]}</td><td>{run.imported_count}</td><td>{run.message??'—'}</td></tr>)}</tbody></table></div>:<p>Henüz senkronizasyon işlemi yapılmadı.</p>}
+        {historyError&&<p className="notice" role="alert">{historyError}</p>}
+        {data.history.length===20&&!historyEnd&&<button type="button" className="secondary" disabled={historyBusy||busy} onClick={()=>void loadOlderRuns()}>{historyBusy?'Yükleniyor…':'Önceki İşlemleri Yükle'}</button>}
       </section>
     </>}
   </>;

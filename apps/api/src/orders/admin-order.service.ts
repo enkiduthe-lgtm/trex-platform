@@ -53,6 +53,9 @@ export class AdminOrderService {
           SELECT id FROM warehouses ${activeWarehouseOrder} LIMIT 1
         ) SELECT p.id,p.name,p.sku,p.description,COALESCE((SELECT $2::text || '/' || asset.storage_key FROM asset_usages usage JOIN assets asset ON asset.id=usage.asset_id WHERE usage.placement='PRODUCT_MAIN:' || p.id::text AND asset.status='READY' ORDER BY usage.created_at DESC LIMIT 1),p.image_url) AS image_url,price.amount,price.currency,
           COALESCE(stock.physical_quantity-stock.reserved_quantity,0)::int AS available_quantity,
+          COALESCE((SELECT jsonb_agg(c.name ORDER BY c.name,c.id) FROM campaign_dealer_products cp
+            JOIN campaigns c ON c.id=cp.campaign_id WHERE cp.product_id=p.id AND c.status='ACTIVE'
+              AND (c.starts_at IS NULL OR c.starts_at<=now()) AND (c.ends_at IS NULL OR c.ends_at>now())),'[]'::jsonb) AS campaigns,
           COALESCE((SELECT jsonb_agg(jsonb_build_object('size',q.pack_size,'amount',q.amount) ORDER BY q.pack_size) FROM (SELECT DISTINCT ON (pack_size) pack_size,amount FROM product_prices WHERE product_id=p.id AND pack_size>1 AND ${activeDealerPrice('$1')} ORDER BY pack_size,starts_at DESC,id DESC) q),'[]'::jsonb) AS packs FROM products p
           LEFT JOIN LATERAL (SELECT amount,currency FROM product_prices pp WHERE pp.product_id=p.id AND pack_size=1 AND ${activeDealerPrice('$1')}
             ORDER BY starts_at DESC,id DESC LIMIT 1) price ON true
@@ -173,7 +176,7 @@ export class AdminOrderService {
       const checkout = await client.query<{ id: string }>("INSERT INTO checkout_sessions(cart_id,status,total_amount,contact_email,contact_name,currency,expires_at,completed_at,whatsapp_updates_phone) VALUES ($1,'COMPLETED',$2,$3,$4,$5,now()+interval '30 days',now(),CASE WHEN $6 THEN whatsapp_order_phone($7) END) RETURNING id", [cart.rows[0].id,total,dto.contactEmail.trim().toLowerCase(),dto.recipientName.trim(),currency,dto.whatsappOrderUpdates===true,dto.phone]);
       const checkoutId = checkout.rows[0].id;
       const orderNumber = await nextOrderNumber(client);
-      const order = await client.query<{ id: string; order_number: string; status: string; total_amount: string; currency: string }>("INSERT INTO orders(order_number,checkout_id,customer_id,status,total_amount,currency,sales_channel) VALUES ($1,$2,$3,$5,$4,$6,$7::sales_channel_code) RETURNING id,order_number,status,total_amount,currency", [orderNumber,checkoutId,dealerId ? null : (dto.customerId ?? null),total,orderStatus,currency,salesChannel]);
+      const order = await client.query<{ id: string; order_number: string; status: string; total_amount: string; currency: string }>("INSERT INTO orders(order_number,checkout_id,customer_id,status,total_amount,currency,sales_channel,admin_note) VALUES ($1,$2,$3,$5,$4,$6,$7::sales_channel_code,$8) RETURNING id,order_number,status,total_amount,currency", [orderNumber,checkoutId,dealerId ? null : (dto.customerId ?? null),total,orderStatus,currency,salesChannel,dto.note?.trim()||null]);
       const orderId = order.rows[0].id;
       await client.query('UPDATE orders SET cod_service_fee=$1 WHERE id=$2',[formatCents(serviceFee),orderId]);
       if(isCommission)await client.query('INSERT INTO dealer_commission_spends(dealer_id,order_id,amount,created_by) VALUES($1,$2,$3,$4)',[dealerId,orderId,total,actor.id]);

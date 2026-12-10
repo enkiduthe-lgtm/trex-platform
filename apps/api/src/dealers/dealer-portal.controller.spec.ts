@@ -92,19 +92,21 @@ describe('DealerPortalController', () => {
   it('allows an active dealer to accept the agreement without bank details', async () => {
     const query = jest.fn().mockResolvedValue({ rowCount: 1, rows: [{ dealer_id: 'dealer' }] });
     const controller = new DealerPortalController({ query } as never, {} as never, {} as never);
-    await expect(controller.acceptAgreement(request)).resolves.toEqual({ accepted: true });
+    await expect(controller.acceptAgreement(request,{documentId:'agreement',accepted:true})).resolves.toEqual({ accepted: true });
     expect(query.mock.calls[0][0]).not.toContain('dealer_bank_accounts');
     expect(query.mock.calls[0][0]).toContain("d.status='ACTIVE'");
-    expect(query.mock.calls[0][1]).toEqual(['dealer-user']);
+    expect(query.mock.calls[0][0]).toContain('a.id=$2');
+    expect(query.mock.calls[0][0]).toContain('accepted_at=legal_acceptances.accepted_at');
+    expect(query.mock.calls[0][1]).toEqual(['dealer-user','agreement']);
   });
 
   it('creates a dealer order without requiring bank details and preserves dealer pricing scope', async () => {
-    const query = jest.fn().mockResolvedValue({ rowCount: 1, rows: [{ dealer_id: 'dealer' }] });
+    const query = jest.fn().mockResolvedValue({ rowCount: 1, rows: [{ dealer_id: 'dealer', agreement_ok:true }] });
     const create = jest.fn().mockResolvedValue({ id: 'order' });
     const controller = new DealerPortalController({ query } as never, {} as never, { create } as never);
     await expect(controller.createOrder({ salesChannel: 'RETAIL', customerId: 'other' } as never, 'key', request)).resolves.toEqual({ id: 'order' });
     expect(query.mock.calls[0][0]).not.toContain('dealer_bank_accounts');
-    expect(query.mock.calls[0][0]).toContain("d.status='ACTIVE' AND dua.agreement_accepted_at IS NOT NULL");
+    expect(query.mock.calls[0][0]).toContain("a.document_id=l.id");
     expect(query.mock.calls[0][1]).toEqual(['dealer-user']);
     expect(create).toHaveBeenCalledWith({ salesChannel: 'DEALER_PORTAL', customerId: undefined, priceChangeReason: 'Bayi portalı fiyatı' }, 'key', (request as any).user, 'dealer');
   });
@@ -115,7 +117,15 @@ describe('DealerPortalController', () => {
     const controller = new DealerPortalController({ query } as never, {} as never, { create } as never);
     await expect(controller.createOrder({} as never, 'key', request)).rejects.toThrow('Bayi hesabı bulunamadı');
     expect(create).not.toHaveBeenCalled();
-    await expect(controller.acceptAgreement(request)).rejects.toThrow('Aktif Bir Bayi Hesabı');
+    await expect(controller.acceptAgreement(request,{documentId:'agreement',accepted:true})).rejects.toThrow('aktif bayi hesabı');
+  });
+
+  it('blocks order creation when the current agreement has not been accepted',async()=>{
+    const query=jest.fn().mockResolvedValue({rowCount:1,rows:[{dealer_id:'dealer',agreement_ok:false}]});
+    const create=jest.fn();
+    const controller=new DealerPortalController({query} as never,{} as never,{create} as never);
+    await expect(controller.createOrder({} as never,'key',request)).rejects.toThrow('güncel Bayilik Sözleşmesini');
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('counts orders for the current dealer account and uses wallet rules for its balance', async () => {

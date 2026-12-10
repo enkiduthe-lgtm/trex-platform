@@ -49,12 +49,17 @@ export class MarketplaceConnectionsController {
 
   @Get(':provider/orders')
   orders(@Param('provider') provider:string,@Query('page',new DefaultValuePipe(0),ParseIntPipe) page:number,
-    @Query('search') search?:string) {
-    return this.orderSync.list(provider,page,search);
+    @Query('search') search?:string,@Query('match') match?:string) {
+    return this.orderSync.list(provider,page,search,match);
   }
 
   @Post(':provider/orders/sync')
   syncOrders(@Param('provider') provider:string) { return this.orderSync.sync(provider); }
+
+  @Get(':provider/orders/history')
+  orderHistory(@Param('provider') provider:string,@Query('before') before?:string) {
+    return this.orderSync.history(provider,before);
+  }
 
   @Post(':provider/orders/prepare')
   prepareOrder(@Param('provider') provider:string,@Body('lineId') lineId:unknown) {

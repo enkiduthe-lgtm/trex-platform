@@ -16,6 +16,7 @@ export class CreateAdminOrderDto {
   @IsString() @MinLength(1) @MaxLength(160) recipientName!: string;
   @IsEmail() @MaxLength(254) contactEmail!: string;
   @IsOptional() @IsBoolean() whatsappOrderUpdates?: boolean;
+  @IsOptional() @IsString() @MaxLength(1000) note?: string;
   @IsString() @MinLength(1) @MaxLength(40) phone!: string;
   @IsString() @MinLength(1) @MaxLength(100) city!: string;
   @IsString() @MinLength(1) @MaxLength(100) district!: string;

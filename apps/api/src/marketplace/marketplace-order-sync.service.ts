@@ -29,11 +29,31 @@ export class MarketplaceOrderSyncService implements OnModuleInit, OnModuleDestro
 
   onModuleDestroy() { if(this.timer)clearInterval(this.timer); }
 
-  async list(provider:string,page:number,search?:unknown) {
+  async history(provider:string,before?:string){
+    if(before!==undefined&&(!/^[1-9][0-9]{0,18}$/.test(before)||BigInt(before)>9223372036854775807n)){
+      throw new BadRequestException('Geçersiz işlem geçmişi sayfası.');
+    }
+    const connection=await this.connections.getConnection(provider);
+    return this.db.transaction(async client=>{
+      await this.assertCurrentStore(client,connection);
+      const key=storeKey(connection);
+      if(before&&!(await client.query('SELECT id FROM marketplace_order_sync_runs WHERE '+storeFilter+' AND id=$4',[...key,before])).rowCount){
+        throw new ConflictException('Mağaza işlem geçmişi değişti. Ekranı yenileyin.');
+      }
+      const {rows}=await client.query<{id:string}>(`SELECT id::text,source,operation,status,imported_count,message,finished_at
+        FROM marketplace_order_sync_runs WHERE ${storeFilter} AND ($4::bigint IS NULL OR marketplace_order_sync_runs.id<$4)
+        ORDER BY marketplace_order_sync_runs.id DESC LIMIT 21`,[...key,before??null]);
+      const history=rows.slice(0,20);
+      return {history,next:rows.length>20?history[19].id:null};
+    });
+  }
+
+  async list(provider:string,page:number,search?:unknown,match?:unknown) {
     if(!Number.isSafeInteger(page)||page<0||page>10000)throw new BadRequestException('Geçersiz sayfa.');
     if(search!==undefined&&typeof search!=='string')throw new BadRequestException('Geçersiz arama.');
     const query=search?.trim()??'';
     if(query.length>200)throw new BadRequestException('Arama en fazla 200 karakter olabilir.');
+    if(match!==undefined&&match!=='needs-match'&&match!=='matched')throw new BadRequestException('Geçersiz eşleşme filtresi.');
     const connection=await this.connections.getConnection(provider);
     const key=storeKey(connection);
     const pageSize=25;
@@ -42,16 +62,21 @@ export class MarketplaceOrderSyncService implements OnModuleInit, OnModuleDestro
       const [settings,orders,history]=await Promise.all([
         client.query('SELECT interval_minutes,last_attempt_at,last_success_at FROM marketplace_order_sync_settings WHERE '+storeFilter,key),
         client.query<{order_number:string}>(`WITH selected AS (
-          SELECT order_number,max(ordered_at) AS ordered_at
-          FROM marketplace_order_inbox
-          WHERE ${storeFilter}
-          GROUP BY order_number
-          HAVING $4='' OR bool_or(strpos(lower(order_number),lower($4))>0
-            OR strpos(lower(coalesce(package_number,'')),lower($4))>0
-            OR strpos(lower(coalesce(tracking_code,'')),lower($4))>0
-            OR strpos(lower(coalesce(carrier_barcode,'')),lower($4))>0
-            OR strpos(lower(coalesce(sku,'')),lower($4))>0)
-          ORDER BY max(ordered_at) DESC NULLS LAST,order_number DESC
+          SELECT inbox.order_number,max(inbox.ordered_at) AS ordered_at
+          FROM marketplace_order_inbox inbox
+          LEFT JOIN marketplace_product_matches candidate
+            ON candidate.provider=inbox.provider AND candidate.environment=inbox.environment
+              AND candidate.account_key=inbox.account_key AND candidate.external_sku=inbox.sku
+          LEFT JOIN products product ON product.id=candidate.product_id
+          WHERE inbox.provider=$1 AND inbox.environment=$2 AND inbox.account_key=$3
+          GROUP BY inbox.order_number
+          HAVING ($4='' OR bool_or(strpos(lower(inbox.order_number),lower($4))>0
+            OR strpos(lower(coalesce(inbox.package_number,'')),lower($4))>0
+            OR strpos(lower(coalesce(inbox.tracking_code,'')),lower($4))>0
+            OR strpos(lower(coalesce(inbox.carrier_barcode,'')),lower($4))>0
+            OR strpos(lower(coalesce(inbox.sku,'')),lower($4))>0))
+            AND ($7::text IS NULL OR bool_or(product.status IS DISTINCT FROM 'ACTIVE')=($7='needs-match'))
+          ORDER BY max(inbox.ordered_at) DESC NULLS LAST,inbox.order_number DESC
           LIMIT $5 OFFSET $6
         ) SELECT i.*,p.name AS matched_product,p.status AS matched_product_status
           FROM selected JOIN marketplace_order_inbox i ON i.order_number=selected.order_number
@@ -60,7 +85,7 @@ export class MarketplaceOrderSyncService implements OnModuleInit, OnModuleDestro
             ON m.provider=i.provider AND m.environment=i.environment AND m.account_key=i.account_key AND m.external_sku=i.sku
           LEFT JOIN products p ON p.id=m.product_id
           ORDER BY selected.ordered_at DESC NULLS LAST,i.order_number DESC,i.package_number NULLS LAST,i.external_id`,
-          [...key,query,pageSize+1,page*pageSize]),
+          [...key,query,pageSize+1,page*pageSize,match??null]),
         client.query('SELECT id,source,operation,status,imported_count,message,finished_at FROM marketplace_order_sync_runs WHERE '+storeFilter+' ORDER BY id DESC LIMIT 20',key),
       ]);
       const orderNumbers=[...new Set(orders.rows.map(row=>row.order_number))];

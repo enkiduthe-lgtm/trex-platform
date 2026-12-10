@@ -7,6 +7,7 @@ import styles from './portal.module.css';
 export type PortalProduct = {
   id:string;name:string;sku:string;amount:string|null;currency:string|null;
   available_quantity?:number;description?:string|null;image_url?:string|null;
+  campaigns?:string[];
   packs?:{size:number;amount:string}[];
 };
 const money=(amount:string,currency:string)=>Number(amount).toLocaleString('tr-TR',{style:'currency',currency});
@@ -16,11 +17,14 @@ export function ProductCatalog({products,currency,busy,onSingle,onPack}:{
   onSingle:(product:PortalProduct)=>void;onPack:(product:PortalProduct,size:number)=>void;
 }) {
   const [search,setSearch]=useState('');
+  const [campaignOnly,setCampaignOnly]=useState(false);
   const [failedImages,setFailedImages]=useState<Record<string,string>>({});
-  const shown=products.filter(product=>(product.name+' '+product.sku).toLocaleLowerCase('tr-TR').includes(search.trim().toLocaleLowerCase('tr-TR')));
+  const shown=products.filter(product=>(!campaignOnly||product.campaigns?.length)
+    &&[product.name,product.sku,...(product.campaigns??[])].join(' ').toLocaleLowerCase('tr-TR').includes(search.trim().toLocaleLowerCase('tr-TR')));
   return <section className={styles.box}>
     <h2>Ürünler ve Bayi Fiyatları</h2>
-    <label>Ürün ara<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Ürün adı veya SKU"/></label>
+    <label>Ürün ara<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Ürün adı, SKU veya kampanya"/></label>
+    <button type="button" className="secondary" aria-pressed={campaignOnly} onClick={()=>setCampaignOnly(current=>!current)}>Kampanya Ürünleri</button>
     <div className={styles.catalogGrid}>
       {shown.map(product=>{
         const priceCurrency=product.currency??currency;
@@ -33,6 +37,7 @@ export function ProductCatalog({products,currency,busy,onSingle,onPack}:{
           </div>
           <div className={styles.productContent}>
             <h3>{product.name}</h3><small>{product.sku}</small>
+            {!!product.campaigns?.length&&<p className={styles.stockLabel}><strong>Kampanya</strong> · {product.campaigns.join(' · ')}</p>}
             {product.available_quantity!==undefined&&<p className={styles.stockLabel}>{hasStock?product.available_quantity+' adet stokta':'Stokta yok'}</p>}
             <div className={styles.table}><table aria-label="Seviyene özel alım fiyatları"><thead><tr><th>Alım</th><th>Fiyat</th><th>İşlem</th></tr></thead><tbody>
               <tr><th scope="row">Tekli alım</th><td><strong>{product.amount===null?'Fiyat tanımlanmamış':money(product.amount,priceCurrency)}</strong></td><td>

@@ -6,7 +6,7 @@ export type AdminOrderOptions={
   warehouses:{id:string;name:string}[];
   customers:{id:string;email:string;first_name:string;last_name:string;phone:string|null}[];
 };
-export type AdminOrderForm=DealerDelivery&{whatsappOrderUpdates?:boolean;salesChannel:string;customerId:string;warehouseId:string;paymentMethod:string;currency:string;priceChangeReason:string};
+export type AdminOrderForm=DealerDelivery&{whatsappOrderUpdates?:boolean;note?:string;salesChannel:string;customerId:string;warehouseId:string;paymentMethod:string;currency:string;priceChangeReason:string};
 export type AdminOrderLine={productId:string;quantity:number;unitAmount:string};
 const channels=['RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','DEALER_PORTAL','MARKETPLACE'];
 export function verifyAdminOrderOptions(value:unknown):AdminOrderOptions{
@@ -44,7 +44,9 @@ export function reviewAdminOrder(form:AdminOrderForm,items:AdminOrderLine[],fee:
   if(subtotal+(cod?cents(fee):0n)>999999999999n)throw new Error('Sipariş toplamı kayıt sınırını aşıyor.');
   const reason=form.priceChangeReason.trim();
   if(reason.length>500||items.some(item=>item.unitAmount!=='')&&!reason)throw new Error('Özel fiyat için en fazla 500 karakterlik bir değişiklik nedeni girin.');
-  return {...normalized,codServiceFee:cod?Number(fee):undefined,priceChangeReason:reason||undefined,customerId:form.customerId||undefined,items:lines};
+  const note=form.note?.trim();
+  if(note&&note.length>1000)throw new Error('Sipariş açıklaması en fazla 1.000 karakter olabilir.');
+  return {...normalized,note:note||undefined,codServiceFee:cod?Number(fee):undefined,priceChangeReason:reason||undefined,customerId:form.customerId||undefined,items:lines};
 }
 
 export type EditableOrderLine={id:string;product_name:string;quantity:number;unit_amount:string};

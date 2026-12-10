@@ -96,3 +96,6 @@
 .page .orderTabs button[aria-pressed=true]{background:#415c4b;color:white}
 .page .orderTabs button[aria-pressed=true]:after{background:#9fcea9}
 .page .orderTabs button small{background:#d9e4dd;color:#314638}
+.savedNote{white-space:pre-wrap;overflow-wrap:anywhere}
+.noteField{display:grid;gap:6px}
+.noteField textarea{width:100%;resize:vertical}

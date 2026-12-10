@@ -19,7 +19,10 @@ import { StaffChannelService } from '../commissions/staff-channel.service';
 import { ForbiddenException } from '@nestjs/common';
 
 type UserRequest=Request & {user:RequestUser};
-class UpdateOrderNoteDto { @IsOptional() @IsString() @MaxLength(1000) note?: string; }
+class UpdateOrderNoteDto {
+  @IsOptional() @IsString() @MaxLength(1000) note?:string;
+  @IsOptional() @IsString() @MaxLength(1000) expectedNote?:string|null;
+}
 @Controller('admin/orders') @UseGuards(JwtAuthGuard, RolesGuard) @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN, Roles.FINANCE, Roles.WAREHOUSE)
 export class OrdersController {
   constructor(private readonly orders: OrdersService, private readonly adminOrders: AdminOrderService,private readonly db:DatabaseService) {}
@@ -60,7 +63,7 @@ export class OrdersController {
   @Patch(':id') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
   edit(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:UpdateAdminOrderDto,@Req() req:UserRequest) { return this.adminOrders.update(id,dto,req.user); }
   @Patch(':id/note') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
-  note(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:UpdateOrderNoteDto,@Req() req:UserRequest) { return this.orders.updateNote(id,dto.note,req.user.id); }
+  note(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:UpdateOrderNoteDto,@Req() req:UserRequest) { return this.orders.updateNote(id,dto.note,req.user.id,dto.expectedNote); }
   @Patch(':id/status') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN, Roles.WAREHOUSE)
   update(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:UpdateOrderStatusDto,@Req() req:UserRequest) { return this.orders.updateStatus(id,dto,req.user); }
   @Post(':id/cancel') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
