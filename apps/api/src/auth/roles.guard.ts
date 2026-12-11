@@ -14,6 +14,7 @@ export class RolesGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request & { user?: RequestUser }>();const user=request.user;
     const path=normalizeAccessPath(request.path??''),method=(request.method??'').toUpperCase();
     if(user?.role==='SUPER_ADMIN'&&(/^\/(v1\/)?admin(\/|$)/.test(path)||/^\/(v1\/)?(returns|inventory|health)(\/|$)/.test(path)))return true;
+    if(user?.role==='ADMIN'&&/^\/(v1\/)?admin\/staff-chat\/(people|[0-9a-f-]{36})$/i.test(path)&&roles?.includes(user.role))return true;
     if(user?.role==='ADMIN'&&this.db&&!/^\/(v1\/)?admin\/(access\/me|settings\/manager-menu)$/.test(path)){
       const profile=await this.db.query<{grants:string[]}>('SELECT grants FROM staff_access_profiles WHERE user_id=$1',[user.id]);
       if(profile.rowCount){

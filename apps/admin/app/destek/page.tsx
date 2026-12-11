@@ -18,6 +18,7 @@ type Ticket = {
   status: string;
   priority: string;
   live_chat: boolean;
+  dealer_id?: string|null;
   contact_name: string;
   contact_email: string | null;
   contact_phone: string | null;
@@ -316,6 +317,7 @@ function SupportPageContent() {
       chooseCustomer(customerId);
     }
   }, [customers, searchParams,blocked]);
+  const [sourceFilter,setSourceFilter]=useState("");
   const shown = rows.filter((row) => {
     const matchesQuery =
       `${row.ticket_number} ${row.contact_name} ${row.contact_email ?? ""} ${row.contact_phone ?? ""} ${row.subject}`
@@ -325,7 +327,7 @@ function SupportPageContent() {
       !["RESOLVED", "CLOSED"].includes(row.status) &&
       new Date(row.due_at).getTime() < Date.now();
     return (
-      matchesQuery &&
+      matchesQuery && (!sourceFilter || (sourceFilter==="dealer" ? !!row.dealer_id : !row.dealer_id)) &&
       (!priorityFilter || row.priority === priorityFilter) &&
       (!assigneeFilter ||
         (assigneeFilter === "UNASSIGNED"
@@ -353,7 +355,8 @@ function SupportPageContent() {
       <AdminNav />
       <section className={styles.workspace}>
         <p>MÜŞTERİLER / DESTEK</p>
-        <header className={styles.header}><h1>Müşteri Talepleri</h1><button type="button" className="secondary" disabled={blocked||listLoading} onClick={()=>void load()}>{listLoading?'Yükleniyor…':'Talepleri Yenile'}</button></header>
+        <header className={styles.header}><h1>Müşteri ve Bayi Talepleri</h1><button type="button" className="secondary" disabled={blocked||listLoading} onClick={()=>void load()}>{listLoading?'Yükleniyor…':'Talepleri Yenile'}</button></header>
+        <label>Talep kaynağı<select value={sourceFilter} onChange={event=>setSourceFilter(event.target.value)}><option value="">Tüm talepler</option><option value="customer">Müşteri talepleri</option><option value="dealer">Bayi talepleri</option></select></label>
         <p>Canlı Yardım yazışmaları burada “Canlı Yardım” etiketiyle görünür. Bu ekran açıkken yeni mesajlar otomatik yenilenir.</p>
         <p>Özetler tüm talepleri; liste ve Excel seçili filtreleri gösterir.</p>
         {accessError&&<div role="alert"><p>{accessError}</p><button type="button" onClick={()=>void refreshPermissions()}>Yetkileri Yenile</button></div>}
@@ -607,7 +610,7 @@ function SupportPageContent() {
                   >
                     <p>
                       {row.ticket_number} · {priorities[row.priority]}
-                      {row.live_chat&&<> · <span className={styles.liveChat}>Canlı Yardım</span></>}
+                      {row.dealer_id&&<> · <span className={styles.liveChat}>Bayi</span></>}{row.live_chat&&<> · <span className={styles.liveChat}>Canlı Yardım</span></>}
                     </p>
                     <h2>{row.subject}</h2>
                     <p>

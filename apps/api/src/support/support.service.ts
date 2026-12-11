@@ -15,6 +15,7 @@ type Ticket = {
   status: string;
   priority: string;
   live_chat: boolean;
+  dealer_id?: string|null;
   contact_name: string;
   contact_email: string | null;
   contact_phone: string | null;
@@ -65,7 +66,7 @@ export class SupportService {
   async list(status?: string) {
     return (
       await this.db.query<Ticket>(
-        `SELECT t.id,t.ticket_number,t.status,t.priority,t.contact_name,t.contact_email,t.contact_phone,t.subject,t.created_at,t.updated_at,t.due_at,(t.public_token_hash IS NOT NULL) AS live_chat,o.order_number,u.email AS assigned_email FROM support_tickets t LEFT JOIN orders o ON o.id=t.order_id LEFT JOIN users u ON u.id=t.assigned_to WHERE ($1::text IS NULL OR t.status=$1) ORDER BY CASE WHEN t.status IN ('OPEN','IN_PROGRESS','WAITING_CUSTOMER') AND t.due_at<now() THEN 0 ELSE 1 END,CASE t.priority WHEN 'URGENT' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'NORMAL' THEN 3 ELSE 4 END,t.due_at ASC`,
+        `SELECT t.id,t.ticket_number,t.status,t.priority,t.contact_name,t.contact_email,t.contact_phone,t.subject,t.created_at,t.updated_at,t.due_at,t.dealer_id,(t.public_token_hash IS NOT NULL) AS live_chat,o.order_number,u.email AS assigned_email FROM support_tickets t LEFT JOIN orders o ON o.id=t.order_id LEFT JOIN users u ON u.id=t.assigned_to WHERE ($1::text IS NULL OR t.status=$1) ORDER BY CASE WHEN t.status IN ('OPEN','IN_PROGRESS','WAITING_CUSTOMER') AND t.due_at<now() THEN 0 ELSE 1 END,CASE t.priority WHEN 'URGENT' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'NORMAL' THEN 3 ELSE 4 END,t.due_at ASC`,
         [status ?? null],
       )
     ).rows;
@@ -122,7 +123,7 @@ export class SupportService {
         resolved_at: string | null;
       }
     >(
-      `SELECT t.id,t.ticket_number,t.status,t.priority,t.contact_name,t.contact_email,t.contact_phone,t.subject,t.customer_id,t.order_id,t.assigned_to,t.resolved_at,t.created_at,t.updated_at,t.due_at,(t.public_token_hash IS NOT NULL) AS live_chat,o.order_number,u.email AS assigned_email FROM support_tickets t LEFT JOIN orders o ON o.id=t.order_id LEFT JOIN users u ON u.id=t.assigned_to WHERE t.id=$1`,
+      `SELECT t.id,t.ticket_number,t.status,t.priority,t.contact_name,t.contact_email,t.contact_phone,t.subject,t.customer_id,t.order_id,t.assigned_to,t.resolved_at,t.created_at,t.updated_at,t.due_at,t.dealer_id,(t.public_token_hash IS NOT NULL) AS live_chat,o.order_number,u.email AS assigned_email FROM support_tickets t LEFT JOIN orders o ON o.id=t.order_id LEFT JOIN users u ON u.id=t.assigned_to WHERE t.id=$1`,
       [id],
     );
     if (!ticket.rowCount)
@@ -225,12 +226,16 @@ export class SupportService {
       return {...message.rows[0],sender:'CUSTOMER' as const,replayed:false};
     });
   }
-  async create(dto: CreateSupportTicketDto, actorId: string,key?:string) {
+  async create(dto: CreateSupportTicketDto, actorId: string,key?:string,dealerId?:string) {
     if (dto.contactName.trim().length<2 || dto.subject.trim().length<3 || dto.message.trim().length<2) {
       throw new BadRequestException('Ad, konu ve mesaj alanları boş bırakılamaz.');
     }
-    const record=this.recordKey(key,'support-ticket',actorId,{contactName:dto.contactName.trim(),contactEmail:dto.contactEmail?.trim().toLowerCase()||null,contactPhone:dto.contactPhone?.trim()||null,subject:dto.subject.trim(),message:dto.message.trim(),priority:dto.priority??'NORMAL',customerId:dto.customerId?.toLowerCase()||null,orderId:dto.orderId?.toLowerCase()||null});
+    const record=this.recordKey(key,dealerId?'dealer-support-ticket:'+dealerId:'support-ticket',actorId,{contactName:dto.contactName.trim(),contactEmail:dto.contactEmail?.trim().toLowerCase()||null,contactPhone:dto.contactPhone?.trim()||null,subject:dto.subject.trim(),message:dto.message.trim(),priority:dto.priority??'NORMAL',customerId:dto.customerId?.toLowerCase()||null,orderId:dto.orderId?.toLowerCase()||null});
     return this.db.transaction(async (client) => {
+      if(dealerId){
+        const dealer=await client.query("SELECT 1 FROM dealers d JOIN dealer_user_accounts link ON link.dealer_id=d.id WHERE d.id=$1 AND link.user_id=$2 AND d.status='ACTIVE' AND d.archived_at IS NULL FOR SHARE OF d,link",[dealerId,actorId]);
+        if(!dealer.rowCount)throw new NotFoundException('Aktif bayi hesabı bulunamadı.');
+      }
       const previous=await this.replay(client,record,'support_ticket');
       if(previous){
         const saved=await client.query<{id:string;ticket_number:string;due_at:string}>('SELECT id,ticket_number,due_at FROM support_tickets WHERE id=$1',[previous]);
@@ -262,7 +267,7 @@ export class SupportService {
         ticket_number: string;
         due_at: string;
       }>(
-        `INSERT INTO support_tickets(ticket_number,customer_id,order_id,contact_name,contact_email,contact_phone,subject,priority,due_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+CASE $8 WHEN 'URGENT' THEN interval '2 hours' WHEN 'HIGH' THEN interval '8 hours' WHEN 'NORMAL' THEN interval '24 hours' ELSE interval '72 hours' END) RETURNING id,ticket_number,due_at`,
+        `INSERT INTO support_tickets(ticket_number,customer_id,order_id,contact_name,contact_email,contact_phone,subject,priority,due_at,dealer_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+CASE $8 WHEN 'URGENT' THEN interval '2 hours' WHEN 'HIGH' THEN interval '8 hours' WHEN 'NORMAL' THEN interval '24 hours' ELSE interval '72 hours' END,$9) RETURNING id,ticket_number,due_at`,
         [
           ticketNumber,
           dto.customerId ?? null,
@@ -272,6 +277,7 @@ export class SupportService {
           dto.contactPhone?.trim() ?? null,
           dto.subject.trim(),
           priority,
+          dealerId ?? null,
         ],
       );
       await client.query(
