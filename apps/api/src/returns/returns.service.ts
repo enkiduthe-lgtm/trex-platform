@@ -261,11 +261,20 @@ export class ReturnsService {
       if(!returned.rowCount) throw new ConflictException('İade incelemesi için gönderim ve depoya teslim adımları tamamlanmalıdır');
       const warehouse=await client.query('SELECT id FROM warehouses WHERE id=$1 AND is_active=true FOR UPDATE',[dto.warehouseId]);
       if(!warehouse.rowCount) throw new ConflictException('Aktif bir depo seçin');
-      const items=await client.query<{return_item_id:string;product_id:string;quantity:number}>(`SELECT ri.id AS return_item_id,oi.product_id,ri.quantity FROM return_items ri JOIN order_items oi ON oi.id=ri.order_item_id WHERE ri.return_id=$1 AND oi.order_id=$2 ORDER BY oi.product_id,ri.id FOR UPDATE`,[returnId,returned.rows[0].order_id]);
+      const items=await client.query<{return_item_id:string;product_id:string;quantity:number;ordered_quantity:number;inspected_quantity:string}>(`SELECT ri.id AS return_item_id,oi.product_id,ri.quantity,oi.quantity AS ordered_quantity,
+        (SELECT COALESCE(SUM(previous_item.quantity),0)::text FROM return_items previous_item
+         JOIN returns previous_return ON previous_return.id=previous_item.return_id
+         WHERE previous_item.order_item_id=oi.id AND previous_return.id<>$1
+           AND previous_return.status IN ('INSPECTED','REFUNDED')) AS inspected_quantity
+        FROM return_items ri JOIN order_items oi ON oi.id=ri.order_item_id
+        WHERE ri.return_id=$1 AND oi.order_id=$2 ORDER BY oi.product_id,ri.id FOR UPDATE OF ri`,[returnId,returned.rows[0].order_id]);
       if (!items.rows.length) throw new ConflictException('İncelenecek iade ürünü bulunamadı');
       const specified = new Map((dto.items ?? []).map(item => [item.returnItemId.toLowerCase(), item.disposition]));
       if (specified.size !== (dto.items?.length ?? 0)) throw new ConflictException('Aynı iade kalemi birden fazla kez seçilemez');
       if (specified.size && (specified.size !== items.rows.length || items.rows.some(item => !specified.has(item.return_item_id)))) throw new ConflictException('Her iade kalemi için stok durumu seçin');
+      if (items.rows.some(item => item.quantity <= 0 || item.quantity + Number(item.inspected_quantity) > item.ordered_quantity)) {
+        throw new ConflictException('İade adedi, önceki iadelerden sonra kalan sipariş adedini aşıyor. Stok değiştirilmedi.');
+      }
       const defaultDisposition = dto.disposition;
       if (!specified.size && !defaultDisposition) throw new ConflictException('İade stok durumu zorunludur');
       for(const item of items.rows){
