@@ -5,6 +5,8 @@ import { DatabaseService } from '../database/database.service';
 import { MarketplaceConnectionsService } from './marketplace-connections.service';
 import { getMarketplaceOrderPage, prepareN11OrderLine, type OrderLine } from './marketplace-order-provider';
 
+import { importMarketplaceOrders } from './marketplace-order-import';
+
 type Connection = Awaited<ReturnType<MarketplaceConnectionsService['getConnection']>>;
 type Source = 'MANUAL' | 'AUTOMATIC';
 type RunStatus = 'SUCCEEDED' | 'PARTIAL' | 'FAILED';
@@ -28,6 +30,27 @@ export class MarketplaceOrderSyncService implements OnModuleInit, OnModuleDestro
   }
 
   onModuleDestroy() { if(this.timer)clearInterval(this.timer); }
+
+  async n11Label(packageNumber:string, pdf?:Buffer) {
+    if (!/^[0-9]{15}$/.test(packageNumber)) throw new BadRequestException('15 haneli n11 kargo kampanya kodu gerekli.');
+    if (pdf && (pdf.length>2*1024*1024 || pdf.subarray(0,5).toString()!=='%PDF-' ||
+      !pdf.subarray(-1024).includes(Buffer.from('%%EOF')))) {
+      throw new BadRequestException('2 MB sınırında geçerli bir PDF dosyası gerekli.');
+    }
+    const connection=await this.connections.getConnection('N11');
+    return this.db.transaction(async client=>{
+      await this.assertCurrentStore(client,connection);
+      const key=[...storeKey(connection),packageNumber];
+      const match=await client.query(`SELECT 1 FROM marketplace_order_inbox WHERE ${storeFilter} AND (package_number=$4 OR carrier_barcode=$4) LIMIT 1`,key);
+      if (!match.rowCount || connection.environment!=='production') throw new BadRequestException('Kampanya kodu bu mağazanın çekilmiş paketleriyle eşleşmedi.');
+      if (pdf) {
+        await client.query("INSERT INTO marketplace_n11_labels(account_key,package_number,pdf) VALUES($1,$2,$3) ON CONFLICT(account_key,package_number) DO UPDATE SET pdf=EXCLUDED.pdf,uploaded_at=now()",[connection.accountKey,packageNumber,pdf]);
+        return {saved:true};
+      }
+      const {rows:[label]}=await client.query<{pdf:Buffer}>('SELECT pdf FROM marketplace_n11_labels WHERE account_key=$1 AND package_number=$2',[connection.accountKey,packageNumber]);
+      return {pdf: label?.pdf.toString('base64') ?? null};
+    });
+  }
 
   async history(provider:string,before?:string){
     if(before!==undefined&&(!/^[1-9][0-9]{0,18}$/.test(before)||BigInt(before)>9223372036854775807n)){
@@ -78,11 +101,13 @@ export class MarketplaceOrderSyncService implements OnModuleInit, OnModuleDestro
             AND ($7::text IS NULL OR bool_or(product.status IS DISTINCT FROM 'ACTIVE')=($7='needs-match'))
           ORDER BY max(inbox.ordered_at) DESC NULLS LAST,inbox.order_number DESC
           LIMIT $5 OFFSET $6
-        ) SELECT i.*,p.name AS matched_product,p.status AS matched_product_status
+        ) SELECT i.*,p.name AS matched_product,p.status AS matched_product_status,t.order_id AS trex_order_id
           FROM selected JOIN marketplace_order_inbox i ON i.order_number=selected.order_number
             AND i.provider=$1 AND i.environment=$2 AND i.account_key=$3
           LEFT JOIN marketplace_product_matches m
             ON m.provider=i.provider AND m.environment=i.environment AND m.account_key=i.account_key AND m.external_sku=i.sku
+          LEFT JOIN marketplace_trex_orders t ON i.environment='production' AND t.provider=i.provider
+            AND t.account_key=i.account_key AND t.external_order_number=i.order_number
           LEFT JOIN products p ON p.id=m.product_id
           ORDER BY selected.ordered_at DESC NULLS LAST,i.order_number DESC,i.package_number NULLS LAST,i.external_id`,
           [...key,query,pageSize+1,page*pageSize,match??null]),
@@ -205,11 +230,14 @@ export class MarketplaceOrderSyncService implements OnModuleInit, OnModuleDestro
             ON CONFLICT(provider,environment,account_key,external_id) DO UPDATE SET
               order_number=EXCLUDED.order_number,package_number=EXCLUDED.package_number,remote_status=EXCLUDED.remote_status,
               ordered_at=EXCLUDED.ordered_at,sku=EXCLUDED.sku,product_name=EXCLUDED.product_name,quantity=EXCLUDED.quantity,
-              tracking_code=EXCLUDED.tracking_code,carrier_barcode=EXCLUDED.carrier_barcode,received_at=now()`,[...key,JSON.stringify(batch.lines)]);
+              tracking_code=EXCLUDED.tracking_code,carrier_barcode=EXCLUDED.carrier_barcode,received_at=now()`,[...key,JSON.stringify(batch.lines.map(({delivery,unit_cents,line_cents,...line})=>line))]);
         }
+        const imported=connection.environment==='production' && batch.status==='SUCCEEDED'
+          ? await importMarketplaceOrders(client,connection.provider,connection.accountKey,batch.lines) : null;
+        const summary=imported?`${imported.created} TREX siparişi oluşturuldu · ${imported.pending} mağaza siparişi inceleme bekliyor.`:batch.message;
         const {rows:[result]}=await client.query(`INSERT INTO marketplace_order_sync_runs(provider,environment,account_key,source,status,imported_count,message)
           VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,source,status,imported_count,message,finished_at`,
-        [...key,source,batch.status,batch.lines.length,batch.message]);
+        [...key,source,batch.status,batch.lines.length,summary]);
         if(batch.status==='SUCCEEDED'){
           await client.query('UPDATE marketplace_order_sync_settings SET last_success_at=now() WHERE '+storeFilter,key);
         }

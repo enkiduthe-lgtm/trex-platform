@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useSearchParams } from "next/navigation";
 import { AdminNav } from "../components/admin-nav";
+import { OrderSync } from "../pazaryeri/[view]/order-sync";
 import { api, apiInView } from "../lib/api";
 import { useOrderPermissions } from '../lib/use-order-permissions';
 import { orderQueueStatus, nextPreparationAction, needsTransferMatching } from "../lib/order-queue";
@@ -445,6 +446,9 @@ function OrdersContent() {
       if(active())setMessage(error instanceof Error ? error.message : "Sipariş Raporu Hazırlanamadı.");
     } finally { exportLock.current = false;if(alive.current&&epoch===lifetime.current)setExporting(false); }
   }
+  if (searchParams.get("view") === "pazaryeri" && isDirector) {
+    return <main><AdminNav /><section className={styles.page}><OrderSync inOrders /></section></main>;
+  }
   return (
     <main>
       <AdminNav />
@@ -470,6 +474,7 @@ function OrdersContent() {
             <h1>Siparişler</h1>
           </div>
           <div className={actionStyles.bar} role="group" aria-label="Sipariş işlemleri">
+            {isDirector && <Link href="/siparisler?view=pazaryeri">Pazaryeri siparişleri</Link>}
             {canCreate && <Link className={actionStyles.primary} href="/siparisler/yeni"><OrderIcon name="plus"/>Yeni sipariş</Link>}
             {isDirector && <button type="button" disabled={syncingTracking||pendingAction!==null||permissionsChecking||!!permissionsError} onClick={()=>void syncTracking()}><OrderIcon name="sync"/>{syncingTracking?'Aras sorgulanıyor…':'Aras takibini güncelle'}</button>}
             {canViewTransfers && <Link href="/siparisler/havaleler"><OrderIcon name="clock"/>Bekleyen havaleler</Link>}

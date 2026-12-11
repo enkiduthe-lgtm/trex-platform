@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, DefaultValuePipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, DefaultValuePipe, Post, Put, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequestUser } from '../auth/auth.types';
@@ -10,6 +11,8 @@ import { SaveMarketplaceConnectionDto } from './dto/save-marketplace-connection.
 import { MarketplaceConnectionsService } from './marketplace-connections.service';
 import { MarketplaceOrderSyncService } from './marketplace-order-sync.service';
 import { N11ListingSyncService, N11ListingUpdateDto } from './n11-listing-sync.service';
+
+import { getHepsiburadaPackageCargo } from './marketplace-order-provider';
 
 type UserRequest = Request & { user: RequestUser };
 
@@ -45,6 +48,26 @@ export class MarketplaceConnectionsController {
   @Post('N11/listing-sync/:id/review')
   n11ReviewListing(@Param('id',ParseUUIDPipe) id:string,@Req() req:UserRequest) {
     return this.n11Listings.confirmReview(id,req.user.id);
+  }
+
+  @Get('N11/package-label/:packageNumber')
+  n11Label(@Param('packageNumber') packageNumber:string) {
+    return this.orderSync.n11Label(packageNumber);
+  }
+
+  @Post('N11/package-label/:packageNumber')
+  @UseInterceptors(FileInterceptor('label', {limits:{fileSize:2*1024*1024,files:1,fields:0}}))
+  saveN11Label(@Param('packageNumber') packageNumber:string,@UploadedFile() file?:{buffer:Buffer}) {
+    if (!file?.buffer) throw new BadRequestException('n11 Kargo Şablonu PDF dosyasını seçin.');
+    return this.orderSync.n11Label(packageNumber,file.buffer);
+  }
+
+  @Get('HEPSIBURADA/package-cargo')
+  async hepsiburadaPackageCargo(@Query('packageNumber') packageNumber: unknown, @Query('format') format?: string) {
+    if (typeof packageNumber !== 'string' || !/^[0-9]{1,30}$/.test(packageNumber)) {
+      throw new BadRequestException('Geçerli bir Hepsiburada paket numarası girin.');
+    }
+    return getHepsiburadaPackageCargo(await this.connections.getConnection('HEPSIBURADA'), packageNumber, format === 'pdf');
   }
 
   @Get(':provider/orders')

@@ -4,16 +4,18 @@ import Link from 'next/link';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { financeDateTime } from '../../lib/finance-report';
+import { N11PackageLabel } from './n11-package-label';
+import { HepsiburadaPackageCargo } from './hepsiburada-package-cargo';
 import styles from './marketplace-view.module.css';
 
 type Run={id:string;status:'SUCCEEDED'|'PARTIAL'|'FAILED';source:'MANUAL'|'AUTOMATIC';operation?:'PULL'|'PREPARE';imported_count:number;message:string|null;finished_at:string};
-type ImportedLine={external_id:string;order_number:string;package_number:string|null;ordered_at:string|null;remote_status:string|null;sku:string|null;product_name:string|null;matched_product:string|null;matched_product_status?:string|null;quantity:number;tracking_code:string|null;carrier_barcode:string|null};
+type ImportedLine={trex_order_id?:string|null;external_id:string;order_number:string;package_number:string|null;ordered_at:string|null;remote_status:string|null;sku:string|null;product_name:string|null;matched_product:string|null;matched_product_status?:string|null;quantity:number;tracking_code:string|null;carrier_barcode:string|null};
 type Inbox={environment:'sandbox'|'production';orders:ImportedLine[];hasNext:boolean;history:Run[];settings:{interval_minutes:number;last_attempt_at:string|null;last_success_at:string|null}};
 
 const intervals=[0,5,15,30,60];
 const states={SUCCEEDED:'Tamamlandı',PARTIAL:'Kısmi aktarım',FAILED:'Hata'};
 
-export function OrderSync() {
+export function OrderSync({ inOrders = false }: { inOrders?: boolean } = {}) {
   const [provider,setProvider]=useState('HEPSIBURADA'),[page,setPage]=useState(0),[revision,setRevision]=useState(0);
   const [data,setData]=useState<Inbox|null>(null),[minutes,setMinutes]=useState(0);
   const [searchText,setSearchText]=useState(''),[search,setSearch]=useState('');
@@ -97,7 +99,9 @@ export function OrderSync() {
   }
 
   return <>
-    <div className={styles.heading}><div><h1>Pazaryeri sipariş aktarımı</h1><p>Mağaza siparişlerini alın ve SKU eşleştirmelerini kontrol edin. Mağazadan gelen kayıtlar bu ekranda incelenir. Ana sipariş ekranına aktarım henüz yok.</p></div><Link href="/pazaryeri/eslestirmeler">Ürün Eşleştirme</Link></div>
+    <div className={styles.heading}><div><h1>Pazaryeri sipariş aktarımı</h1><p>Mağaza siparişlerini, ürün eşleşmelerini ve kargo bilgilerini kontrol edin.</p></div><div className="button-row"><Link href={inOrders?"/siparisler":"/siparisler?view=pazaryeri"}>{inOrders?"TREX Siparişleri":"Siparişler Ekranında Aç"}</Link><Link href="/pazaryeri/eslestirmeler">Ürün Eşleştirme</Link></div></div>
+    {provider === "N11" && data?.environment === "production" && <N11PackageLabel />}
+    {provider === "HEPSIBURADA" && data && <HepsiburadaPackageCargo key={data.environment} />}
     <section className="form-card">
       <div className="form-grid">
         <label>Mağaza<select value={provider} disabled={busy} onChange={event=>{setData(null);setMessage('');setError('');setPage(0);setSearch('');setSearchText('');setProvider(event.target.value);}}><option value="HEPSIBURADA">Hepsiburada</option><option value="N11">n11</option></select></label>
@@ -119,6 +123,8 @@ export function OrderSync() {
     </section>
     {!!data && <>
       <section className="table-card"><h2>Mağazadan alınan siparişler</h2>
+        {provider==="N11"&&<p><a href="https://so.n11.com/" target="_blank" rel="noreferrer">n11 Mağaza Panelinde Kargo Şablonunu Aç</a></p>}
+        <p>{provider==="N11"?"n11 mağaza panelinden ilgili paketin Kargo Şablonu çıktısını alın. Şubeye şablonu veya şablondaki kampanya kodunu verin.":"Hepsiburada mağaza panelinden ilgili paketin kargo etiketini alın. Şubeye pakete ait mağaza etiketini verin."} TREX iç paket barkodu depo işlemleri içindir.</p>
         {grouped.size ? [...grouped].map(([orderNumber,lines])=>{
           const packageCount=new Set(lines.map(line=>line.package_number).filter(Boolean)).size;
           const unmatched=lines.filter(line=>!line.matched_product||(line.matched_product_status!==undefined&&line.matched_product_status!=='ACTIVE')).length;
@@ -126,12 +132,13 @@ export function OrderSync() {
             <header className={styles.inboxOrderHeader}>
               <div>
                 <h3>{orderNumber}</h3>
+                {lines[0].trex_order_id ? <Link href={"/siparisler/"+lines[0].trex_order_id}>TREX Siparişini Aç</Link> : <small>{data.environment==="sandbox"?"Test kaydı":"TREX aktarımı bekliyor"}</small>}
                 <span>{lines[0].ordered_at?financeDateTime(lines[0].ordered_at):'Tarih yok'} · {lines.length} ürün satırı{packageCount?' · '+packageCount+' paket':''}</span>
               </div>
               <span className={unmatched?styles.waiting:styles.ok}>{unmatched?unmatched+' satırda eşleşme kontrolü gerekli':'Tüm satırlar eşleşti'}</span>
             </header>
             <div className={styles.tableWrap}><table>
-              <thead><tr><th>Paket</th><th>Mağaza durumu</th><th>Mağaza ürünü</th><th>TREX eşleşmesi</th><th>Adet</th><th>Takip no / barkod</th>{provider==='N11'&&<th>İşlem</th>}</tr></thead>
+              <thead><tr><th>{provider==="N11"?"Paket / Kampanya Kodu":"Paket"}</th><th>Mağaza durumu</th><th>Mağaza ürünü</th><th>TREX eşleşmesi</th><th>Adet</th><th>Mağazadan Gelen Kargo Bilgisi</th>{provider==='N11'&&<th>İşlem</th>}</tr></thead>
               <tbody>{lines.map(row=><tr key={row.external_id}>
                 <td>{row.package_number??'—'}</td>
                 <td>{row.remote_status??'—'}</td>
@@ -142,7 +149,7 @@ export function OrderSync() {
                   </small>}
                 </td>
                 <td>{row.quantity}</td>
-                <td>{row.tracking_code??'—'}{row.carrier_barcode&&<small>Barkod {row.carrier_barcode}</small>}</td>
+                <td>{row.tracking_code??'—'}{row.carrier_barcode&&<small>Mağaza kargo kodu {row.carrier_barcode}</small>}</td>
                 {provider==='N11'&&<td>{row.remote_status==='Created'&&<button type="button" disabled={busy} onClick={()=>void perform('prepare',row)}>n11’de Hazırlığa Al</button>}</td>}
               </tr>)}</tbody>
             </table></div>
