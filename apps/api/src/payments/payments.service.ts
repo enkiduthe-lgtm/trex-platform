@@ -93,9 +93,16 @@ export class PaymentsService {
           SELECT product_id, warehouse_id, quantity FROM stock_reservations
           WHERE reference_type='checkout' AND reference_id=$2 AND status='ACTIVE'
         ), held AS (
-          SELECT product_id, SUM(quantity) AS quantity FROM reserved GROUP BY product_id
+          SELECT product_id, warehouse_id, SUM(quantity) AS quantity FROM reserved GROUP BY product_id,warehouse_id
         )
-        SELECT (SELECT count(DISTINCT warehouse_id) FROM reserved)=1 AND EXISTS(SELECT 1 FROM required) AND NOT EXISTS(
+        SELECT (SELECT count(DISTINCT warehouse_id) FROM reserved)=1 AND EXISTS(SELECT 1 FROM required)
+        AND NOT EXISTS (
+          SELECT 1 FROM held h
+          LEFT JOIN warehouses w ON w.id=h.warehouse_id
+          LEFT JOIN inventory i ON i.warehouse_id=h.warehouse_id AND i.product_id=h.product_id
+          WHERE w.is_active IS DISTINCT FROM true OR i.product_id IS NULL
+            OR i.reserved_quantity<h.quantity OR i.physical_quantity<i.reserved_quantity
+        ) AND NOT EXISTS(
           SELECT 1 FROM required FULL JOIN held USING (product_id)
           WHERE required.quantity IS DISTINCT FROM held.quantity
         ) AS valid`, [orderId,item.checkout_id]);
@@ -121,11 +128,11 @@ export class PaymentsService {
     return this.db.transaction(async client => {
       await client.query(`INSERT INTO payment_callbacks(provider,event_id,payload) VALUES ('paytr',$1,$2) ON CONFLICT (provider,event_id) DO NOTHING`, [dto.merchant_oid, JSON.stringify(dto)]);
       // Panel operations lock the order before its payment. Use the same order here for retries and cancellation.
-      const order = (await client.query<{id:string;status:string;amount:string;archived_at:Date|null}>(`
-        SELECT o.id,o.status,o.archived_at,p.amount FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id
+      const order = (await client.query<{id:string;status:string;archived_at:Date|null}>(`
+        SELECT o.id,o.status,o.archived_at FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id
         WHERE p.provider='paytr' AND p.provider_reference=$1 FOR UPDATE OF o`,[dto.merchant_oid])).rows[0];
-      const payment = await client.query<{id:string;status:string}>(
-        "SELECT id,status FROM payments WHERE provider='paytr' AND provider_reference=$1 FOR UPDATE", [dto.merchant_oid]);
+      const payment = await client.query<{id:string;status:string;amount:string;currency:string}>(
+        "SELECT id,status,amount,currency FROM payments WHERE provider='paytr' AND provider_reference=$1 FOR UPDATE", [dto.merchant_oid]);
       if (!payment.rowCount && dto.status==='failed'){
         const previous=await client.query("SELECT 1 FROM payment_attempts a JOIN payments p ON p.id=a.payment_id WHERE a.provider_request_id=$1 AND a.status='FAILED' AND p.provider='paytr'",[dto.merchant_oid]);
         if(previous.rowCount)return {response:'OK',matched:true,replayed:true};
@@ -139,8 +146,15 @@ export class PaymentsService {
         await client.query('INSERT INTO audit_logs(action,entity_type,entity_id) VALUES ($1,$2,$3)', ['payment.failed','payment',payment.rows[0].id]);
         return { response: 'OK', accepted: true, matched: true };
       }
+      const expectedAmount = cents(payment.rows[0].amount);
+      const callbackCurrency = dto.currency === 'TL' ? 'TRY' : dto.currency;
+      if (expectedAmount <= 0n || !/^\d+$/.test(dto.total_amount) || BigInt(dto.total_amount) < expectedAmount ||
+          (dto.payment_amount !== undefined && (!/^\d+$/.test(dto.payment_amount) || BigInt(dto.payment_amount) !== expectedAmount)) ||
+          (callbackCurrency && callbackCurrency !== payment.rows[0].currency.trim())) {
+        throw new ConflictException('PayTR tutarı veya para birimi doğrulanamadı.');
+      }
       if(order){
-        if(order.archived_at || order.status!=='PENDING_PAYMENT' || !/^\d+$/.test(dto.total_amount) || BigInt(dto.total_amount)!==cents(order.amount))throw new ConflictException('PayTR tutarı veya sipariş durumu doğrulanamadı.');
+        if(order.archived_at || order.status!=='PENDING_PAYMENT')throw new ConflictException('PayTR sipariş durumu doğrulanamadı.');
         await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);
         await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND provider_request_id=$2",[payment.rows[0].id,dto.merchant_oid]);
         await client.query("UPDATE orders SET status='PAID' WHERE id=$1",[order.id]);

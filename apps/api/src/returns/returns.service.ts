@@ -204,8 +204,11 @@ export class ReturnsService {
       const collected=payment.status==='SUCCEEDED'||approvedCollection;
       if(!fullOrder&&!collected)throw new ConflictException('Tahsil edilmemiş siparişte gönderim öncesi kısmi iade yapılamaz');
 
-      const reservations=(await client.query<{id:string;product_id:string;warehouse_id:string;quantity:number}>(`SELECT id,product_id,warehouse_id,quantity FROM stock_reservations
-        WHERE reference_type='checkout' AND reference_id=$1 AND status='ACTIVE' ORDER BY product_id,warehouse_id,id FOR UPDATE`,[returned.checkout_id])).rows;
+      const reservations=(await client.query<{id:string;product_id:string;warehouse_id:string;quantity:number;status:'ACTIVE'|'CONSUMED'}>(`SELECT id,product_id,warehouse_id,quantity,status FROM stock_reservations
+        WHERE reference_type='checkout' AND reference_id=$1 AND status IN ('ACTIVE','CONSUMED') ORDER BY product_id,warehouse_id,id FOR UPDATE`,[returned.checkout_id])).rows;
+      if (reservations.some(reservation => reservation.status === 'CONSUMED')) {
+        throw new ConflictException('Fiziksel stok çıkışı yapılmış. Ürünleri depoya teslim alarak iade işlemini tamamlayın.');
+      }
       const expected=new Map<string,number>();for(const item of orderItems){const remaining=item.quantity-(priorReturned.get(item.id.toLowerCase())??0);if(remaining<0)throw new ConflictException('Önceki iadeler sipariş miktarını aşıyor; stok değiştirilmedi');if(remaining>0)expected.set(item.product_id,(expected.get(item.product_id)??0)+remaining);}
       const reserved=new Map<string,number>();for(const item of reservations)reserved.set(item.product_id,(reserved.get(item.product_id)??0)+item.quantity);
       if(reservations.length&&(expected.size!==reserved.size||[...expected].some(([productId,quantity])=>reserved.get(productId)!==quantity)))
@@ -297,14 +300,38 @@ export class ReturnsService {
   async refund(returnId:string,dto:RefundReturnDto,actorId:string) {
     const result=await this.db.transaction(async client=>{
       const order=(await client.query<{order_id:string;total_amount:string;currency:string;order_number:string;checkout_id:string}>(`SELECT r.order_id,o.total_amount,o.currency,o.order_number,o.checkout_id FROM returns r JOIN orders o ON o.id=r.order_id WHERE r.id=$1 AND r.status='INSPECTED' AND o.archived_at IS NULL AND o.status<>'CANCELLED' FOR UPDATE OF r,o`,[returnId])).rows[0];
-      if(!order) throw new ConflictException('Yalnızca aktif siparişlerin incelenmiş iadeleri için ödeme iadesi yapılabilir');
+      if (!order) {
+        const saved = (await client.query<{order_id:string;amount:string;finance_transaction_id:string|null;account_id:string|null;reference_number:string|null}>(`
+          SELECT r.order_id,rr.amount,rr.finance_transaction_id,ft.account_id,ft.reference_number
+          FROM returns r JOIN return_refunds rr ON rr.return_id=r.id
+          LEFT JOIN finance_transactions ft ON ft.id=rr.finance_transaction_id
+          WHERE r.id=$1 AND r.status='REFUNDED'`,[returnId])).rows[0];
+        if (!saved) throw new ConflictException('Yalnızca aktif siparişlerin incelenmiş iadeleri için ödeme iadesi yapılabilir');
+        const sameAccount = (dto.accountId?.toLowerCase() ?? null) === saved.account_id;
+        const sameReference = !saved.finance_transaction_id || (dto.referenceNumber?.trim() || null) === saved.reference_number;
+        if (cents(saved.amount) !== cents(dto.amount) || !sameAccount || !sameReference) {
+          throw new ConflictException('Bu iade farklı ödeme bilgileriyle tamamlanmış. Kayıtlı iade bilgilerini kontrol edin.');
+        }
+        return {returnId,status:'REFUNDED',financeTransactionId:saved.finance_transaction_id,orderId:saved.order_id,replayed:true};
+      }
       await client.query("SELECT id FROM dealers WHERE id=(SELECT (metadata->>'dealerId')::uuid FROM audit_logs WHERE entity_type='order' AND entity_id=$1 AND action='order.dealer.created' ORDER BY created_at LIMIT 1) FOR UPDATE",[order.order_id]);
       const payment=(await client.query<{id:string;amount:string;provider:string;status:string;currency:string}>(
         'SELECT id,amount,provider,status,currency FROM payments WHERE checkout_id=$1 FOR UPDATE',[order.checkout_id],
       )).rows[0];
       const amount = cents(dto.amount);
       if (amount === 0n) throw new ConflictException('İade tutarı sıfırdan büyük olmalıdır');
-      const maximum=(await client.query<{amount:string}>(`SELECT COALESCE(SUM(ri.quantity*oi.unit_amount),0)::text AS amount FROM return_items ri JOIN order_items oi ON oi.id=ri.order_item_id WHERE ri.return_id=$1`,[returnId])).rows[0];
+      const maximum = (await client.query<{amount:string;valid:boolean}>(`
+        SELECT COALESCE(SUM(ri.quantity*oi.unit_amount),0)::text AS amount,
+          COALESCE(bool_and(oi.order_id=$2 AND ri.quantity>0 AND ri.quantity+prior.units<=oi.quantity),false) AS valid
+        FROM return_items ri JOIN order_items oi ON oi.id=ri.order_item_id
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(SUM(previous_item.quantity),0) AS units
+          FROM return_items previous_item JOIN returns previous_return ON previous_return.id=previous_item.return_id
+          WHERE previous_item.order_item_id=oi.id AND previous_return.order_id=$2
+            AND previous_return.id<>$1 AND previous_return.status='REFUNDED'
+        ) prior
+        WHERE ri.return_id=$1`,[returnId,order.order_id])).rows[0];
+      if (!maximum?.valid) throw new ConflictException('İade kalemleri siparişle veya kalan iade adediyle eşleşmiyor. Ödeme kaydedilmedi.');
       if(amount>cents(maximum.amount)) throw new ConflictException('İade tutarı iade edilen ürünlerin toplamını aşamaz');
       const walletPayment=payment?.provider==='dealer_commission' ? payment : null;
       if(walletPayment){

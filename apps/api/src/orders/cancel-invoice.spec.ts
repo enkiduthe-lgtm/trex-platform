@@ -1,13 +1,13 @@
 import { OrdersService } from './orders.service';
 
 describe('Cancellation with invoice commitments',()=>{
-  function setup(invoiceStatus?:string, payment: {status:string;provider:string;paytr_failure_confirmed:boolean;paytr_unstarted?:boolean} = {status:'PENDING',provider:'bank_transfer',paytr_failure_confirmed:false}, withReservation=false, reservedQuantity=2){
+  function setup(invoiceStatus?:string, payment: {status:string;provider:string;paytr_failure_confirmed:boolean;paytr_unstarted?:boolean} = {status:'PENDING',provider:'bank_transfer',paytr_failure_confirmed:false}, withReservation=false, reservedQuantity=2, reservationStatus='ACTIVE'){
     const query=jest.fn(async(sql:string)=>{
       if(sql.startsWith('SELECT o.checkout_id'))return {rows:[{checkout_id:'checkout',status:payment.provider==='dealer_commission'?'PAID':'PENDING_PAYMENT',sales_status:'PENDING_PAYMENT',sales_channel:'DEALER_PORTAL'}],rowCount:1};
       if(sql.includes(' AS fulfillment_hold FROM orders o'))return {rows:[{fulfillment_hold:false,sales_status:'PENDING_PAYMENT'}],rowCount:1};
       if(sql.startsWith('SELECT id,status,provider,'))return {rows:[{id:'payment',...payment}],rowCount:1};
       if(sql.includes('FROM order_invoices'))return {rows:invoiceStatus&&['ISSUED','PENDING_PROVIDER'].includes(invoiceStatus)?[{order_id:'order'}]:[],rowCount:invoiceStatus&&['ISSUED','PENDING_PROVIDER'].includes(invoiceStatus)?1:0};
-      if(sql.includes('FROM stock_reservations'))return {rows:withReservation?[{id:'hold',product_id:'tea',warehouse_id:'warehouse',quantity:reservedQuantity}]:[],rowCount:withReservation?1:0};
+      if(sql.includes('FROM stock_reservations'))return {rows:withReservation?[{id:'hold',product_id:'tea',warehouse_id:'warehouse',quantity:reservedQuantity,status:reservationStatus}]:[],rowCount:withReservation?1:0};
       if(sql.includes('FROM dealer_commission_spends'))return {rows:[{dealer_id:'dealer',amount:'123.47'}],rowCount:1};
       if(sql.includes('FROM finance_transactions')||sql.includes('FROM packing_sessions'))return {rows:[],rowCount:0};
       return {rows:[],rowCount:1};
@@ -38,6 +38,11 @@ describe('Cancellation with invoice commitments',()=>{
     expect(query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO dealer_prim_refunds'),['dealer','order','123.47','director']);
     expect(query).toHaveBeenCalledWith('UPDATE payments SET status=$1 WHERE id=$2',['REFUNDED','payment']);
     expect(query.mock.calls.some(([sql])=>sql.includes('INSERT INTO commission_entries'))).toBe(false);
+  });
+  it('blocks cancellation after physical stock consumption even if the packing record is missing',async()=>{
+    const {service,query}=setup(undefined,{status:'SUCCEEDED',provider:'dealer_commission',paytr_failure_confirmed:false},true,10,'CONSUMED');
+    await expect(service.cancel('order',{id:'director',role:'SUPER_ADMIN'} as never)).rejects.toThrow('fiziksel stok çıkışı yapılmış');
+    expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
   });
   it('releases reserved units when cancelling a confirmed PayTR failure',async()=>{
     const {service,query}=setup(undefined,{status:'FAILED',provider:'paytr',paytr_failure_confirmed:true},true);

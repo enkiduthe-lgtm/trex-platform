@@ -410,8 +410,11 @@ export class OrdersService {
       if(packed.rowCount) throw new ConflictException('Paketlenmiş sipariş için iade işlemi gerekli');
       const committedInvoice=await client.query("SELECT order_id FROM order_invoices WHERE order_id=$1 AND provider_status IN ('PENDING_PROVIDER','ISSUED') FOR UPDATE",[id]);
       if(committedInvoice.rowCount) throw new ConflictException('Faturası gönderilmiş veya fatura sonucu beklenen sipariş normal iptal edilemez. Önce fatura ve iade sürecini kontrol edin.');
-      const reservations=(await client.query<{id:string;product_id:string;warehouse_id:string;quantity:number}>(
-        "SELECT id,product_id,warehouse_id,quantity FROM stock_reservations WHERE reference_type='checkout' AND reference_id=$1 AND status='ACTIVE' ORDER BY product_id,warehouse_id,id FOR UPDATE",[order.checkout_id])).rows;
+      const reservations=(await client.query<{id:string;product_id:string;warehouse_id:string;quantity:number;status:'ACTIVE'|'CONSUMED'}>(
+        "SELECT id,product_id,warehouse_id,quantity,status FROM stock_reservations WHERE reference_type='checkout' AND reference_id=$1 AND status IN ('ACTIVE','CONSUMED') ORDER BY product_id,warehouse_id,id FOR UPDATE",[order.checkout_id])).rows;
+      if (reservations.some(reservation => reservation.status === 'CONSUMED')) {
+        throw new ConflictException('Bu sipariş için fiziksel stok çıkışı yapılmış. İptal yerine iade işlemini kullanın.');
+      }
       let releasedQuantity=0;
       for(const reservation of reservations) {
         const stock=await client.query('UPDATE inventory SET reserved_quantity=reserved_quantity-$1,updated_at=now() WHERE product_id=$2 AND warehouse_id=$3 AND reserved_quantity>=$1 RETURNING product_id',[reservation.quantity,reservation.product_id,reservation.warehouse_id]);

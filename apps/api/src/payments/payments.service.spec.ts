@@ -18,6 +18,8 @@ describe('PaymentsService', () => {
     } else {
       await expect(result).rejects.toThrow('Stok rezervasyonu');
       expect(initialize).not.toHaveBeenCalled();
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('i.reserved_quantity<h.quantity'),['order','checkout']);
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('w.is_active IS DISTINCT FROM true'),['order','checkout']);
       expect(query.mock.calls.some(([sql])=>sql.includes('SET panel_form_issued'))).toBe(false);
     }
   });
@@ -85,7 +87,7 @@ describe('PaymentsService', () => {
   });
 
   it.each([
-    ['12500', true], ['12499', false]
+    ['12500', true], ['12600', true], ['12499', false]
   ] as const)('checks the signed panel payment amount %s before releasing the existing order', async (amount, valid) => {
     const env = {...process.env};
     process.env.PAYTR_MERCHANT_KEY='panel-key';
@@ -93,7 +95,7 @@ describe('PaymentsService', () => {
     const query=jest.fn().mockResolvedValue({rows:[],rowCount:1})
       .mockResolvedValueOnce({rowCount:1})
       .mockResolvedValueOnce({rowCount:1,rows:[{id:'existing-order',status:'PENDING_PAYMENT',amount:'125.00',archived_at:null}]})
-      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING'}]});
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING',amount:'125.00',currency:'TRY'}]});
     const service=new PaymentsService({transaction:(work:Function)=>work({query})} as never,{} as never);
     const hash=createHmac('sha256','panel-key').update('panel-orderpanel-saltsuccess'+amount).digest('base64');
     try{
@@ -122,11 +124,24 @@ describe('PaymentsService', () => {
     process.env.PAYTR_MERCHANT_KEY = previousKey; process.env.PAYTR_MERCHANT_SALT = previousSalt;
   });
 
+  it.each([['12499','12500','TL'],['12500','12499','TL'],['12500','12500','EUR']])('blocks storefront completion for invalid PayTR amounts or currency (%s, %s, %s)', async (total,principal,currency) => {
+    const env = {...process.env};
+    process.env.PAYTR_MERCHANT_KEY='test-key'; process.env.PAYTR_MERCHANT_SALT='test-salt';
+    const query=jest.fn().mockResolvedValueOnce({rowCount:1}).mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING',amount:'125.00',currency:'TRY'}]});
+    const service=new PaymentsService({transaction:(work:Function)=>work({query})} as never,{} as never);
+    const hash=createHmac('sha256','test-key').update('storetest-saltsuccess'+total).digest('base64');
+    try {
+      await expect(service.receivePaytrCallback({merchant_oid:'store',status:'success',total_amount:total,payment_amount:principal,currency:currency as 'TL'|'EUR',hash})).rejects.toThrow('PayTR tutarı veya para birimi');
+      expect(query).toHaveBeenCalledTimes(3);
+    } finally {process.env=env;}
+  });
+
   it('turns a signed matching PayTR success callback into one order completion', async () => {
     const previousKey = process.env.PAYTR_MERCHANT_KEY; const previousSalt = process.env.PAYTR_MERCHANT_SALT;
     process.env.PAYTR_MERCHANT_KEY = 'test-key'; process.env.PAYTR_MERCHANT_SALT = 'test-salt';
     const hash = createHmac('sha256', 'test-key').update('order-2test-saltsuccess12500').digest('base64');
-    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'payment-1', status: 'PENDING' }] });
+    const query = jest.fn().mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'payment-1', status: 'PENDING', amount:'125.00',currency:'TRY' }] });
     const service = new PaymentsService({ transaction: async (work: (client: unknown) => Promise<unknown>) => work({ query }) } as never, {} as never);
     const complete = jest.spyOn(service as any, 'completeSuccessfulPayment').mockResolvedValue({ status: 'SUCCEEDED', orderId: 'order-2', orderNumber: '20261005-000001', replayed: false });
     await expect(service.receivePaytrCallback({ merchant_oid: 'order-2', status: 'success', total_amount: '12500', hash })).resolves.toMatchObject({ response: 'OK', matched: true, orderId: 'order-2' });

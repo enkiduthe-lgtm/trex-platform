@@ -57,3 +57,89 @@ describe('ReturnsService', () => {
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO inventory_movements'), ['tea-2', 'warehouse', 'RETURN_DAMAGED', 0, 'return', 'user']);
   });
 });
+
+describe('ReturnsService before shipment', () => {
+  function setup(status: 'ACTIVE' | 'CONSUMED') {
+    const query = jest.fn()
+      .mockResolvedValueOnce({rows:[{order_id:'order',checkout_id:'checkout',order_status:'PROCESSING',has_shipment:false,has_packed_order:false}]})
+      .mockResolvedValueOnce({rowCount:0})
+      .mockResolvedValueOnce({rows:[{id:'line',product_id:'product',quantity:5}]})
+      .mockResolvedValueOnce({rows:[{order_item_id:'line',product_id:'product',quantity:2,ordered_quantity:5}]})
+      .mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rows:[{id:'payment',status:'SUCCEEDED'}]})
+      .mockResolvedValueOnce({rowCount:0})
+      .mockResolvedValueOnce({rows:[{id:'stock',product_id:'product',warehouse_id:'warehouse',quantity:5,status}]})
+      .mockResolvedValue({rowCount:1,rows:[]});
+    return {query,service:new ReturnsService({transaction:(work:Function)=>work({query})} as never)};
+  }
+
+  it('blocks a pre-shipment return on consumed stock even when the packing record is missing', async () => {
+    const {query,service}=setup('CONSUMED');
+    await expect(service.cancelBeforeShipment('return','user')).rejects.toThrow('Fiziksel stok çıkışı yapılmış');
+    expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+  });
+
+  it('releases only the returned units of a five-unit pack while the remaining stock stays reserved', async () => {
+    const {query,service}=setup('ACTIVE');
+    await expect(service.cancelBeforeShipment('return','user')).resolves.toMatchObject({status:'INSPECTED',releasedQuantity:2,refundRequired:true});
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('reserved_quantity=reserved_quantity-$1'),[2,'product','warehouse']);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('SET quantity=quantity-$1'),[2,'stock']);
+    expect(query.mock.calls.some(([sql])=>sql.includes('physical_quantity='))).toBe(false);
+  });
+});
+
+describe('ReturnsService refund retries', () => {
+  const accountId='f61db1b6-5bd6-4c68-9564-e063d34e1f68';
+  function setup(wallet=false) {
+    const query=jest.fn().mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{
+      order_id:'order',amount:'42.50',finance_transaction_id:wallet?null:'transaction',
+      account_id:wallet?null:accountId,reference_number:wallet?null:'DEKONT',
+    }]});
+    return {query,service:new ReturnsService({transaction:(work:Function)=>work({query})} as never)};
+  }
+
+  it('returns the original refund after a lost response without writing another transaction', async () => {
+    const {query,service}=setup();
+    await expect(service.refund('return',{accountId,amount:42.50,referenceNumber:' DEKONT '},'user'))
+      .resolves.toMatchObject({status:'REFUNDED',financeTransactionId:'transaction',replayed:true});
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls.every(([sql])=>sql.trimStart().startsWith('SELECT'))).toBe(true);
+  });
+
+  it('recognizes a repeated dealer wallet refund', async () => {
+    const {service}=setup(true);
+    await expect(service.refund('return',{amount:42.50},'user'))
+      .resolves.toMatchObject({financeTransactionId:null,replayed:true});
+  });
+
+  it.each([{amount:40},{referenceNumber:'FARKLI'},{accountId:'another-account'}])('rejects a conflicting refund retry: %j', async change => {
+    const {query,service}=setup();
+    await expect(service.refund('return',{accountId,amount:42.50,referenceNumber:'DEKONT',...change},'user'))
+      .rejects.toThrow('farklı ödeme bilgileriyle tamamlanmış');
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ReturnsService refund limits', () => {
+  function setup(maximum:{amount:string;valid:boolean}) {
+    const query=jest.fn()
+      .mockResolvedValueOnce({rows:[{order_id:'order',checkout_id:'checkout',currency:'TRY',total_amount:'100.00'}]})
+      .mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rows:[{id:'payment',provider:'dealer_commission',status:'SUCCEEDED',currency:'TRY',amount:'100.00'}]})
+      .mockResolvedValueOnce({rows:[maximum]});
+    return {query,service:new ReturnsService({transaction:(work:Function)=>work({query})} as never)};
+  }
+
+  it('stops payment and commission changes when refund lines exceed the remaining order units or belong to another order',async()=>{
+    const {query,service}=setup({amount:'50.00',valid:false});
+    await expect(service.refund('return',{amount:25},'user')).rejects.toThrow('kalan iade adediyle eşleşmiyor');
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('previous_return.order_id=$2'),['return','order']);
+    expect(query.mock.calls.every(([sql])=>sql.trimStart().startsWith('SELECT'))).toBe(true);
+  });
+
+  it('rejects an amount above the verified returned lines even when the order has a remaining balance',async()=>{
+    const {query,service}=setup({amount:'24.99',valid:true});
+    await expect(service.refund('return',{amount:25},'user')).rejects.toThrow('iade edilen ürünlerin toplamını aşamaz');
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+});
