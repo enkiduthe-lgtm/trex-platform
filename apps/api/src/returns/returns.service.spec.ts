@@ -1,15 +1,46 @@
 import { ReturnsService } from './returns.service';
 
+function createService(db: ConstructorParameters<typeof ReturnsService>[0], reverseForOrder = jest.fn()) {
+  return new ReturnsService(db, {reverseForOrder} as unknown as ConstructorParameters<typeof ReturnsService>[1]);
+}
+
 describe('ReturnsService', () => {
+  it.each(['SELLABLE','DAMAGED'] as const)('does not write stock again when an inspection is retried as %s', async disposition => {
+    const query=jest.fn()
+      .mockResolvedValueOnce({rowCount:0,rows:[]})
+      .mockResolvedValueOnce({rows:[{return_item_id:'item',warehouse_id:'warehouse',disposition:'SELLABLE',notes:null}]});
+    const db={transaction:async (work:(client:{query:typeof query})=>unknown)=>work({query})};
+    const result=createService(db as never).inspect('return',{warehouseId:'warehouse',disposition},'user');
+    if(disposition==='SELLABLE'){
+      await expect(result).resolves.toMatchObject({status:'INSPECTED',replayed:true,dispositions:[{returnItemId:'item',disposition}]});
+    }else{
+      await expect(result).rejects.toThrow('farklı inceleme bilgileriyle');
+    }
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the latest audited operation with each return in the admin queue', async () => {
     const query=jest.fn().mockResolvedValue({rows:[{id:'return-1',last_action:'return.received'}]});
-    await expect(new ReturnsService({query} as never).listAdmin()).resolves.toEqual([{id:'return-1',last_action:'return.received'}]);
+    await expect(createService({query} as never).listAdmin()).resolves.toEqual([{id:'return-1',last_action:'return.received'}]);
     expect(query).toHaveBeenCalledWith(expect.stringContaining("entity_type='return'"), [null, null, null, null, 100]);
   });
+  it('checks the same collection requirements when opening a pre-shipment partial return', async()=>{
+    const query=jest.fn()
+      .mockResolvedValueOnce({rowCount:1,rows:[{status:'PROCESSING',has_shipment:false,has_packed_order:false,payment_status:'PENDING',has_approved_collection:false}]})
+      .mockResolvedValueOnce({rows:[{id:'item',quantity:5}]});
+    const service=createService({transaction:(work:Function)=>work({query})} as never);
+
+    await expect(service.request({
+      orderId:'order',contactEmail:'buyer@example.com',reason:'Test',items:[{orderItemId:'item',quantity:2}],
+    })).rejects.toThrow('Gönderim öncesi kısmi iade yalnızca tahsilatı tamamlanmış siparişte yapılabilir');
+    expect(query).toHaveBeenNthCalledWith(1,expect.stringContaining('t.approved_at IS NOT NULL AND t.amount>0 AND a.currency=o.currency'),['order','buyer@example.com']);
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects a return whose quantity exceeds the ordered quantity', async () => {
     const client = { query: jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{ status: "DELIVERED" }] }).mockResolvedValueOnce({ rows: [{ quantity: 1 }] }) };
     const db = { transaction: jest.fn((work) => work(client)) };
-    await expect(new ReturnsService(db as never).request({ orderId: 'order', contactEmail: 'buyer@example.com', reason: 'Test', items: [{ orderItemId: 'item', quantity: 2 }] })).rejects.toThrow('İade miktarı sipariş miktarını aşıyor');
+    await expect(createService(db as never).request({ orderId: 'order', contactEmail: 'buyer@example.com', reason: 'Test', items: [{ orderItemId: 'item', quantity: 2 }] })).rejects.toThrow('İade miktarı sipariş miktarını aşıyor');
   });
 
   it.each([2,3,5])('restocks a sellable %i-unit dealer pack on the main product', async size => {
@@ -20,7 +51,7 @@ describe('ReturnsService', () => {
       .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] }) };
     const db = { transaction: jest.fn((work) => work(client)) };
-    await expect(new ReturnsService(db as never).inspect('return', { warehouseId: 'warehouse', disposition: 'SELLABLE', notes: 'Uygun' }, 'user')).resolves.toEqual({ returnId: 'return', status: 'INSPECTED', dispositions: [{ returnItemId: 'return-item', disposition: 'SELLABLE' }] });
+    await expect(createService(db as never).inspect('return', { warehouseId: 'warehouse', disposition: 'SELLABLE', notes: 'Uygun' }, 'user')).resolves.toEqual({ returnId: 'return', status: 'INSPECTED', dispositions: [{ returnItemId: 'return-item', disposition: 'SELLABLE' }] });
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining('physical_quantity=inventory.physical_quantity+EXCLUDED.physical_quantity'), ['product', 'warehouse', size]);
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO inventory_movements'), ['product', 'warehouse', 'RECEIPT', size, 'return', 'user']);
   });
@@ -30,7 +61,7 @@ describe('ReturnsService', () => {
       .mockResolvedValueOnce({rowCount:1, rows:[{order_id:'order'}]})
       .mockResolvedValueOnce({rowCount:1})
       .mockResolvedValueOnce({rows:[{return_item_id:'item', product_id:'product', quantity:5, ordered_quantity:10, inspected_quantity:'6'}]});
-    const service = new ReturnsService({transaction:(work:Function)=>work({query})} as never);
+    const service = createService({transaction:(work:Function)=>work({query})} as never);
     await expect(service.inspect('return',{warehouseId:'warehouse',disposition:'SELLABLE'},'user')).rejects.toThrow('kalan sipariş adedini aşıyor');
     expect(query).toHaveBeenCalledTimes(3);
   });
@@ -46,7 +77,7 @@ describe('ReturnsService', () => {
       return Promise.resolve({ rows: [] });
     }) };
     const db = { transaction: jest.fn((work) => work(client)) };
-    await new ReturnsService(db as never).inspect('return', {
+    await createService(db as never).inspect('return', {
       warehouseId: 'warehouse',
       items: [
         { returnItemId: 'sellable', disposition: 'SELLABLE' },
@@ -59,19 +90,39 @@ describe('ReturnsService', () => {
 });
 
 describe('ReturnsService before shipment', () => {
-  function setup(status: 'ACTIVE' | 'CONSUMED') {
+  function setup(status: 'ACTIVE' | 'CONSUMED', paymentStatus = 'SUCCEEDED') {
     const query = jest.fn()
       .mockResolvedValueOnce({rows:[{order_id:'order',checkout_id:'checkout',order_status:'PROCESSING',has_shipment:false,has_packed_order:false}]})
       .mockResolvedValueOnce({rowCount:0})
       .mockResolvedValueOnce({rows:[{id:'line',product_id:'product',quantity:5}]})
       .mockResolvedValueOnce({rows:[{order_item_id:'line',product_id:'product',quantity:2,ordered_quantity:5}]})
       .mockResolvedValueOnce({rows:[]})
-      .mockResolvedValueOnce({rows:[{id:'payment',status:'SUCCEEDED'}]})
+      .mockResolvedValueOnce({rows:[{id:'payment',status:paymentStatus}]})
       .mockResolvedValueOnce({rowCount:0})
       .mockResolvedValueOnce({rows:[{id:'stock',product_id:'product',warehouse_id:'warehouse',quantity:5,status}]})
       .mockResolvedValue({rowCount:1,rows:[]});
-    return {query,service:new ReturnsService({transaction:(work:Function)=>work({query})} as never)};
+    return {query,service:createService({transaction:(work:Function)=>work({query})} as never)};
   }
+
+  it.each(['INSPECTED','REFUNDED','CANCELLED'])('recovers a completed stock release in %s without writing again',async status=>{
+    const query=jest.fn()
+      .mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rows:[{order_id:'order',status,released_quantity:2,released_count:1}]});
+    const service=createService({transaction:(work:Function)=>work({query})} as never);
+
+    await expect(service.cancelBeforeShipment('return','user')).resolves.toMatchObject({
+      status,releasedQuantity:2,releasedReservationCount:1,refundRequired:status==='INSPECTED',replayed:true,
+    });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls.every(([sql])=>sql.trimStart().startsWith('SELECT'))).toBe(true);
+  });
+
+  it('requires a positive approved collection in the order currency before releasing part of an unpaid order', async()=>{
+    const {query,service}=setup('ACTIVE','PENDING');
+    await expect(service.cancelBeforeShipment('return','user')).rejects.toThrow('Tahsil edilmemiş siparişte');
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('t.approved_at IS NOT NULL AND t.amount>0 AND a.currency=o.currency'),['order']);
+    expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+  });
 
   it('blocks a pre-shipment return on consumed stock even when the packing record is missing', async () => {
     const {query,service}=setup('CONSUMED');
@@ -95,7 +146,7 @@ describe('ReturnsService refund retries', () => {
       order_id:'order',amount:'42.50',finance_transaction_id:wallet?null:'transaction',
       account_id:wallet?null:accountId,reference_number:wallet?null:'DEKONT',
     }]});
-    return {query,service:new ReturnsService({transaction:(work:Function)=>work({query})} as never)};
+    return {query,service:createService({transaction:(work:Function)=>work({query})} as never)};
   }
 
   it('returns the original refund after a lost response without writing another transaction', async () => {
@@ -121,14 +172,42 @@ describe('ReturnsService refund retries', () => {
 });
 
 describe('ReturnsService refund limits', () => {
-  function setup(maximum:{amount:string;valid:boolean}) {
+  function setup(maximum:{amount:string;valid:boolean}, paymentCurrency="TRY") {
     const query=jest.fn()
       .mockResolvedValueOnce({rows:[{order_id:'order',checkout_id:'checkout',currency:'TRY',total_amount:'100.00'}]})
       .mockResolvedValueOnce({rows:[]})
-      .mockResolvedValueOnce({rows:[{id:'payment',provider:'dealer_commission',status:'SUCCEEDED',currency:'TRY',amount:'100.00'}]})
+      .mockResolvedValueOnce({rows:[{id:'payment',provider:'dealer_commission',status:'SUCCEEDED',currency:paymentCurrency,amount:'100.00'}]})
       .mockResolvedValueOnce({rows:[maximum]});
-    return {query,service:new ReturnsService({transaction:(work:Function)=>work({query})} as never)};
+    return {query,service:createService({transaction:(work:Function)=>work({query})} as never)};
   }
+
+  it('aborts the refund transaction when the commission reversal fails', async()=>{
+    const query=jest.fn()
+      .mockResolvedValue({rows:[]})
+      .mockResolvedValueOnce({rows:[{order_id:'order',checkout_id:'checkout',currency:'TRY',total_amount:'100.00'}]})
+      .mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rows:[{id:'payment',provider:'dealer_commission',status:'SUCCEEDED',currency:'TRY',amount:'100.00'}]})
+      .mockResolvedValueOnce({rows:[{amount:'50.00',valid:true}]})
+      .mockResolvedValueOnce({rows:[{dealer_id:'dealer',amount:'100.00'}]})
+      .mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rows:[{refunded:'0.00'}]});
+    const client={query};
+    const transaction=jest.fn(async (work:(connection:typeof client)=>Promise<unknown>)=>work(client));
+    const reverseForOrder=jest.fn().mockRejectedValue(new Error('Prim kaydı yazılamadı'));
+    const service=createService({transaction} as never,reverseForOrder);
+
+    await expect(service.refund('return',{amount:25},'user')).rejects.toThrow('Prim kaydı yazılamadı');
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(reverseForOrder).toHaveBeenCalledWith('order','user',expect.any(String),client,'return');
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining("UPDATE returns SET status='REFUNDED'"),['return']);
+  });
+
+  it('rejects a dealer wallet refund in a different currency before any writes', async()=>{
+    const {query,service}=setup({amount:'50.00',valid:true},'EUR');
+    await expect(service.refund('return',{amount:25},'user')).rejects.toThrow('Sipariş ve ödeme para birimi eşleşmiyor');
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(query.mock.calls.every(([sql])=>sql.trimStart().startsWith('SELECT'))).toBe(true);
+  });
 
   it('stops payment and commission changes when refund lines exceed the remaining order units or belong to another order',async()=>{
     const {query,service}=setup({amount:'50.00',valid:false});

@@ -9,7 +9,7 @@ import { HepsiburadaPackageCargo } from './hepsiburada-package-cargo';
 import styles from './marketplace-view.module.css';
 
 type Run={id:string;status:'SUCCEEDED'|'PARTIAL'|'FAILED';source:'MANUAL'|'AUTOMATIC';operation?:'PULL'|'PREPARE';imported_count:number;message:string|null;finished_at:string};
-type ImportedLine={trex_order_id?:string|null;external_id:string;order_number:string;package_number:string|null;ordered_at:string|null;remote_status:string|null;sku:string|null;product_name:string|null;matched_product:string|null;matched_product_status?:string|null;quantity:number;tracking_code:string|null;carrier_barcode:string|null};
+type ImportedLine={import_review_reason?:string|null;trex_order_id?:string|null;external_id:string;order_number:string;package_number:string|null;ordered_at:string|null;remote_status:string|null;sku:string|null;product_name:string|null;matched_product:string|null;matched_product_status?:string|null;quantity:number;tracking_code:string|null;carrier_barcode:string|null};
 type Inbox={environment:'sandbox'|'production';orders:ImportedLine[];hasNext:boolean;history:Run[];settings:{interval_minutes:number;last_attempt_at:string|null;last_success_at:string|null}};
 
 const intervals=[0,5,15,30,60];
@@ -132,7 +132,7 @@ export function OrderSync({ inOrders = false }: { inOrders?: boolean } = {}) {
             <header className={styles.inboxOrderHeader}>
               <div>
                 <h3>{orderNumber}</h3>
-                {lines[0].trex_order_id ? <Link href={"/siparisler/"+lines[0].trex_order_id}>TREX Siparişini Aç</Link> : <small>{data.environment==="sandbox"?"Test kaydı":"TREX aktarımı bekliyor"}</small>}
+                {lines[0].trex_order_id ? <Link href={"/siparisler/"+lines[0].trex_order_id}>TREX Siparişini Aç</Link> : <small>{data.environment==="sandbox"?"Test kaydı":lines[0].import_review_reason || "TREX aktarımı bekliyor"}</small>}
                 <span>{lines[0].ordered_at?financeDateTime(lines[0].ordered_at):'Tarih yok'} · {lines.length} ürün satırı{packageCount?' · '+packageCount+' paket':''}</span>
               </div>
               <span className={unmatched?styles.waiting:styles.ok}>{unmatched?unmatched+' satırda eşleşme kontrolü gerekli':'Tüm satırlar eşleşti'}</span>

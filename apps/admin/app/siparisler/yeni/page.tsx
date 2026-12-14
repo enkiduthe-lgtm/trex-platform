@@ -10,7 +10,7 @@ import { reviewAdminOrder, verifyAdminOrderOptions, type AdminOrderOptions as Op
 import styles from '../orders.module.css';
 import { customerDeliveryFields } from '../../lib/customer-selection';
 import { matchesCustomer } from '../../lib/customer-search';
-import { clearPendingOrderIntent, restorePendingOrderIntent, storePendingOrderIntent, type PendingOrderIntent } from '../../lib/pending-order-intent';
+import { clearPendingOrderIntent, isDefinitiveOrderRejection, restorePendingOrderIntent, storePendingOrderIntent, type PendingOrderIntent } from '../../lib/pending-order-intent';
 
 const money = (value:number,currency='TRY') => value.toLocaleString('tr-TR',{style:'currency',currency});
 const emptyOrderForm={salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:'',whatsappOrderUpdates:false,note:''};
@@ -98,7 +98,7 @@ export default function NewOrder() {
   async function sendAttempt(intent:PendingOrderIntent){
     if(!alive.current||lock.current||completed.current||!mayCreate()||attempt.current!==intent)return;
     if(getTokenSubject()!==intent.subject){setMessage('Hesap değişti. Bu sipariş güvenlik için gönderilmedi; doğru hesapla yeniden giriş yapın.');return;}
-    if(!storePendingOrderIntent(intent)){setMessage('Tarayıcı aynı siparişin güvenli tekrar bilgisini geçici olarak saklayamadı. Sipariş gönderilmedi; tarayıcı sekme depolama iznini kontrol edip tekrar deneyin.');return;}
+    if(!storePendingOrderIntent(intent)){setMessage('Güvenli tekrar kaydı doğrulanamadı. Yeni sipariş açmadan önce Siparişler bölümünde önceki kaydı kontrol edin.');return;}
     const epoch=lifetime.current,active=()=>alive.current&&lifetime.current===epoch;
     const inView=()=>active()&&current.current.form.salesChannel===intent.channel;
     lock.current=true;setBusy(true);setMessage('');
@@ -112,7 +112,7 @@ export default function NewOrder() {
     } catch(error) {
       if(!active())return;
       if(acknowledged){setMessage('Sipariş kaydedildi. Kaydedilen Siparişi Aç bağlantısını kullanın.');return;}
-      intent.uncertain=!(error instanceof ApiError&&error.status>=400&&error.status<500&&![408,429,499].includes(error.status));if(!intent.uncertain)clearPendingOrderIntent(intent.key,intent.subject,intent.endpoint);setUncertain(intent.uncertain);
+      intent.uncertain=!(error instanceof ApiError&&isDefinitiveOrderRejection(error.status));if(!intent.uncertain)clearPendingOrderIntent(intent.key,intent.subject,intent.endpoint);setUncertain(intent.uncertain);
       setMessage((error instanceof Error?error.message:'Sipariş oluşturulamadı.')+(intent.uncertain?' Kayıt sonucunu doğrulamak için aynı siparişi yeniden kontrol edin.':''));
     }finally{if(active()){lock.current=false;setBusy(false);}}
   }

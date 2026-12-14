@@ -28,7 +28,7 @@ describe('Dealer package commission and refunds', () => {
         const row=allocations[Number(params[0])];
         return {rows:[{unit_amount:row.amount,quantity:row.quantity,currency:'TRY',status:'DELIVERED'}]};
       }
-      if(sql.startsWith('INSERT INTO commission_entries')){
+      if(sql.trimStart().startsWith('INSERT INTO commission_entries')){
         inserted.push(String(params[3]));
         return {rows:[{id:String(params[2]),amount:params[3]}]};
       }
@@ -47,7 +47,7 @@ describe('Dealer package commission and refunds', () => {
       if(sql.includes('return_id IS NOT DISTINCT'))return {rowCount:saved.has(params[1] as string|null)?1:0};
       if(sql.includes('SUM(amount)'))return {rows:[{amount:[...saved.values()].reduce((n,a)=>n+Number(a),0).toFixed(2)}]};
       if(sql.includes('AS previously_returned'))return {rows:[{returned:1,original:size,previously_returned:size-1}]};
-      if(sql.startsWith('INSERT INTO commission_entries')){
+      if(sql.trimStart().startsWith('INSERT INTO commission_entries')){
         saved.set(params[6] as string|null,String(params[3]));
         return {rowCount:1};
       }
@@ -76,6 +76,6 @@ describe('Dealer package commission and refunds', () => {
       .mockResolvedValueOnce({rowCount:1});
     const service=new CommissionsService({query,transaction:(work:Function)=>work({query})} as never);
     await service.confirmForOrderItem({dealerId:'dealer',orderId:'order',orderItemId:'line',productId:'product',quantity:5});
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("'REVERSAL'"),['dealer','order','line','-4.00','TRY','earned','early-refund','Teslimattan önce tamamlanan iade']);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("'REVERSAL'"),['dealer','order','line','-4.00','TRY','earned','early-refund','Teslimattan önce tamamlanan iade','DEALER_MARGIN_V1']);
   });
 });

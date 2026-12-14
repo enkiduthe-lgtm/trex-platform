@@ -42,6 +42,45 @@ describe('Administrator order input and access', () => {
     await expect(service.create({...dto,salesChannel:undefined} as CreateAdminOrderDto,'f61db1b6-5bd6-4c68-9564-e063d34e1f68',{} as never)).rejects.toThrow('Satış kanalı seçimi gerekli');
     expect(db.transaction).not.toHaveBeenCalled();
   });
+  it('blocks a new dealer cash order before reserving stock and preserves legacy retries',async ()=>{
+    const query=jest.fn()
+      .mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rows:[]});
+    const service=new AdminOrderService({transaction:(work:Function)=>work({query})} as never);
+    const request={...dto,paymentMethod:'HAND_CASH'} as CreateAdminOrderDto;
+    const key='f61db1b6-5bd6-4c68-9564-e063d34e1f68';
+    const actor={id:'dealer',role:'DEALER'} as never;
+    await expect(service.create(request,key,actor,'dealer')).rejects.toThrow('Elden tahsilat');
+    expect(query).toHaveBeenCalledTimes(2);
+    const hash=require('node:crypto').createHash('sha256').update(JSON.stringify(request)).digest('hex');
+    query.mockResolvedValueOnce({rows:[]})
+      .mockResolvedValueOnce({rows:[{request_hash:hash,resource_id:'previous'}]})
+      .mockResolvedValueOnce({rows:[{id:'previous'}]});
+    await expect(service.create(request,key,actor,'dealer')).resolves.toEqual({id:'previous',replayed:true});
+  });
+  it.each([2,3,5])('reserves main-product units for two %i-unit dealer packs with split prices', async size => {
+    const productId = dto.items[0].productId;
+    const quantity = size * 2;
+    const query = jest.fn(async (sql:string, _params?:unknown[]) => {
+      if (sql.includes('FROM idempotency_records')) return {rows:[]};
+      if (sql.includes('FROM dealers')) return {rowCount:1, rows:[{dealer_level_id:'level'}]};
+      if (sql.includes('FROM warehouses')) return {rowCount:1, rows:[{id:dto.warehouseId}]};
+      if (sql.includes('FROM products')) return {rows:[{name:'Ana ürün',sku:'TREX'}]};
+      if (sql.includes('FROM product_prices')) return {rows:[{amount:'100.01',currency:'TRY'}]};
+      if (sql.includes('order_number_seq')) return {rows:[{value:'20261211-000001'}]};
+      return {rowCount:1, rows:[{id:'record'}]};
+    });
+    const service = new AdminOrderService({transaction:(work:Function)=>work({query})} as never);
+    const request = {...dto, items:[{productId,quantity,packSize:size,packAmount:100.03}]} as CreateAdminOrderDto;
+    await service.create(request,dto.warehouseId,{id:'dealer',role:'DEALER'} as never,'dealer');
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('reserved_quantity=reserved_quantity+$1'),[quantity,productId,dto.warehouseId]);
+    const reservations = query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO stock_reservations'));
+    expect(reservations.length).toBeGreaterThan(1);
+    expect(reservations.every(([,params])=>params?.[0]===productId)).toBe(true);
+    expect(reservations.reduce((total,[,params])=>total+Number(params?.[2]),0)).toBe(quantity);
+    const pickingLines = query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO order_items'));
+    expect(pickingLines.reduce((total,[,params])=>total+Number(params?.[4]),0)).toBe(quantity);
+  });
   it.each(['TRANSFER','COD_CARD','COD_CASH','HAND_CASH'])('accepts %s and a manager price override',async paymentMethod=>{
     expect(await validate(plainToInstance(CreateAdminOrderDto,{...dto,paymentMethod,priceChangeReason:'Approved discount',items:[{...dto.items[0],unitAmount:500.25}]}))).toHaveLength(0);
   });

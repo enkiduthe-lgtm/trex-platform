@@ -18,15 +18,26 @@ export async function importMarketplaceOrders(client:PoolClient, provider:string
   const warehouse = (await client.query<{id:string}>(`SELECT id FROM warehouses WHERE is_active
     ORDER BY CASE WHEN code='GENEL_STOK' THEN 0 ELSE 1 END,name,id LIMIT 1 FOR SHARE`)).rows[0];
 
+  async function markPending(external:string, reason:string) {
+    pending++;
+    await client.query(`UPDATE marketplace_order_inbox SET import_review_reason=$4
+      WHERE provider=$1 AND environment='production' AND account_key=$2 AND order_number=$3`,[provider,accountKey,external,reason]);
+  }
+
   for (const [external, orderLines] of [...groups].sort(([a],[b])=>a.localeCompare(b))) {
     const key = [provider, accountKey, external];
     const prior = await client.query('SELECT 1 FROM marketplace_trex_orders WHERE provider=$1 AND external_order_number=$2',[provider,external]);
     if (prior.rowCount) continue;
     const address = orderLines[0].delivery;
     const statuses = provider === 'HEPSIBURADA' ? ['open'] : ['created','picking'];
-    if (!warehouse || !address || !orderLines.every(line => statuses.includes(line.remote_status?.toLowerCase() ?? '')
-      && line.sku && (line.line_cents != null || line.unit_cents != null) && JSON.stringify(line.delivery) === JSON.stringify(address))) {
-      pending++;
+    let reason:string|undefined;
+    if (!orderLines.every(line=>statuses.includes(line.remote_status?.toLowerCase() ?? ''))) reason='Mağaza durumu aktarıma uygun değil.';
+    else if (!address || !orderLines.every(line=>JSON.stringify(line.delivery)===JSON.stringify(address))) reason='Teslimat bilgileri eksik veya sipariş satırlarında farklı.';
+    else if (orderLines.some(line=>!line.sku)) reason='Mağazadan ürün SKU kodu gelmedi.';
+    else if (orderLines.some(line=>line.line_cents==null && line.unit_cents==null)) reason='Satış tutarı veya para birimi doğrulanamadı.';
+    else if (!warehouse) reason='Aktif sevk deposu bulunamadı.';
+    if (reason || !warehouse || !address) {
+      await markPending(external,reason ?? 'Aktarım bilgisi eksik.');
       continue;
     }
 
@@ -35,7 +46,7 @@ export async function importMarketplaceOrders(client:PoolClient, provider:string
       WHERE m.provider=$1 AND m.environment='production' AND m.account_key=$2 AND m.external_sku=ANY($3::text[])
       FOR SHARE OF m,p`,[provider,accountKey,orderLines.map(line=>line.sku)]);
     const matches = new Map(load.rows.map(product=>[product.external_sku,product]));
-    if (!orderLines.every(line=>matches.has(line.sku!))) { pending++; continue; }
+    if (!orderLines.every(line=>matches.has(line.sku!))) { await markPending(external,"Bir veya daha fazla ürün aktif bir TREX ürünüyle eşleşmemiş."); continue; }
 
     const items:Priced[] = orderLines.flatMap(line=>{
       const product=matches.get(line.sku!)!;
@@ -50,7 +61,7 @@ export async function importMarketplaceOrders(client:PoolClient, provider:string
     const stock = new Map<string,number>();
     for (const item of items) stock.set(item.id,(stock.get(item.id)??0)+item.quantity);
     const total = items.reduce((amount,item)=>amount+item.amount*BigInt(item.quantity),0n);
-    if (total<=0n || total>999999999999n || [...stock.values()].some(q=>q>2147483647)) { pending++; continue; }
+    if (total<=0n || total>999999999999n || [...stock.values()].some(q=>q>2147483647)) { await markPending(external,"Sipariş tutarı veya ürün adedi kayıt sınırını aşıyor ya da geçersiz."); continue; }
 
     await client.query('SAVEPOINT marketplace_order');
     const claimed = await client.query(`INSERT INTO marketplace_trex_orders(provider,account_key,external_order_number)
@@ -64,7 +75,7 @@ export async function importMarketplaceOrders(client:PoolClient, provider:string
     if (!reserved) {
       await client.query('ROLLBACK TO SAVEPOINT marketplace_order');
       await client.query('RELEASE SAVEPOINT marketplace_order');
-      if (claimed.rowCount) pending++;
+      if (claimed.rowCount) await markPending(external,"Sevk deposunda ayrılabilir stok siparişin tamamına yetmiyor.");
       continue;
     }
 

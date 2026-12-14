@@ -42,7 +42,8 @@ export class ShippingService {
       const result=await client.query<{id:string;status:string;order_status:string;sales_status?:string;fulfillment_hold?:boolean;contact_email:string|null;order_number:string;provider:string;provider_reference:string|null;tracking_direction_code:string|null}>(`SELECT s.id,s.status,s.provider,s.provider_reference,s.tracking_direction_code,o.status AS order_status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,cs.contact_email,o.order_number FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN checkout_sessions cs ON cs.id=o.checkout_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`,[orderId]);
       const shipment=result.rows[0];if(!shipment)throw new NotFoundException('Gönderi Kaydı Bulunamadı');
       if(shipment.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş siparişin kargo akışı ilerletilemez.');
-      if(observation?.leaseToken&&!(await client.query("SELECT 1 FROM background_job_leases WHERE name='trex.aras.tracking' AND owner_token=$1 AND lease_until>clock_timestamp()",[observation.leaseToken])).rowCount)throw new ConflictException('Aras takip çalışma süresi doldu. Yeni kontrolden gelen durum kullanılacak.');
+      // Keep lease ownership stable until shipment and order changes commit.
+      if(observation?.leaseToken&&!(await client.query("SELECT 1 FROM background_job_leases WHERE name='trex.aras.tracking' AND owner_token=$1 AND lease_until>clock_timestamp() FOR SHARE",[observation.leaseToken])).rowCount)throw new ConflictException('Aras takip çalışma süresi doldu. Yeni kontrolden gelen durum kullanılacak.');
       if(!observation&&shipment.provider==='aras'&&process.env.ARAS_TRACKING_ENABLED==='true'&&process.env.ARAS_QUERY_USERNAME&&process.env.ARAS_QUERY_PASSWORD&&['IN_TRANSIT','DELIVERED','FAILED'].includes(dto.status))throw new ConflictException('Aras Takip Aktif. Gönderi Durumu Aras Üzerinden Güncellenir.');
       if(observation&&!['PROCESSING','SHIPPED'].includes(shipment.order_status)&&!(shipment.status==='DELIVERED'&&shipment.order_status==='DELIVERED')&&!(shipment.status==='CANCELLED'&&shipment.order_status==='CANCELLED'))throw new ConflictException('Sipariş Kargo Takibine Uygun Değil');
       if(observation && (shipment.provider!=='aras'||shipment.provider_reference!==observation.reference))throw new ConflictException('Aras Gönderi Bağlantısı Değişmiş');
@@ -53,6 +54,14 @@ export class ShippingService {
       if(observation && (['DELIVERED','CANCELLED'].includes(shipment.status) || shipment.tracking_direction_code==='3')&&!reconcileDelivered)return {id:shipment.id,status:shipment.status};
       if(shipment.tracking_direction_code==='3')throw new ConflictException('Aras tarafından iade bildirilen gönderinin durumu değiştirilemez');
       const replayed=shipment.status===dto.status;
+      if(!observation&&!replayed&&dto.status==='IN_TRANSIT'){
+        // Re-read the return state after acquiring the order lock.
+        const current=(await client.query<{sales_status:string;fulfillment_hold:boolean}>(`
+          SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1
+        `,[orderId])).rows[0];
+        if(!current||current.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş siparişin kargo akışı ilerletilemez.');
+        if(current.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş kargoya verilemez.');
+      }
       const allowed:Record<string,string[]>={CREATED:['IN_TRANSIT','FAILED','CANCELLED'],IN_TRANSIT:['DELIVERED','FAILED'],FAILED:[],DELIVERED:[],CANCELLED:[]};
       if(!replayed&&!allowed[shipment.status]?.includes(dto.status)&&!(observation&&['CREATED','FAILED'].includes(shipment.status)&&['IN_TRANSIT','DELIVERED','FAILED'].includes(dto.status)))throw new ConflictException('Bu Gönderi Durum Geçişine İzin Verilmiyor');
       const nextOrder=dto.status==='IN_TRANSIT'?'SHIPPED':dto.status==='DELIVERED'?'DELIVERED':null;

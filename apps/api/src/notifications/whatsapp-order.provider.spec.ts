@@ -29,6 +29,28 @@ describe('WhatsApp order notifications',()=>{
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it.each(['TEST-01','not a tracking number','https://example.com/1'])('blocks unsafe carrier tracking content %s before sending',async tracking=>{
+    await expect(sendWhatsappOrderUpdate({...sample,tracking})).rejects.toMatchObject({uncertain:false});
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ORDER_PREPARED','trex_siparis_hazirlandi'],
+    ['ORDER_DELIVERED','trex_siparis_teslim_edildi'],
+  ])('uses only the order number for %s',async (template,name)=>{
+    (global.fetch as jest.Mock).mockResolvedValue({ok:true,json:async()=>({messages:[{id:'wamid.sample'}]})});
+    await sendWhatsappOrderUpdate({...sample,template,tracking:null});
+    const options=(global.fetch as jest.Mock).mock.calls[0][1];
+    expect(JSON.parse(options.body).template).toMatchObject({
+      name,components:[{type:'body',parameters:[{type:'text',text:sample.orderNumber}]}],
+    });
+  });
+
+  it('rejects unsupported template names before reaching the provider',async()=>{
+    await expect(sendWhatsappOrderUpdate({...sample,template:'toString'})).rejects.toMatchObject({uncertain:false});
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it('flags a lost provider response for review instead of retrying automatically',async()=>{
     (global.fetch as jest.Mock).mockRejectedValue(new Error('timeout'));
     await expect(sendWhatsappOrderUpdate(sample)).rejects.toMatchObject({uncertain:true});

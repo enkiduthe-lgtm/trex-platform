@@ -62,9 +62,77 @@
 
 .page .whatsappConsent{display:flex;align-items:center;gap:8px;margin:12px 0}.page .whatsappConsent input{width:auto}
 
-.dealerProfile{align-items:flex-start;background:#edf7ef;border:1px solid #c7dece;border-radius:14px;padding:18px;}
-.dealerProfile .dealerIdentity{min-width:0;flex:1 1 260px;}
-.dealerProfile .dealerIdentity table{width:100%;max-width:620px;margin:10px 0;border-collapse:collapse;background:white;overflow-wrap:anywhere;}
-.dealerProfile .dealerIdentity th,.dealerProfile .dealerIdentity td{text-align:left;padding:7px 10px;border-bottom:1px solid #d5e6da;}
-.dealerProfile .dealerIdentity th{width:32%;color:#355949;}
 .page .whatsappConsent{flex-direction:row;}
+
+.dealerProfile {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 18px;
+  padding: clamp(14px, 2.5vw, 24px);
+  background: linear-gradient(145deg, #eaf5ed, #fff 76%);
+  border: 1px solid #c5dccb;
+  border-radius: 16px;
+}
+.profileTop, .profileIdentity, .profileActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.profileTop { justify-content: space-between; }
+.profileIdentity { min-width: 0; }
+.profileIdentity > div:last-child { min-width: 0; }
+.profileIdentity p { margin: 0; color: #42634e; font-weight: 650; }
+.profileIdentity h1 { margin: 3px 0 0; color: #173d28; overflow-wrap: anywhere; }
+.profileActions { gap: 8px; }
+.profileFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.profileFacts > div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d3e4d7;
+  border-radius: 10px;
+  background: #fff;
+}
+.profileFacts dt { font-size: 0.82rem; font-weight: 650; color: #42634e; }
+.profileFacts dd { margin: 5px 0 0; color: #173d28; font-weight: 700; overflow-wrap: anywhere; }
+.profilePrices { justify-self: start; }
+
+.dealerProfile {
+  border-top: 4px solid #537b60;
+  box-shadow: 0 8px 22px rgb(33 71 48 / 8%);
+}
+.profileTop {
+  padding-bottom: 14px;
+  border-bottom: 1px solid #c8dece;
+}
+.profileIdentity p {
+  font-size: .8rem;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.profileFacts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.profileFacts > div {
+  padding: 13px 14px;
+  border-color: #c0d8c7;
+}
+.profileFacts > div:nth-child(-n+2) {
+  background: #edf6ef;
+  border-color: #a7c9ae;
+}
+.profileFacts dd {
+  font-size: 1.03rem;
+  line-height: 1.35;
+}
+@media (max-width: 680px) {
+  .profileFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  .profileFacts { grid-template-columns: 1fr; }
+}

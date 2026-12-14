@@ -1184,3 +1184,28 @@ body main h1:focus-visible{outline:2px solid #4d8865;outline-offset:4px;}
   body .admin-header .header-nav .nav-menu>a { padding-inline:4px; gap:4px; font-size:11px; }
   body .admin-header .header-nav a i { width:14px; height:14px; }
 }
+.header-links .header-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 1px solid #c6dbce;
+  border-radius: 9px;
+  background: #f3faf5;
+  color: #204b34;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.header-links .header-tool:hover,
+.header-links .header-tool[aria-current="page"] {
+  background: #dceee2;
+  border-color: #87af97;
+  color: #143b27;
+}
+
+.header-links .header-tool:focus-visible {
+  outline: 2px solid #397850;
+  outline-offset: 2px;
+}

@@ -52,6 +52,13 @@ describe('FinanceService marketplace settlements', () => {
     await expect(service.approveCollection('collection',{orderId:'order'},{} as never)).rejects.toThrow('aynı para biriminde');
     expect(query).toHaveBeenCalledTimes(2);
   });
+  it('rejects approval after the reviewed collection has changed', async () => {
+    const query = jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{id:'collection', amount:'100.00', currency:'TRY', collection_version:'b'.repeat(32)}]});
+    const service = new FinanceService({transaction:async(work:any)=>work({query})} as never);
+    await expect(service.approveCollection('collection',{orderId:'order',expectedVersion:'a'.repeat(32)},{} as never)).rejects.toMatchObject({status:409});
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF t');
+  });
   it('rejects cancelled order collection',async()=>{
     const query=jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{id:'collection',amount:'100.00',currency:'TRY'}]}).mockResolvedValueOnce({rowCount:1,rows:[{id:'order',status:'CANCELLED',currency:'TRY'}]});
     await expect(new FinanceService({transaction:async(work:any)=>work({query})} as never).approveCollection('collection',{orderId:'order'},{} as never)).rejects.toThrow('İptal edilmiş');

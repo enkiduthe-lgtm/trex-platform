@@ -31,6 +31,11 @@ describe('Aras tracking orchestration',()=>{
     const empty=setup(null);expect(await empty.service.sync()).toMatchObject({updated:0});expect(empty.shipping.updateStatus).not.toHaveBeenCalled();
     const invalid=setup();invalid.query.query.mockRejectedValue(Error('secret-provider-response'));expect(await invalid.service.sync()).toMatchObject({failed:1,updated:0});expect(invalid.shipping.updateStatus).not.toHaveBeenCalled();
     expect(invalid.db.query).toHaveBeenCalledWith(expect.stringContaining('provider_reference=$2'),['shipment','REF',expect.stringContaining('Kontrolü Tamamlanamadı'),'trex.aras.tracking',expect.any(String)]);
+    for(const attempt of [empty,invalid]){
+      const write=attempt.db.query.mock.calls.find(([sql])=>sql.startsWith('UPDATE shipments SET tracking_checked_at'));
+      expect(write?.[0]).toContain(")<>'REFUNDED'");
+      expect(write?.[0]).toContain("o.status IN ('PROCESSING','SHIPPED')");
+    }
     expect(JSON.stringify(invalid.db.query.mock.calls)).not.toContain('secret-provider-response');
   });
   it('does not query the carrier while another instance owns the lease',async()=>{

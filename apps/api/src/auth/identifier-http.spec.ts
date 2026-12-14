@@ -15,6 +15,7 @@ import { CustomersController } from '../customers/customers.controller';
 import { CustomersService } from '../customers/customers.service';
 import { DealersController } from '../dealers/dealers.controller';
 import { DealersService } from '../dealers/dealers.service';
+import { AdminOrderService } from '../orders/admin-order.service';
 import { CommissionsController } from '../commissions/commissions.controller';
 import { CommissionsService } from '../commissions/commissions.service';
 import { StaffChannelService } from '../commissions/staff-channel.service';
@@ -46,7 +47,7 @@ describe('Identifier validation at the HTTP boundary',()=>{
   beforeAll(async()=>{
     const module=await Test.createTestingModule({controllers:[AuthController,AdminController,CustomersController,DealersController,CommissionsController],providers:[RolesGuard,
       {provide:DatabaseService,useValue:db},{provide:AuthService,useValue:auth},{provide:AuthThrottleService,useValue:{}},{provide:MfaService,useValue:{}},
-      {provide:CustomersService,useValue:customers},{provide:DealersService,useValue:dealers},
+      {provide:CustomersService,useValue:customers},{provide:DealersService,useValue:dealers},{provide:AdminOrderService,useValue:{}},
       {provide:CommissionsService,useValue:commissions},{provide:StaffChannelService,useValue:{}},
     ]}).overrideGuard(JwtAuthGuard).useValue({canActivate(context:any){const req=context.switchToHttp().getRequest();const role=req.headers['x-test-role'];if(!role)throw new UnauthorizedException();req.user={id:other,role,email:'synthetic@example.invalid',sessionId:other};return true;}}).compile();
     app=module.createNestApplication();app.setGlobalPrefix('v1');app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true,forbidNonWhitelisted:true}));await app.init();

@@ -131,28 +131,33 @@ export class PaymentsService {
       const order = (await client.query<{id:string;status:string;archived_at:Date|null}>(`
         SELECT o.id,o.status,o.archived_at FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id
         WHERE p.provider='paytr' AND p.provider_reference=$1 FOR UPDATE OF o`,[dto.merchant_oid])).rows[0];
-      const payment = await client.query<{id:string;status:string;amount:string;currency:string}>(
-        "SELECT id,status,amount,currency FROM payments WHERE provider='paytr' AND provider_reference=$1 FOR UPDATE", [dto.merchant_oid]);
+      const payment = await client.query<{id:string;status:string;amount:string;currency:string;verified_at:Date|null}>(
+        "SELECT id,status,amount,currency,verified_at FROM payments WHERE provider='paytr' AND provider_reference=$1 FOR UPDATE", [dto.merchant_oid]);
       if (!payment.rowCount && dto.status==='failed'){
         const previous=await client.query("SELECT 1 FROM payment_attempts a JOIN payments p ON p.id=a.payment_id WHERE a.provider_request_id=$1 AND a.status='FAILED' AND p.provider='paytr'",[dto.merchant_oid]);
         if(previous.rowCount)return {response:'OK',matched:true,replayed:true};
       }
       if (!payment.rowCount) throw new ConflictException('PayTR bildirimi ödeme kaydıyla eşleşmedi; yeniden denenmeli');
-      if (payment.rows[0].status !== 'PENDING' && payment.rows[0].status !== (dto.status==='success'?'SUCCEEDED':'FAILED')) throw new ConflictException('PayTR ödeme durumu ile bildirim uyuşmuyor.');
-      if (payment.rows[0].status !== 'PENDING') return { response: 'OK', accepted: true, matched: true, replayed: true };
+      const recorded = payment.rows[0];
       if (dto.status === 'failed') {
+        if (recorded.status === 'FAILED') return { response: 'OK', accepted: true, matched: true, replayed: true };
+        if (recorded.status !== 'PENDING') throw new ConflictException('PayTR ödeme durumu ile bildirim uyuşmuyor.');
         await client.query(`UPDATE payments SET status='FAILED' WHERE id=$1 AND status='PENDING'`, [payment.rows[0].id]);
         await client.query(`UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1 AND status='PENDING'`, [payment.rows[0].id]);
         await client.query('INSERT INTO audit_logs(action,entity_type,entity_id) VALUES ($1,$2,$3)', ['payment.failed','payment',payment.rows[0].id]);
         return { response: 'OK', accepted: true, matched: true };
       }
-      const expectedAmount = cents(payment.rows[0].amount);
+      const expectedAmount = cents(recorded.amount);
       const callbackCurrency = dto.currency === 'TL' ? 'TRY' : dto.currency;
       if (expectedAmount <= 0n || !/^\d+$/.test(dto.total_amount) || BigInt(dto.total_amount) < expectedAmount ||
           (dto.payment_amount !== undefined && (!/^\d+$/.test(dto.payment_amount) || BigInt(dto.payment_amount) !== expectedAmount)) ||
-          (callbackCurrency && callbackCurrency !== payment.rows[0].currency.trim())) {
+          (callbackCurrency && callbackCurrency !== recorded.currency.trim())) {
         throw new ConflictException('PayTR tutarı veya para birimi doğrulanamadı.');
       }
+      if (recorded.status === 'SUCCEEDED' || (recorded.status === 'REFUNDED' && recorded.verified_at)) {
+        return { response: 'OK', accepted: true, matched: true, replayed: true };
+      }
+      if (recorded.status !== 'PENDING') throw new ConflictException('PayTR ödeme durumu ile bildirim uyuşmuyor.');
       if(order){
         if(order.archived_at || order.status!=='PENDING_PAYMENT')throw new ConflictException('PayTR sipariş durumu doğrulanamadı.');
         await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);

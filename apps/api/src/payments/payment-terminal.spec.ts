@@ -10,7 +10,7 @@ describe('PayTR terminal payment safeguards',()=>{
   });
   function setup(paymentStatus:string){
     const query=jest.fn().mockResolvedValue({rows:[],rowCount:1});
-    query.mockResolvedValueOnce({rows:[],rowCount:1}).mockResolvedValueOnce({rows:[],rowCount:0}).mockResolvedValueOnce({rows:[{id:'payment',status:paymentStatus}],rowCount:1});
+    query.mockResolvedValueOnce({rows:[],rowCount:1}).mockResolvedValueOnce({rows:[],rowCount:0}).mockResolvedValueOnce({rows:[{id:'payment',status:paymentStatus,amount:'10.00',currency:'TRY',verified_at:null}],rowCount:1});
     const service=new PaymentsService({transaction:async(work:any)=>work({query})} as never,{} as never);
     const complete=jest.spyOn(service as any,'completeSuccessfulPayment').mockResolvedValue({status:'SUCCEEDED'});
     return {service,query,complete};

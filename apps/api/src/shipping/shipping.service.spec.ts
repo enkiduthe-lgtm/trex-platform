@@ -105,7 +105,7 @@ describe('ShippingService', () => {
     expect(db.query).toHaveBeenCalledWith(expect.stringContaining('pk.package_barcode'));
   });
   it('records a manual status transition as an event and audit entry',async()=>{
-    const query=jest.fn().mockResolvedValueOnce({rows:[{id:'shipment',status:'CREATED',order_status:'PROCESSING',contact_email:'buyer@example.com',order_number:'2026-1'}]}).mockResolvedValue({rows:[]});
+    const query=jest.fn().mockResolvedValueOnce({rows:[{id:'shipment',status:'CREATED',order_status:'PROCESSING',contact_email:'buyer@example.com',order_number:'2026-1'}]}).mockResolvedValueOnce({rows:[{sales_status:'PROCESSING',fulfillment_hold:false}]}).mockResolvedValue({rows:[]});
     const notifications={recordOrderStatus:jest.fn()};
     const service=new ShippingService({transaction:async(work:(client:unknown)=>unknown)=>work({query})} as never,{} as never,{} as never,notifications as never);
     await expect(service.updateStatus('order',{status:'IN_TRANSIT'} as never,'actor')).resolves.toEqual({id:'shipment',status:'IN_TRANSIT'});
@@ -148,6 +148,7 @@ describe('Verified Aras transitions',()=>{
  });
  it('accepts a current worker lease and finalizes delivery in the same transaction',async()=>{
   const s=setup();s.query.mockResolvedValueOnce({rows:[{valid:1}],rowCount:1});await s.service.updateStatus('order',{status:'DELIVERED'},null,{...observation,leaseToken:'current'});
+  expect(s.query).toHaveBeenNthCalledWith(2,expect.stringContaining('clock_timestamp() FOR SHARE'),['current']);
   expect(s.query.mock.calls[1][1]).toEqual(['current']);expect(s.commissions.awardForDeliveredOrder).toHaveBeenCalledTimes(1);
  });
  it('a repeated delivery never creates commissions or events again',async()=>{

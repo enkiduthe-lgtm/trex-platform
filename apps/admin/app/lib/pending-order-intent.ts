@@ -2,6 +2,11 @@ const storageKey='trex_pending_order_intent_v1';
 // API idempotency records live 30 days; drop the temporary browser copy before that expires.
 const maxAge=28*24*60*60*1000;
 const channels=new Set(['RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','DEALER_PORTAL','MARKETPLACE']);
+// Authentication failures can interrupt recovery before the API checks the original key.
+export function isDefinitiveOrderRejection(status: number): boolean {
+  return status >= 400 && status < 500 && ![401, 403, 408, 429, 499].includes(status);
+}
+
 export type PendingOrderEndpoint='/admin/orders'|'/dealer-portal/orders';
 export type PendingOrderIntent={payload:string;key:string;channel:string;endpoint:PendingOrderEndpoint;subject:string;createdAt:number;uncertain:boolean};
 function storageKeyFor(endpoint:PendingOrderEndpoint,subject:string){return `${storageKey}:${endpoint==='/admin/orders'?'manager':'dealer'}:${encodeURIComponent(subject)}`;}
@@ -18,9 +23,14 @@ export function clearPendingOrderIntent(key:string|undefined,subject:string,endp
 }
 
 export function storePendingOrderIntent(intent:PendingOrderIntent){
+  const age=Date.now()-intent.createdAt;
+  if(!Number.isFinite(age)||age<0||age>maxAge)return false;
   try{
     const scopedKey=storageKeyFor(intent.endpoint,intent.subject),existing=window.sessionStorage.getItem(scopedKey);
-    if(existing&&JSON.parse(existing)?.expired===true)return false;
+    if(existing){
+      const stored=JSON.parse(existing);
+      if(stored?.expired===true||stored?.key!==intent.key||stored?.payload!==intent.payload||stored?.createdAt!==intent.createdAt)return false;
+    }
     window.sessionStorage.setItem(scopedKey,JSON.stringify({version:1,payload:intent.payload,key:intent.key,channel:intent.channel,endpoint:intent.endpoint,subject:intent.subject,createdAt:intent.createdAt}));
     return true;
   }catch{return false;}

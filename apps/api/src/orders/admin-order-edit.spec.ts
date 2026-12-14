@@ -14,12 +14,19 @@ describe('Order edit validation',()=>{
   it.each(['TRANSFER','COD_CARD','COD_CASH','HAND_CASH'])('accepts payment method %s',async paymentMethod=>expect(await validate(plainToInstance(UpdateAdminOrderDto,{...dto,paymentMethod}))).toHaveLength(0));
   it('rejects an invalid payment method',async()=>expect((await validate(plainToInstance(UpdateAdminOrderDto,{...dto,paymentMethod:'FORGED'}))).length).toBeGreaterThan(0));
   it('rejects a missing edit version',async()=>expect((await validate(plainToInstance(UpdateAdminOrderDto,{...dto,version:undefined}))).length).toBeGreaterThan(0));
-  it('blocks the separate price action for managers before opening a transaction',async()=>{
+  it.each(['DEALER','WAREHOUSE','FINANCE'])('rejects price updates from %s before opening a transaction',async role=>{
     const transaction=jest.fn();
     const service=new AdminOrderService({transaction} as never);
-    await expect(service.updatePrices('order',{reason:dto.reason,items:dto.items},{id:'manager',role:'ADMIN'} as never))
-      .rejects.toThrow('Sipariş birim fiyatını yalnız Müdür değiştirebilir');
+    await expect(service.updatePrices('order',{version:dto.version,reason:dto.reason,items:dto.items},{id:'user',role} as never))
+      .rejects.toThrow('Yönetici veya Müdür yetkisi gerekir');
     expect(transaction).not.toHaveBeenCalled();
+  });
+  it('allows an authorized manager to enter the price update transaction',async()=>{
+    const transaction=jest.fn().mockResolvedValue({id:'order'});
+    const service=new AdminOrderService({transaction} as never);
+    await expect(service.updatePrices('order',{version:dto.version,reason:dto.reason,items:dto.items},{id:'manager',role:'ADMIN'} as never))
+      .resolves.toEqual({id:'order'});
+    expect(transaction).toHaveBeenCalledTimes(1);
   });
   it('versions detect quantity, price and address changes',()=>{
     const contact={contact_name:'Test',contact_email:'test@example.com'},address={recipient_name:'Test',phone:'0500',city:'Test',district:'Test',address_line:'Address',postal_code:null};

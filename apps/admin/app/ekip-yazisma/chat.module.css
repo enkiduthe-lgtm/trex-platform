@@ -1,0 +1,30 @@
+.workspace { max-width: 1200px; margin: 0 auto; color: #193c2a; }
+.intro { margin: 0 0 16px; padding: 20px; border: 1px solid #c8dfcf; border-radius: 14px; background: #eef7f0; }
+.intro h1, .chatHeader h2 { margin: 0 0 5px; }
+.intro p, .chatHeader p { margin: 0; color: #415d4d; }
+.columns { display: grid; grid-template-columns: minmax(180px, 235px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.rooms, .chat { display: grid; gap: 14px; min-width: 0; border: 1px solid #c8dfcf; border-radius: 14px; background: #fff; padding: 16px; }
+.rooms label, .compose label { display: grid; gap: 6px; font-weight: 600; }
+.rooms select, .compose textarea { width: 100%; min-width: 0; }
+.roomButton { display: grid; gap: 3px; border: 1px solid #b8d8bf; border-radius: 10px; padding: 12px; background: #f6fbf7; color: #16492b; text-align: left; }
+.roomButton[aria-pressed="true"] { background: #d9efdd; border-color: #619a6f; }
+.roomButton span { font-size: .85rem; }
+.chatHeader { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px; border-bottom: 1px solid #dce9df; padding-bottom: 12px; }
+.chatHeader small, .feed time { color: #526e5e; font-size: .82rem; }
+.feed { min-height: 200px; max-height: 50vh; overflow: auto; padding: 12px; border: 1px solid #dce9df; border-radius: 12px; background: #f6faf7; }
+.feed ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.feed li { justify-self: start; max-width: min(100%, 65ch); padding: 10px 14px; border: 1px solid #d7e5db; border-radius: 12px; background: #fff; color: #254233; overflow-wrap: anywhere; }
+.feed li[data-own="true"] { justify-self: end; background: #e3f3e7; border-color: #bbd7c1; }
+.feed li p { margin: 5px 0 0; white-space: pre-wrap; }
+.empty { margin: 0; padding: 12px; color: #526e5e; }
+.error { margin: 0; padding: 12px; border: 1px solid #e9c4ba; border-radius: 9px; background: #fff4ee; color: #7d3224; }
+.error p { margin: 0 0 8px; }
+.compose { display: grid; gap: 8px; }
+.compose textarea { resize: vertical; }
+.compose button { justify-self: end; }
+@media (max-width: 720px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+  .feed { min-height: 180px; }
+}
+
+.supportStack { display: grid; gap: 16px; min-width: 0; }

@@ -6,13 +6,13 @@ import { useSearchParams } from 'next/navigation';
 import { AdminNav } from '../../components/admin-nav';
 import { ExpiredWriteNotice } from '../../components/expired-write-notice';
 import { orderPermissions } from '../../lib/order-permissions';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { downloadXlsx } from '../../lib/xlsx';
 import { financeDateTime, financeTotals, inFinancePeriod } from '../../lib/finance-report';
 import {useFinanceSubmission,validFinanceAmount} from '../../lib/use-finance-submission';
 import {createRequestGate} from '../../lib/async-controls';
 
-type Collection = { candidates?:string[]; id: string; account_id: string; account_name: string; currency: string; amount: string; payment_status: string | null; counterparty_name: string | null; reference_number: string | null; description: string; occurred_at: string };
+type Collection = { candidates?:string[]; collection_version?:string; id: string; account_id: string; account_name: string; currency: string; amount: string; payment_status: string | null; counterparty_name: string | null; reference_number: string | null; description: string; occurred_at: string };
 type Transfer = Collection & { kind: string; order_number: string | null; order_id: string | null; approved_at: string | null };
 type Approval = { outstandingAmount: number };
 type CollectionDraft = { id:string; accountId:string; amount:string; counterpartyName:string; referenceNumber:string; description:string };
@@ -37,6 +37,8 @@ function CollectionsContent() {
   const [historyReady, setHistoryReady] = useState(false);
   const [editing, setEditing] = useState<CollectionDraft|null>(null);
   const [message, setMessage] = useState('');
+  const editForm = useRef<HTMLFormElement>(null);
+  const editingId = editing?.id;
   const [orders, setOrders] = useState<Record<string, string>>({});
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -83,10 +85,14 @@ function CollectionsContent() {
   useEffect(() => { const sync = () => { if (window.location.hash === '#giris') setTab('ENTRY'); }; sync(); window.addEventListener('hashchange', sync); return () => window.removeEventListener('hashchange', sync); }, []);
   useEffect(() => { if (!loading && ((tab === 'ENTRY' && !canEnter) || (tab === 'HISTORY' && !canHistory))) setTab('PENDING'); }, [loading, canEnter, canHistory, tab]);
   useEffect(() => {
-    if (selectedOrder && items.length) {
-      setOrders((current) => Object.fromEntries(items.map((item) => [item.id, (item.candidates ?? []).find(n=>n===current[item.id] || n===selectedOrder) ?? (item.candidates?.length===1?item.candidates[0]:'')])));
-    }
-  }, [items, selectedOrder]);
+    if (editingId && tab === 'PENDING' && canEdit) editForm.current?.focus();
+  }, [editingId, tab, canEdit]);
+  function approvalOrder(item:Collection) {
+    const candidates=item.candidates??[];
+    if(candidates.length===1)return candidates[0];
+    const selected=orders[item.id];
+    return candidates.includes(selected)?selected:'';
+  }
   const shownItems = useMemo(() => items.filter(item => inFinancePeriod(item.occurred_at, dateFrom, dateTo)), [items, dateFrom, dateTo]);
   const shownHistory = useMemo(() => history.filter(item => inFinancePeriod(item.occurred_at, dateFrom, dateTo)), [history, dateFrom, dateTo]);
   const reportItems = tab === 'HISTORY' ? shownHistory : shownItems;
@@ -101,18 +107,31 @@ function CollectionsContent() {
   }
 
   async function approve(event: FormEvent, id: string) {
-    event.preventDefault(); if (actionLock.current || !canApprove || loading) return; const orderId = orders[id]?.trim();
-    if (!orderId) { setMessage('Sipariş numarası veya sipariş kimliği girin.'); return; }
+    event.preventDefault();
+    if (actionLock.current || !canApprove || loading || editing?.id===id) return;
+    const item=shownItems.find(row=>row.id===id);
+    const orderId=item?approvalOrder(item):'';
+    if (!orderId) { setMessage('Onaylamak için tutarı eşleşen bir sipariş seçin.'); return; }
     actionLock.current = true;
     setBusy(true);
     try {
-      const result = await api<Approval>(`/admin/finance/collections/${id}/approve`, { method: 'POST', body: JSON.stringify({ orderId, exactMatch:true }) });
+      const result = await api<Approval>(`/admin/finance/collections/${id}/approve`, { method: 'POST', body: JSON.stringify({ orderId, exactMatch:true, expectedVersion:item?.collection_version }) });
       if(!pageAlive.current)return;
       const currency = items.find(item => item.id === id)?.currency;
       await load(result.outstandingAmount > 0 && currency
         ? `Havale eşleştirildi. Siparişin kalan tutarı ${money(String(result.outstandingAmount), currency)}.`
         : 'Havale onaylandı ve siparişle eşleştirildi.');
-    } catch (error) { if(pageAlive.current)setMessage(error instanceof Error ? error.message : 'Onaylanamadı.'); }
+    } catch (error) {
+      if (!pageAlive.current) return;
+      if (error instanceof ApiError && error.status === 409) {
+        setOrders(current => {
+          const next = {...current};
+          delete next[id];
+          return next;
+        });
+        await load(error.message);
+      } else setMessage(error instanceof Error ? error.message : 'Onaylanamadı.');
+    }
     finally { actionLock.current = false;if(pageAlive.current)setBusy(false); }
   }
 
@@ -134,8 +153,9 @@ function CollectionsContent() {
     await writeCollection(JSON.stringify({accountId:entry.accountId,kind:'COLLECTION',amount:Number(entry.amount),paymentStatus:'PENDING',counterpartyName:entry.counterpartyName.trim()||undefined,referenceNumber:entry.referenceNumber.trim()||undefined,description:entry.description.trim()}));
   }
   function editCollection(item:Collection){
-    requestAnimationFrame(()=>document.getElementById("havale-duzelt")?.focus());
-    if(!canEdit||item.payment_status==='PAID')return;
+    if(!canEdit||loading||actionLock.current||item.payment_status==='PAID')return;
+    if(editingId===item.id){editForm.current?.focus();return;}
+    setMessage('');
     setEditing({id:item.id,accountId:item.account_id,amount:item.amount,counterpartyName:item.counterparty_name??'',referenceNumber:item.reference_number??'',description:item.description});
   }
   async function updateCollection(event:FormEvent){
@@ -148,6 +168,12 @@ function CollectionsContent() {
     try{
       await api(`/admin/finance/collections/${editing.id}`,{method:'PATCH',body:JSON.stringify({accountId:editing.accountId,amount:Number(editing.amount),counterpartyName:editing.counterpartyName.trim()||undefined,referenceNumber:editing.referenceNumber.trim()||undefined,description:editing.description.trim()})});
       if(!pageAlive.current)return;
+      const updatedId = editing.id;
+      setOrders(current => {
+        const next = {...current};
+        delete next[updatedId];
+        return next;
+      });
       setEditing(null);
       await load('Gelen havale bilgileri güncellendi.');
     }catch(error){if(pageAlive.current)setMessage(error instanceof Error?error.message:'Gelen havale güncellenemedi.');}
@@ -157,7 +183,7 @@ function CollectionsContent() {
   return <main><AdminNav /><section>
     <p>SİPARİŞLER / HAVALE EŞLEŞTİRME</p><h1>Havale İşlemleri</h1>
     <p>Gelen Havaleleri Verilen Yetkilere Göre Kaydedin, Görüntüleyin Ve Siparişlerle Eşleştirin.</p>
-    {selectedOrder && <p className="selected-order">Onay için seçilen sipariş: <strong>{selectedOrder}</strong>. Aşağıdan ilgili gelen havaleyi seçip eşleştirin.</p>}
+    {selectedOrder && <p className="selected-order">Sipariş ekranından açılan kayıt: <strong>{selectedOrder}</strong>. Onaylamadan önce havale satırındaki sipariş numarasını kontrol edin.</p>}
     {submission.pending&&<section className="form-card" role="status"><h2>Son havalenin sonucunu kontrol edin</h2><p>Yanıt alınamadı; havale kaydedilmiş olabilir. Aynı kaydı doğrulamak için aşağıdaki düğmeyi kullanın. Sonuç doğrulanana kadar giriş bilgileriniz korunur.</p><button type="button" disabled={busy||loading||!canEnter} onClick={()=>void writeCollection()}>Havale Kaydını Doğrula / Yeniden Dene</button></section>}
     <ExpiredWriteNotice expired={submission.recoveryExpired} acknowledged={submission.expiredAcknowledged} canAcknowledge={pendingReady&&!loading} onAcknowledge={submission.acknowledgeExpiredRecovery} itemName="Gelen havale" hint="Bekleyen havale listesinde aynı tutar, gönderen ve banka referansını kontrol edin."/>
     <div className="button-row"><Link href="/siparisler">← Siparişlere Dön</Link><button type="button" className="secondary" disabled={loading||busy} onClick={()=>void load()}>{loading?'Yükleniyor…':'Havale Bilgilerini Yenile'}</button></div>{message && <p role="status">{message}</p>}
@@ -170,8 +196,15 @@ function CollectionsContent() {
       <button disabled={busy || loading || !accounts.length||expiredHold}>{busy ? 'Kaydediliyor…' : 'Bekleyen Havaleyi Kaydet'}</button>
     </fieldset></form>}
     {canView && tab !== 'ENTRY' && <><div className="period-toolbar"><h2>{tab === 'HISTORY' ? 'Gelen Havale Geçmişi' : 'Bekleyen Havale Kayıtları'}</h2><label>Başlangıç<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label><label>Bitiş<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>{(dateFrom || dateTo) && <button type="button" className="secondary" onClick={() => { setDateFrom(''); setDateTo(''); }}>Tarihi Temizle</button>}<button type="button" disabled={loading || !reportItems.length || (tab === 'HISTORY' && !historyReady)} onClick={exportCollections}>Excel&apos;e Aktar</button></div>
-    {editing&&tab==='PENDING'&&<form id="havale-duzelt" tabIndex={-1} className="transfer-entry" onSubmit={updateCollection} aria-label="Gelen havale düzeltme formu"><div className="transfer-entry-head"><h2>Gelen havale kaydını düzelt</h2><p>Yalnızca henüz siparişle eşleştirilmemiş havaleler düzenlenebilir. Onaylanmış geçmiş kayıtlar korunur.</p></div><fieldset className="transfer-entry-grid finance-entry-fields" disabled={busy||loading}><label>Banka / kasa hesabı<select required value={editing.accountId} onChange={event=>setEditing(current=>current?{...current,accountId:event.target.value}:current)}>{accounts.map(account=><option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</select></label><label>Tutar<input required min="0.01" step="0.01" type="number" value={editing.amount} onChange={event=>setEditing(current=>current?{...current,amount:event.target.value}:current)} /></label><label>Gönderen adı<input value={editing.counterpartyName} onChange={event=>setEditing(current=>current?{...current,counterpartyName:event.target.value}:current)} /></label><label>Dekont / banka referansı<input value={editing.referenceNumber} onChange={event=>setEditing(current=>current?{...current,referenceNumber:event.target.value}:current)} /></label><label>Açıklama<input required value={editing.description} onChange={event=>setEditing(current=>current?{...current,description:event.target.value}:current)} /></label><div className="button-row"><button disabled={busy||loading}>{busy?'Kaydediliyor…':'Düzeltmeyi Kaydet'}</button><button type="button" className="secondary" disabled={busy||loading} onClick={()=>setEditing(null)}>Vazgeç</button></div></fieldset></form>}
-    {dateFrom && dateTo && dateFrom > dateTo && <p role="alert">Başlangıç Tarihi Bitiş Tarihinden Sonra Olamaz.</p>}<div className="cards">{financeTotals(reportItems).map(total => <article key={total.currency}><p>Toplam Havale · {total.currency}</p><strong>{money(String(total.amount), total.currency)}</strong></article>)}</div>{tab === 'HISTORY' ? <div className="table-card"><div className="table-wrap"><table><thead><tr><th>Tarih</th><th>Banka Hesabı</th><th>Gönderen</th><th>Tutar</th><th>Durum</th><th>İlgili Sipariş</th><th>Dekont / Referans</th><th>Açıklama</th></tr></thead><tbody>{shownHistory.map(item => <tr key={item.id}><td>{financeDateTime(item.occurred_at)}</td><td>{item.account_name}</td><td>{item.counterparty_name ?? '—'}</td><td>{money(item.amount, item.currency)}</td><td>{statusLabels[item.payment_status ?? ''] ?? item.payment_status ?? 'Belirtilmemiş'}</td><td>{item.order_number ? <Link href={`/siparisler/${item.order_id}`}>{item.order_number}</Link> : '—'}</td><td>{item.reference_number ?? '—'}</td><td>{item.description}</td></tr>)}</tbody></table>{!shownHistory.length && <p className="empty-state">{loading?'Havale Geçmişi Yükleniyor…':historyReady ? 'Bu Tarih Aralığında Havale Yok.' : 'Havale Geçmişi Yüklenemedi.'}</p>}</div></div> : <div className="table-card"><div className="table-wrap"><table><thead><tr><th>Tarih</th><th>Hesap</th><th>Gönderen</th><th>Tutar</th><th>Dekont / Referans</th><th>Açıklama</th><th>Siparişle Eşleştir</th>{canEdit&&<th>İşlem</th>}</tr></thead><tbody>{shownItems.map(item => <tr key={item.id}><td>{financeDateTime(item.occurred_at)}</td><td>{item.account_name}</td><td>{item.counterparty_name ?? '—'}</td><td>{money(item.amount, item.currency)}</td><td>{item.reference_number ?? '—'}</td><td>{item.description}</td><td>{canApprove ? <form onSubmit={event => approve(event, item.id)}><label>Sipariş Numarası<select required value={orders[item.id] ?? ''} onChange={event => setOrders(value => ({...value, [item.id]: event.target.value}))}><option value="">{item.candidates?.length ? "Sipariş seçin" : "Eşleşen sipariş yok"}</option>{item.candidates?.map(n=><option key={n}>{n}</option>)}</select></label><button disabled={busy || loading || !orders[item.id] || !item.candidates?.includes(orders[item.id])}>{busy ? 'İşleniyor…' : 'Havaleyi Eşleştir Ve Onayla'}</button></form> : 'Onay Yetkisi Yok'}</td>{canEdit&&<td><button type="button" className="secondary" disabled={busy||loading} onClick={()=>editCollection(item)}>Düzenle</button></td>}</tr>)}</tbody></table>{!shownItems.length && <p className="empty-state">{loading ? 'Yükleniyor…' : !pendingReady ? 'Bekleyen Havaleler Yüklenemedi.' : 'Bu Tarih Aralığında Bekleyen Havale Yok.'}</p>}</div></div>}</>}
+    {editing&&canEdit&&tab==='PENDING'&&<form ref={editForm} id="havale-duzelt" tabIndex={-1} className="transfer-entry" onSubmit={updateCollection} aria-label="Gelen havale düzeltme formu"><div className="transfer-entry-head"><h2>Gelen havale kaydını düzelt</h2><p>Yalnızca henüz siparişle eşleştirilmemiş havaleler düzenlenebilir. Onaylanmış geçmiş kayıtlar korunur.</p></div><fieldset className="transfer-entry-grid finance-entry-fields" disabled={busy||loading}><label>Banka / kasa hesabı<select required value={editing.accountId} onChange={event=>setEditing(current=>current?{...current,accountId:event.target.value}:current)}>{accounts.map(account=><option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</select></label><label>Tutar<input required min="0.01" step="0.01" type="number" value={editing.amount} onChange={event=>setEditing(current=>current?{...current,amount:event.target.value}:current)} /></label><label>Gönderen adı<input value={editing.counterpartyName} onChange={event=>setEditing(current=>current?{...current,counterpartyName:event.target.value}:current)} /></label><label>Dekont / banka referansı<input value={editing.referenceNumber} onChange={event=>setEditing(current=>current?{...current,referenceNumber:event.target.value}:current)} /></label><label>Açıklama<input required value={editing.description} onChange={event=>setEditing(current=>current?{...current,description:event.target.value}:current)} /></label><div className="button-row"><button disabled={busy||loading}>{busy?'Kaydediliyor…':'Düzeltmeyi Kaydet'}</button><button type="button" className="secondary" disabled={busy||loading} onClick={()=>{setEditing(null);document.getElementById('havale-duzenle-'+editing.id)?.focus();}}>Vazgeç</button></div></fieldset></form>}
+    {dateFrom && dateTo && dateFrom > dateTo && <p role="alert">Başlangıç Tarihi Bitiş Tarihinden Sonra Olamaz.</p>}<div className="cards">{financeTotals(reportItems).map(total => <article key={total.currency}><p>Toplam Havale · {total.currency}</p><strong>{money(String(total.amount), total.currency)}</strong></article>)}</div>{tab === 'HISTORY' ? <div className="table-card"><div className="table-wrap"><table><thead><tr><th>Tarih</th><th>Banka Hesabı</th><th>Gönderen</th><th>Tutar</th><th>Durum</th><th>İlgili Sipariş</th><th>Dekont / Referans</th><th>Açıklama</th></tr></thead><tbody>{shownHistory.map(item => <tr key={item.id}><td>{financeDateTime(item.occurred_at)}</td><td>{item.account_name}</td><td>{item.counterparty_name ?? '—'}</td><td>{money(item.amount, item.currency)}</td><td>{statusLabels[item.payment_status ?? ''] ?? item.payment_status ?? 'Belirtilmemiş'}</td><td>{item.order_number ? <Link href={`/siparisler/${item.order_id}`}>{item.order_number}</Link> : '—'}</td><td>{item.reference_number ?? '—'}</td><td>{item.description}</td></tr>)}</tbody></table>{!shownHistory.length && <p className="empty-state">{loading?'Havale Geçmişi Yükleniyor…':historyReady ? 'Bu Tarih Aralığında Havale Yok.' : 'Havale Geçmişi Yüklenemedi.'}</p>}</div></div> : <div className="table-card"><div className="table-wrap"><table><thead><tr><th>Tarih</th><th>Hesap</th><th>Gönderen</th><th>Tutar</th><th>Dekont / Referans</th><th>Açıklama</th><th>Siparişle Eşleştir</th>{canEdit&&<th>İşlem</th>}</tr></thead><tbody>{shownItems.map(item => <tr key={item.id}><td>{financeDateTime(item.occurred_at)}</td><td>{item.account_name}</td><td>{item.counterparty_name ?? '—'}</td><td>{money(item.amount, item.currency)}</td><td>{item.reference_number ?? '—'}</td><td>{item.description}</td><td>{canApprove ? <form onSubmit={event => approve(event, item.id)}>
+        {item.candidates?.length===1
+          ? <p>Tek eşleşme <strong>{item.candidates[0]}</strong></p>
+          : item.candidates?.length
+            ? <label>Sipariş Numarası<select required value={approvalOrder(item)} onChange={event => setOrders(value => ({...value, [item.id]: event.target.value}))}><option value="">Sipariş seçin</option>{item.candidates.map(n=><option key={n}>{n}</option>)}</select></label>
+            : <p>Eşleşen sipariş yok.</p>}
+        {!!item.candidates?.length&&<button disabled={busy || loading || editing?.id===item.id || !approvalOrder(item)}>{busy ? 'İşleniyor…' : 'Eşleştir ve Onayla'}</button>}
+      </form> : 'Onay Yetkisi Yok'}</td>{canEdit&&<td><button type="button" id={'havale-duzenle-'+item.id} className="secondary" disabled={busy||loading} onClick={()=>editCollection(item)}>Düzenle</button></td>}</tr>)}</tbody></table>{!shownItems.length && <p className="empty-state">{loading ? 'Yükleniyor…' : !pendingReady ? 'Bekleyen Havaleler Yüklenemedi.' : 'Bu Tarih Aralığında Bekleyen Havale Yok.'}</p>}</div></div>}</>}
   </section></main>;
 }
 

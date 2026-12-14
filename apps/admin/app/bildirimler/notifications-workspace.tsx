@@ -18,7 +18,11 @@ type Counts={total:number;sent:number;pending:number;failed:number;unknown:numbe
 type WhatsappQueue={pending:number;failed:number;unknown:number;oldestPendingAt:string|null};
 type History={rows:Item[];next:string|null;counts:Counts;whatsappQueue?:WhatsappQueue;matchedCount:number;filters:Filters};
 const emptyFilters:Filters={q:'',channel:'',status:''};
-const pendingWhatsappFilters:Filters={q:'',channel:'WHATSAPP',status:'PENDING'};
+const whatsappStages=[
+  ['Hazırlandı','Depo sipariş hazırlığını tamamladığında.'],
+  ['Kargoya Verildi','Kargo hareketi ve takip numarası doğrulandığında.'],
+  ['Teslim Edildi','Teslimat durumu doğrulandığında.'],
+] as const;
 const channelNames:Record<string,string>={IN_APP:'Uygulama İçi',EMAIL:'E-posta',SMS:'SMS',PUSH:'Push',WHATSAPP:'WhatsApp'};
 const statusNames:Record<string,string>={PENDING:'İletim Bekliyor',RETRYING:'İşleniyor',SENT:'Kayıt Tamamlandı',FAILED:'İletim Başarısız',UNKNOWN:'Sonuç Doğrulanamadı'};
 const sameFilters=(a:Filters,b:Filters)=>a.q.trim()===b.q.trim()&&a.channel===b.channel&&a.status===b.status;
@@ -62,9 +66,10 @@ export default function NotificationsWorkspace(){
     finally{if(alive.current&&historyGate.current.isCurrent(ticket))setHistoryLoading(false);}
   }
   async function refresh(){await Promise.all([loadConfiguration(),loadHistory()]);}
-  function showPendingWhatsapp(){
-    setFilters({...pendingWhatsappFilters});
-    void loadHistory(pendingWhatsappFilters);
+  function showWhatsapp(status:Filters['status']){
+    const snapshot:Filters={q:'',channel:'WHATSAPP',status};
+    setFilters(snapshot);
+    void loadHistory(snapshot);
     document.getElementById('bildirim-filtreleri')?.focus();
   }
   useEffect(()=>{alive.current=true;void refresh();return()=>{alive.current=false;historyRef.current.ready=false;configurationRef.current=false;historyGate.current.invalidate();configurationGate.current.invalidate();};},[]);
@@ -110,9 +115,15 @@ export default function NotificationsWorkspace(){
     <header className={styles.header}><h1>Bildirim Merkezi</h1><button type='button' className='secondary' disabled={blocked||historyLoading||configurationLoading} onClick={()=>void refresh()}>Kayıtları ve Kanalları Yenile</button></header>
     {configurationReady&&<section className='form-card' aria-labelledby='whatsapp-kuyrugu'>
       <h2 id='whatsapp-kuyrugu'>WhatsApp Sipariş Bildirimleri</h2>
+      <div className={styles.metrics}>
+        {whatsappStages.map(([title,description])=><article key={title}><strong>{title}</strong><p>{description}</p></article>)}
+      </div>
+      <p className={styles.note}>WhatsApp sipariş bildirimi için siparişte alıcı onayı ve geçerli telefon numarası gerekir.</p>
       <div className={styles.footer}>
-        <p className={styles.note}>Otomatik gönderim {configuration?.whatsappOrderUpdates?'etkin':'kapalı'}. {configuration?.whatsappOrderUpdates?'Alıcıya teslim durumu WhatsApp sağlayıcısından kontrol edilir.':'Gönderimi açmadan önce bekleyen kayıtları kontrol edin.'}</p>
-        <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={showPendingWhatsapp}>Bekleyen WhatsApp Bildirimleri</button>
+        <p className={styles.note}>Otomatik gönderim ayarı {configuration?.whatsappOrderUpdates?'etkin':'kapalı'}. {configuration?.whatsappOrderUpdates?'Alıcıya teslim durumu WhatsApp sağlayıcısından kontrol edilir.':'Gönderimi açmadan önce bekleyen kayıtları kontrol edin.'}</p>
+        <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('PENDING')}>Bekleyenler</button>
+        <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('FAILED')}>Başarısızlar</button>
+        <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('UNKNOWN')}>Sonucu Belirsiz Olanlar</button>
       </div>
       {historyReady&&whatsappQueue&&<div className={styles.metrics}>
         <article><p>Bekleyen</p><strong>{whatsappQueue.pending}</strong></article>

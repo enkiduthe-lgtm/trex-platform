@@ -121,6 +121,7 @@ export class AdminOrderService {
         const order = await client.query('SELECT id,order_number,status,total_amount,currency FROM orders WHERE id=$1', [prior.rows[0].resource_id]);
         return { ...order.rows[0], replayed: true };
       }
+      if(dealerId&&dto.paymentMethod==="HAND_CASH")throw new BadRequestException("Elden tahsilat yeni bayi siparişlerinde kullanılamaz.");
       const dealer = dealerId ? await client.query<{id:string;dealer_level_id:string|null;price_group_id:string|null}>("SELECT id,dealer_level_id,price_group_id FROM dealers WHERE id=$1 AND status='ACTIVE' AND archived_at IS NULL FOR UPDATE", [dealerId]) : null;
       if (dealerId && !dealer?.rowCount) throw new ForbiddenException('Aktif bayi hesabı bulunamadı');
       if (dealerId && !dealer?.rows[0].dealer_level_id) throw new ForbiddenException('Sipariş İçin Bayi Seviyesi Atanmalı.');

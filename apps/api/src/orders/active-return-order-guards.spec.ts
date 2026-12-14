@@ -29,7 +29,7 @@ describe('Approved-return order guards', () => {
   });
   it('prevents the director price-only endpoint from writing',async()=>{
     const {query,admin}=setup();
-    await expect(admin.updatePrices('order',{reason:'Correction',items:[{itemId:'line',unitAmount:25}]},{id:'user',role:'SUPER_ADMIN'} as never)).rejects.toThrow('Onaylı iade');
+    await expect(admin.updatePrices('order',{version:dto.version,reason:'Correction',items:[{itemId:'line',unitAmount:25}]},{id:'user',role:'SUPER_ADMIN'} as never)).rejects.toThrow('Onaylı iade');
     expect(query).toHaveBeenCalledTimes(2);
     expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF o');
     expect(query.mock.calls[1][0]).toContain(' AS fulfillment_hold FROM orders o');
@@ -53,7 +53,7 @@ describe('Approved-return order guards', () => {
   it.each(['cancel','prices','edit'])('blocks %s if a full refund completed while the order lock was pending',async operation=>{
     const {query,orders,admin}=setup(false,'REFUNDED');
     const actor={id:'user',role:'SUPER_ADMIN'} as never;
-    const promise=operation==='cancel'?orders.cancel('order',actor):operation==='prices'?admin.updatePrices('order',{reason:'Correction',items:[{itemId:'line',unitAmount:25}]},actor):admin.update('order',dto as never,actor);
+    const promise=operation==='cancel'?orders.cancel('order',actor):operation==='prices'?admin.updatePrices('order',{version:dto.version,reason:'Correction',items:[{itemId:'line',unitAmount:25}]},actor):admin.update('order',dto as never,actor);
     await expect(promise).rejects.toThrow('Tamamen İade');
     expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
   });

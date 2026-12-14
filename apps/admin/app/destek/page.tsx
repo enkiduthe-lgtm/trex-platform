@@ -196,8 +196,11 @@ function SupportPageContent() {
   }
   function close(){
     if(actionLock.current.isLocked()||pending)return;
-    if(selectedId.current)drafts.current[selectedId.current]={reply,internal};
+    const id=selectedId.current;
+    if(id)drafts.current[id]={reply,internal};
     detailGate.current.invalidate();selectedId.current=null;detailReadyRef.current=false;setSelected(null);setDetailReady(false);setDetailLoading(false);setDetailError('');setReply('');setInternal(false);
+    const card=id?document.getElementById('destek-karti-'+id):null;
+    (card??document.getElementById('destek-baslik'))?.focus();
   }
   useEffect(()=>{
     if(accessLoading||accessError)return;
@@ -355,7 +358,7 @@ function SupportPageContent() {
       <AdminNav />
       <section className={styles.workspace}>
         <p>MÜŞTERİLER / DESTEK</p>
-        <header className={styles.header}><h1>Müşteri ve Bayi Talepleri</h1><button type="button" className="secondary" disabled={blocked||listLoading} onClick={()=>void load()}>{listLoading?'Yükleniyor…':'Talepleri Yenile'}</button></header>
+        <header className={styles.header}><h1 id="destek-baslik" tabIndex={-1}>Müşteri ve Bayi Talepleri</h1><button type="button" className="secondary" disabled={blocked||listLoading} onClick={()=>void load()}>{listLoading?'Yükleniyor…':'Talepleri Yenile'}</button></header>
         <label>Talep kaynağı<select value={sourceFilter} onChange={event=>setSourceFilter(event.target.value)}><option value="">Tüm talepler</option><option value="customer">Müşteri talepleri</option><option value="dealer">Bayi talepleri</option></select></label>
         <p>Canlı Yardım yazışmaları burada “Canlı Yardım” etiketiyle görünür. Bu ekran açıkken yeni mesajlar otomatik yenilenir.</p>
         <p>Özetler tüm talepleri; liste ve Excel seçili filtreleri gösterir.</p>
@@ -368,7 +371,7 @@ function SupportPageContent() {
         <ExpiredWriteNotice expired={ticketSubmission.recoveryExpired} acknowledged={ticketSubmission.expiredAcknowledged} canAcknowledge={listReady} onAcknowledge={ticketSubmission.acknowledgeExpiredRecovery} itemName="Destek talebi" hint="Talep listesini arayıp aynı konu ve alıcının kaydedilip kaydedilmediğini kontrol edin."/>
         <ExpiredWriteNotice expired={messageSubmission.recoveryExpired} acknowledged={messageSubmission.expiredAcknowledged} canAcknowledge={listReady} onAcknowledge={messageSubmission.acknowledgeExpiredRecovery} itemName="Destek mesajı" hint="İlgili destek talebini açıp konuşma geçmişinde aynı mesajın bulunup bulunmadığını kontrol edin."/>
         {detailLoading&&<div role="status">Destek talebi açılıyor… <button type="button" className="secondary" disabled={blocked} onClick={close}>Açmayı İptal Et</button></div>}
-        {detailError&&<section className="notice" role="alert"><p>{detailError}</p><button type="button" disabled={blocked||detailLoading} onClick={()=>{if(selectedId.current)void open(selectedId.current);}}>Talebi Yenile</button></section>}
+        {detailError&&<section className="notice" role="alert"><p>{detailError}</p><button type="button" disabled={blocked||detailLoading} onClick={()=>{if(selectedId.current)void open(selectedId.current);}}>Talebi Yenile</button><button type="button" className="secondary" disabled={blocked} onClick={close}>Detayı Kapat</button></section>}
         {summary && (
           <div className="cards">
             <article>
@@ -604,7 +607,9 @@ function SupportPageContent() {
                     type="button"
                     className={`form-card ${styles.ticket}`}
                     disabled={blocked}
-                    aria-pressed={selected?.id===row.id}
+                    id={'destek-karti-'+row.id}
+                    aria-expanded={selected?.id===row.id}
+                    aria-controls={selected?.id===row.id?'support-detail':undefined}
                     key={row.id}
                     onClick={() => void open(row.id)}
                   >

@@ -18,6 +18,9 @@ export default function LoginPage() {
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [challengeAttempt, setChallengeAttempt] = useState(0);
   useEffect(() => {
+    if(new URLSearchParams(window.location.search).get('rol')==='bayi')setLoginAudience('DEALER');
+  }, []);
+  useEffect(() => {
     if (mode !== 'LOGIN') return;
     let active = true;
     setChallenge(undefined);

@@ -345,28 +345,43 @@ export class SupportService {
       return result.rows[0];
     });
   }
-  async addMessage(id: string, dto: AddSupportMessageDto, actorId: string,key?:string) {
+  async addMessage(id: string, dto: AddSupportMessageDto, actorId: string,key?:string,dealerReply=false) {
     if (dto.body.trim().length<2) throw new BadRequestException('Mesaj en az iki karakter olmalıdır.');
     if(dto.isInternal!==undefined&&typeof dto.isInternal!=='boolean')throw new BadRequestException('İç not seçimi doğru veya yanlış olmalıdır.');
-    const record=this.recordKey(key,'support-message',actorId,{ticketId:id.toLowerCase(),body:dto.body.trim(),isInternal:dto.isInternal??false});
+    if(dealerReply&&dto.isInternal)throw new BadRequestException('Bayi yanıtları iç not olamaz.');
+    const record=this.recordKey(key,dealerReply?'dealer-support-message':'support-message',actorId,{ticketId:id.toLowerCase(),body:dto.body.trim(),isInternal:dto.isInternal??false});
     return this.db.transaction(async (client) => {
+      const dealerTicket=dealerReply ? (await client.query<{status:string}>(`SELECT t.status FROM support_tickets t
+        JOIN dealer_user_accounts link ON link.dealer_id=t.dealer_id AND link.user_id=$2
+        JOIN dealers d ON d.id=t.dealer_id AND d.status='ACTIVE' AND d.archived_at IS NULL
+        WHERE t.id=$1 FOR UPDATE OF t FOR SHARE OF d,link`,[id,actorId])).rows[0] : null;
+      if(dealerReply&&!dealerTicket)throw new NotFoundException('Destek talebi bulunamadı');
       const previous=await this.replay(client,record,'support_message');
       if(previous){
         const saved=await client.query<{id:string}>('SELECT id FROM support_ticket_messages WHERE id=$1 AND ticket_id=$2',[previous,id]);
         if(!saved.rows[0])throw new ConflictException('Önceki destek mesajı bulunamadı. Mesaj geçmişini kontrol edin.');
         return {...saved.rows[0],replayed:true};
       }
-      const exists=await client.query('SELECT 1 FROM support_tickets WHERE id=$1 FOR UPDATE',[id]);
-      if(!exists.rowCount)throw new NotFoundException('Destek talebi bulunamadı');
+      if(dealerTicket&&['CLOSED','RESOLVED'].includes(dealerTicket.status)){
+        throw new ConflictException('Bu talep kapanmış. Gerekirse yeni bir talep oluşturun.');
+      }
+      if(!dealerReply){
+        const exists=await client.query('SELECT 1 FROM support_tickets WHERE id=$1 FOR UPDATE',[id]);
+        if(!exists.rowCount)throw new NotFoundException('Destek talebi bulunamadı');
+      }
       const message = await client.query<{ id: string }>(
         "INSERT INTO support_ticket_messages(ticket_id,body,is_internal,created_by) VALUES($1,$2,$3,$4) RETURNING id",
         [id, dto.body.trim(), Boolean(dto.isInternal), actorId],
       );
-      await client.query(
-        `UPDATE support_tickets SET status=CASE WHEN NOT $2::boolean THEN 'WAITING_CUSTOMER' ELSE status END,
-          resolved_at=CASE WHEN NOT $2::boolean THEN NULL ELSE resolved_at END,updated_at=now() WHERE id=$1`,
-        [id, Boolean(dto.isInternal)],
-      );
+      if(dealerReply) {
+        await client.query("UPDATE support_tickets SET status='IN_PROGRESS',updated_at=now() WHERE id=$1",[id]);
+      } else {
+        await client.query(
+          `UPDATE support_tickets SET status=CASE WHEN NOT $2::boolean THEN 'WAITING_CUSTOMER' ELSE status END,
+            resolved_at=CASE WHEN NOT $2::boolean THEN NULL ELSE resolved_at END,updated_at=now() WHERE id=$1`,
+          [id, Boolean(dto.isInternal)],
+        );
+      }
       await client.query(
         "INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)",
         [

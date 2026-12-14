@@ -9,6 +9,10 @@ import { RolesGuard } from '../auth/roles.guard';
 import { DatabaseService } from '../database/database.service';
 import { SupportService } from './support.service';
 
+class DealerReplyInput {
+  @IsString() @MinLength(2) @MaxLength(5000) body!:string;
+}
+
 class DealerTicketInput {
   @IsString() @MinLength(3) @MaxLength(200) subject!:string;
   @IsString() @MinLength(2) @MaxLength(5000) message!:string;
@@ -39,6 +43,12 @@ export class DealerSupportController {
       JOIN dealers d ON d.id=t.dealer_id AND d.status='ACTIVE' AND d.archived_at IS NULL WHERE t.id=$2`,[user.id,id]);
     if(!ticket)throw new NotFoundException('Talep bulunamadı.');
     return ticket;
+  }
+
+  @Post(':id/messages')
+  reply(@Param('id',ParseUUIDPipe) id:string,@Body() dto:DealerReplyInput,
+    @Req() {user}:DealerRequest,@Headers('idempotency-key') key?:string) {
+    return this.support.addMessage(id,{body:dto.body},user.id,key??'',true);
   }
 
   @Post()

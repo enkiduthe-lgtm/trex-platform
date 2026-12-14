@@ -23,7 +23,12 @@ function tokenSubject(token:string|null):string|null {
     return typeof claims.sub==='string'&&claims.sub?claims.sub:null;
   }catch{return null;}
 }
-function returnToLogin(){if(typeof window!=='undefined'&&window.location.pathname!=='/giris')window.location.replace('/giris');}
+function returnToLogin(){
+  if(typeof window==='undefined')return;
+  const path=window.location.pathname;
+  if(path==='/giris')return;
+  window.location.replace(/^\/bayi-portal(?:\/|$)/.test(path)?'/giris?rol=bayi':'/giris');
+}
 if(typeof window!=='undefined')window.addEventListener('storage',event=>{
   if(event.key!==tokenKey&&event.key!==null)return;
   if(boundSubject&&tokenSubject(event.newValue)!==boundSubject){sessionGeneration++;returnToLogin();}
@@ -169,7 +174,7 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
   }
   if (response.status === 401 && !['/auth/login','/auth/login-challenge','/auth/refresh','/auth/logout'].includes(path)) {
     clearToken();
-    if (typeof window !== 'undefined' && window.location.pathname !== '/giris') window.location.replace('/giris');
+    returnToLogin();
   }
   if (!response.ok) {
     const failureGeneration=sessionGeneration;

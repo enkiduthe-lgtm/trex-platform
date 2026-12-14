@@ -1,10 +1,10 @@
 import { NotificationDeliveryError } from './notification-delivery-error';
 
-const templates: Record<string,string> = {
+const templates = {
   ORDER_PREPARED: 'trex_siparis_hazirlandi',
   ORDER_SHIPPED: 'trex_siparis_kargoda',
   ORDER_DELIVERED: 'trex_siparis_teslim_edildi',
-};
+} as const;
 
 const phoneNumber = /^[1-9][0-9]{7,14}$/;
 
@@ -30,14 +30,16 @@ export function whatsappOrderUpdatesReady() {
 
 export async function sendWhatsappOrderUpdate(input: { recipient: string; template: string; orderNumber: string; tracking: string | null }) {
   const connection = settings();
-  const name = templates[input.template];
+  const name = Object.hasOwn(templates,input.template) ? templates[input.template as keyof typeof templates] : null;
+  const tracking = input.tracking?.trim();
+  const shipping = input.template === 'ORDER_SHIPPED';
   if (!connection || !name || !phoneNumber.test(input.recipient) ||
-      (input.template === 'ORDER_SHIPPED' && !input.tracking)) {
+      (shipping && (!tracking || !/^[A-Za-z0-9-]{1,64}$/.test(tracking) || tracking === input.orderNumber))) {
     throw new NotificationDeliveryError('WhatsApp bağlantısı, alıcı veya sipariş şablonu doğrulanamadı.', false);
   }
 
   const values = [input.orderNumber];
-  if (input.template === 'ORDER_SHIPPED' && input.tracking) values.push(input.tracking);
+  if (shipping && tracking) values.push(tracking);
   const template = {
     name,
     language: { code: 'tr' },

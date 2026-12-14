@@ -30,6 +30,8 @@ it('rolls back the import claim when stock is short',async()=>{
   const {client,query}=fixture(false,false);
   await expect(importMarketplaceOrders(client,'HEPSIBURADA','account',[line])).resolves.toEqual({created:0,pending:1});
   expect(query).toHaveBeenCalledWith('ROLLBACK TO SAVEPOINT marketplace_order');
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('SET import_review_reason=$4'),
+    ['HEPSIBURADA','account',line.order_number,expect.stringContaining('stok')]);
   expect(query.mock.calls.some(([sql])=>sql.includes('INSERT INTO orders('))).toBe(false);
 });
 

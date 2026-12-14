@@ -56,21 +56,39 @@ export class CommissionsService {
         const entry = await client.query<{id:string;amount:string}>("INSERT INTO commission_entries(dealer_id,order_id,order_item_id,amount,currency,status,entry_kind,available_at,calculation_source,note) VALUES($1,$2,$3,$4,$5,'CONFIRMED','EARN',now(),'DEALER_MARGIN_V1','Bayi Satış Farkı Primi') ON CONFLICT DO NOTHING RETURNING id,amount", [input.dealerId,input.orderId,input.orderItemId,amount,row.currency]);
         const earned = entry.rows[0];
         if (!earned) return null;
-        const priorRefunds = await client.query<{id:string}>(
-          `SELECT r.id FROM returns r JOIN return_items ri ON ri.return_id=r.id
-           WHERE r.order_id=$1 AND ri.order_item_id=$2 AND r.status='REFUNDED'
-           ORDER BY r.completed_at NULLS FIRST,r.id`, [input.orderId,input.orderItemId],
-        );
-        for (const refund of priorRefunds.rows) {
-          await this.reverseForOrder(input.orderId,null,'Teslimattan önce tamamlanan iade',client,refund.id,earned.id);
-        }
+        await this.reversePriorDealerRefunds(client,input.orderId,input.orderItemId,earned.id);
         return earned;
       };
       return existingClient?run(existingClient):this.db.transaction(run);
     }
-    const rule = await store.query<{ id: string; amount_per_unit: string }>("SELECT id,amount_per_unit FROM commission_rules WHERE (product_id=$1 OR product_id IS NULL) AND starts_at <= now() AND (ends_at IS NULL OR ends_at > now()) ORDER BY product_id NULLS LAST, starts_at DESC LIMIT 1", [input.productId]);
-    if (!rule.rows[0]) return null;
-    const entry = await store.query<{ id: string; amount: string }>("INSERT INTO commission_entries (dealer_id,order_id,order_item_id,rule_id,amount,status,available_at) VALUES ($1,$2,$3,$4,$5,'CONFIRMED',now()) ON CONFLICT (dealer_id,order_item_id,rule_id) DO NOTHING RETURNING id,amount", [input.dealerId, input.orderId, input.orderItemId, rule.rows[0].id, Number(rule.rows[0].amount_per_unit) * input.quantity]); return entry.rows[0] ?? null;
+    const run=async(client:import('pg').PoolClient)=>{
+      const rule=await client.query<{id:string;amount_per_unit:string}>(`
+        SELECT r.id,r.amount_per_unit
+        FROM commission_rules r JOIN dealers d ON d.id=$2
+        WHERE r.recipient_kind='DEALER' AND r.recipient_user_id IS NULL AND r.is_active
+          AND (r.product_id=$1 OR r.product_id IS NULL)
+          AND (r.dealer_level_id=d.dealer_level_id OR r.dealer_level_id IS NULL)
+          AND r.starts_at<=now() AND (r.ends_at IS NULL OR r.ends_at>now())
+        ORDER BY r.product_id NULLS LAST,r.dealer_level_id NULLS LAST,r.starts_at DESC,r.id LIMIT 1
+      `,[input.productId,input.dealerId]);
+      if(!rule.rows[0])return null;
+      const entry=await client.query<{id:string;amount:string}>("INSERT INTO commission_entries (dealer_id,order_id,order_item_id,rule_id,amount,status,available_at) VALUES ($1,$2,$3,$4,$5,'CONFIRMED',now()) ON CONFLICT (dealer_id,order_item_id,rule_id) DO NOTHING RETURNING id,amount",[input.dealerId,input.orderId,input.orderItemId,rule.rows[0].id,Number(rule.rows[0].amount_per_unit)*input.quantity]);
+      const earned=entry.rows[0];
+      if(!earned)return null;
+      await this.reversePriorDealerRefunds(client,input.orderId,input.orderItemId,earned.id);
+      return earned;
+    };
+    return existingClient?run(existingClient):this.db.transaction(run);
+  }
+  private async reversePriorDealerRefunds(client:import('pg').PoolClient,orderId:string,orderItemId:string,entryId:string){
+    const priorRefunds = await client.query<{id:string}>(
+      `SELECT r.id FROM returns r JOIN return_items ri ON ri.return_id=r.id
+       WHERE r.order_id=$1 AND ri.order_item_id=$2 AND r.status='REFUNDED'
+       ORDER BY r.completed_at NULLS FIRST,r.id`, [orderId,orderItemId],
+    );
+    for (const refund of priorRefunds.rows) {
+      await this.reverseForOrder(orderId,null,'Teslimattan önce tamamlanan iade',client,refund.id,entryId);
+    }
   }
   async awardForDeliveredOrder(orderId:string,actorId:string|null,existingClient?:import('pg').PoolClient){const run=async(client:import('pg').PoolClient)=>{const order=await client.query<{sales_channel:string}>('SELECT sales_channel FROM orders WHERE id=$1 FOR UPDATE',[orderId]);if(!order.rowCount)throw new NotFoundException('Sipariş bulunamadı');const group=this.salesChannelGroup(order.rows[0].sales_channel);const pooled=await new StaffChannelService(this.db).award(client,orderId,group);if(pooled.handled)return {created:pooled.created};const items=await client.query<{id:string;product_id:string;quantity:number;currency:string}>('SELECT id,product_id,quantity,currency FROM order_items WHERE order_id=$1 ORDER BY id FOR UPDATE',[orderId]);let created=0;for(const item of items.rows){const rules=await client.query<{id:string;recipient_user_id:string;recipient_kind:string;amount_per_unit:string}>(`SELECT r.id,r.recipient_user_id,r.recipient_kind,r.amount_per_unit FROM commission_rules r JOIN users u ON u.id=r.recipient_user_id WHERE r.product_id=$1 AND r.is_active=true AND r.recipient_kind IN ('STAFF','MANAGER') AND u.is_active=true AND (r.sales_channel_group IS NULL OR r.sales_channel_group=$2)`,[item.product_id,group]);for(const rule of rules.rows){const amount=Number((Number(rule.amount_per_unit)*item.quantity).toFixed(2));const entry=await client.query(`INSERT INTO commission_entries(recipient_user_id,recipient_kind,order_id,order_item_id,rule_id,amount,currency,status,entry_kind,note) VALUES($1,$2,$3,$4,$5,$6,$7,'PENDING','EARN','Teslim edilen sipariş primi') ON CONFLICT DO NOTHING RETURNING id`,[rule.recipient_user_id,rule.recipient_kind,orderId,item.id,rule.id,amount,item.currency]);created+=entry.rowCount??0;}}if(created)await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'commission.entries.pending','order',orderId,JSON.stringify({count:created,group})]);return {created};};return existingClient?run(existingClient):this.db.transaction(run);}
   async finalize(entryId:string,actor:RequestUser){if(actor.role!=='SUPER_ADMIN')throw new ForbiddenException('Bu Prim İşlemini Yalnız Müdür Yapabilir');await new StaffChannelService(this.db).authorizeEntry(entryId,actor);return this.db.transaction(async client=>{const entry=await client.query<{id:string}>(`UPDATE commission_entries SET status='CONFIRMED',finalized_at=now() WHERE id=$1 AND entry_kind='EARN' AND status='PENDING' RETURNING id`,[entryId]);if(!entry.rowCount)throw new ConflictException('Yalnızca bekleyen prim kesinleştirilebilir');await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4)',[actor.id,'commission.finalized','commission_entry',entryId]);return {id:entryId,status:'CONFIRMED'};});}
@@ -81,7 +99,7 @@ export class CommissionsService {
       let reversed=0;
       for(const e of entries.rows) {
         const isDealerMargin = Boolean(e.dealer_id && e.calculation_source==='DEALER_MARGIN_V1');
-        if(isDealerMargin||e.calculation_source==='STAFF_CHANNEL_POOL_V1') {
+        if(e.dealer_id||e.calculation_source==='STAFF_CHANNEL_POOL_V1') {
           const duplicate=await client.query("SELECT id FROM commission_entries WHERE source_entry_id=$1 AND entry_kind='REVERSAL' AND return_id IS NOT DISTINCT FROM $2::uuid",[e.id,returnId??null]);
           if(duplicate.rowCount)continue;
           const previous=await client.query<{amount:string}>("SELECT COALESCE(SUM(amount),0)::text AS amount FROM commission_entries WHERE source_entry_id=$1 AND entry_kind='REVERSAL'",[e.id]);
@@ -99,11 +117,10 @@ export class CommissionsService {
               FROM return_items ri JOIN order_items oi ON oi.id=ri.order_item_id
               WHERE ri.return_id=$1 AND oi.id=$2`,[returnId,e.order_item_id])).rows[0];
             if(!quantity)continue;
-            // Dealer earnings are the exact unit margin times this price line's quantity.
-            // Staff pool allocations instead need cumulative rounding.
-            const refundedUnits=Math.min(quantity.original,quantity.returned + (isDealerMargin ? 0 : quantity.previously_returned));
+            // Dealer rules and margins are per unit. Staff pools need cumulative rounding.
+            const refundedUnits=Math.min(quantity.original,quantity.returned + (e.dealer_id ? 0 : quantity.previously_returned));
             cents=originalCents*BigInt(refundedUnits)/BigInt(quantity.original);
-            if(!isDealerMargin)cents-=alreadyReversed;
+            if(!e.dealer_id)cents-=alreadyReversed;
             if(cents>remaining)cents=remaining;
           }
           if(cents<=0n)continue;
@@ -112,12 +129,17 @@ export class CommissionsService {
             const inserted=await client.query("INSERT INTO commission_entries(recipient_user_id,recipient_kind,order_id,order_item_id,amount,currency,status,entry_kind,source_entry_id,return_id,calculation_source,note,reversed_at,staff_settings_id,staff_rate_id,staff_role,staff_channel_group,staff_unit_amount,staff_pool_amount,staff_share_count) SELECT recipient_user_id,recipient_kind,order_id,order_item_id,$1,currency,'REVERSED','REVERSAL',id,$2,calculation_source,$3,now(),staff_settings_id,staff_rate_id,staff_role,staff_channel_group,staff_unit_amount,staff_pool_amount,staff_share_count FROM commission_entries WHERE id=$4 ON CONFLICT DO NOTHING RETURNING id",[amount,returnId??null,reason,e.id]);
             reversed+=inserted.rowCount??0;continue;
           }
-          const inserted=await client.query("INSERT INTO commission_entries(dealer_id,recipient_kind,order_id,order_item_id,amount,currency,status,entry_kind,source_entry_id,return_id,calculation_source,note,reversed_at) VALUES($1,'DEALER',$2,$3,$4,$5,'REVERSED','REVERSAL',$6,$7,'DEALER_MARGIN_V1',$8,now()) ON CONFLICT DO NOTHING RETURNING id",[e.dealer_id,orderId,e.order_item_id,amount,e.currency,e.id,returnId??null,reason]);
+          // The legacy dealer rule is retained on the source entry. Reusing its rule_id
+          // here would collide with the original earning's unique key.
+          const inserted=await client.query(`
+            INSERT INTO commission_entries(dealer_id,recipient_kind,order_id,order_item_id,amount,currency,status,entry_kind,source_entry_id,return_id,calculation_source,note,reversed_at)
+            VALUES($1,'DEALER',$2,$3,$4,$5,'REVERSED','REVERSAL',$6,$7,
+              $9,$8,now())
+            ON CONFLICT DO NOTHING RETURNING id`,
+            [e.dealer_id,orderId,e.order_item_id,amount,e.currency,e.id,returnId??null,reason,isDealerMargin?'DEALER_MARGIN_V1':'DEALER_RULE_REVERSAL_V1']);
           reversed+=inserted.rowCount??0;continue;
         }
-        const result=e.dealer_id
-          ? await client.query("INSERT INTO commission_entries(dealer_id,recipient_kind,order_id,order_item_id,rule_id,amount,currency,status,entry_kind,source_entry_id,note,reversed_at) VALUES($1,'DEALER',$2,$3,$4,$5,$6,'REVERSED','REVERSAL',$7,$8,now()) ON CONFLICT DO NOTHING RETURNING id",[e.dealer_id,orderId,e.order_item_id,e.rule_id,(-Number(e.amount)).toFixed(2),e.currency,e.id,reason])
-          : await client.query("INSERT INTO commission_entries(recipient_user_id,recipient_kind,order_id,order_item_id,rule_id,amount,currency,status,entry_kind,source_entry_id,note,reversed_at) VALUES($1,$2,$3,$4,$5,$6,$7,'REVERSED','REVERSAL',$8,$9,now()) ON CONFLICT DO NOTHING RETURNING id",[e.recipient_user_id,e.recipient_kind,orderId,e.order_item_id,e.rule_id,-Number(e.amount),e.currency,e.id,reason]);
+        const result=await client.query("INSERT INTO commission_entries(recipient_user_id,recipient_kind,order_id,order_item_id,rule_id,amount,currency,status,entry_kind,source_entry_id,note,reversed_at) VALUES($1,$2,$3,$4,$5,$6,$7,'REVERSED','REVERSAL',$8,$9,now()) ON CONFLICT DO NOTHING RETURNING id",[e.recipient_user_id,e.recipient_kind,orderId,e.order_item_id,e.rule_id,-Number(e.amount),e.currency,e.id,reason]);
         if(result.rowCount){await client.query("UPDATE commission_entries SET status=CASE WHEN status='PAID' THEN status ELSE 'REVERSED' END,reversed_at=now(),note=$1 WHERE id=$2",[reason,e.id]);reversed++;}
       }
       if(reversed)await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'commission.reversed','order',orderId,JSON.stringify({count:reversed,reason,returnId,entryId:onlyEntryId??null})]);

@@ -137,6 +137,27 @@ describe('PaymentsService', () => {
     } finally {process.env=env;}
   });
 
+  it.each([
+    ['SUCCEEDED',true,'12500',true],
+    ['REFUNDED',true,'12500',true],
+    ['REFUNDED',false,'12500',false],
+    ['SUCCEEDED',true,'12499',false],
+  ] as const)('validates and safely handles a late PayTR success in %s (verified=%s, amount=%s)', async(status,verified,total,accepted)=>{
+    const env=process.env;
+    process.env={...env,PAYTR_MERCHANT_KEY:'test-key',PAYTR_MERCHANT_SALT:'test-salt'};
+    const query=jest.fn().mockResolvedValueOnce({rowCount:0})
+      .mockResolvedValueOnce({rows:[{id:'order',status:'DELIVERED'}]})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status,amount:'125.00',currency:'TRY',verified_at:verified?new Date():null}]});
+    const service=new PaymentsService({transaction:(work:Function)=>work({query})} as never,{} as never);
+    const hash=createHmac('sha256','test-key').update('late-ordertest-saltsuccess'+total).digest('base64');
+    try{
+      const result=service.receivePaytrCallback({merchant_oid:'late-order',status:'success',total_amount:total,hash});
+      if(accepted)await expect(result).resolves.toMatchObject({response:'OK',replayed:true});
+      else await expect(result).rejects.toThrow('PayTR');
+      expect(query).toHaveBeenCalledTimes(3);
+    }finally{process.env=env;}
+  });
+
   it('turns a signed matching PayTR success callback into one order completion', async () => {
     const previousKey = process.env.PAYTR_MERCHANT_KEY; const previousSalt = process.env.PAYTR_MERCHANT_SALT;
     process.env.PAYTR_MERCHANT_KEY = 'test-key'; process.env.PAYTR_MERCHANT_SALT = 'test-salt';

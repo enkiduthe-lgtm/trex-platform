@@ -14,6 +14,8 @@ import { StaffChannelService } from '../commissions/staff-channel.service';
 import { companyExpense, companyIncome, editableFinanceMovement, pendingCollection, realizedCash, visibleFinanceMovement } from './finance-cash-sql';
 import { manualPaymentProviders, reportOrderStatus } from '../orders/report-order-status';
 import { cents, formatCents } from '../orders/order-pricing';
+const collectionVersion = `md5(jsonb_build_array(t.account_id,a.currency,t.amount,t.counterparty_name,t.reference_number,t.description)::text)`;
+
 @Injectable()
 export class FinanceService {
   constructor(private readonly db: DatabaseService) {}
@@ -175,7 +177,7 @@ export class FinanceService {
     });
   }
   async pendingCollections() {
-    return (await this.db.query(`SELECT t.*, a.name AS account_name,a.currency,ARRAY(SELECT o.order_number FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id WHERE o.archived_at IS NULL AND o.status<>'CANCELLED' AND (${reportOrderStatus})<>'REFUNDED' AND o.currency=a.currency AND p.currency=a.currency AND p.status='PENDING' AND p.provider IN ('bank_transfer','trextea_site','cash','cash_on_delivery_cash','cash_on_delivery_card','cash_on_delivery') AND o.total_amount=t.amount+(SELECT COALESCE(sum(prior.amount),0) FROM finance_transactions prior JOIN finance_accounts acct ON acct.id=prior.account_id WHERE prior.order_id=o.id AND acct.currency=a.currency AND prior.kind='COLLECTION' AND prior.payment_status='PAID' AND prior.approved_at IS NOT NULL) ORDER BY o.order_number) AS candidates FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE ${pendingCollection} ORDER BY t.occurred_at ASC, t.id`)).rows;
+    return (await this.db.query(`SELECT t.*, a.name AS account_name,a.currency,${collectionVersion} AS collection_version,ARRAY(SELECT o.order_number FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id WHERE o.archived_at IS NULL AND o.status<>'CANCELLED' AND (${reportOrderStatus})<>'REFUNDED' AND o.currency=a.currency AND p.currency=a.currency AND p.status='PENDING' AND p.provider IN ('bank_transfer','trextea_site','cash','cash_on_delivery_cash','cash_on_delivery_card','cash_on_delivery') AND o.total_amount=t.amount+(SELECT COALESCE(sum(prior.amount),0) FROM finance_transactions prior JOIN finance_accounts acct ON acct.id=prior.account_id WHERE prior.order_id=o.id AND acct.currency=a.currency AND prior.kind='COLLECTION' AND prior.payment_status='PAID' AND prior.approved_at IS NOT NULL) ORDER BY o.order_number) AS candidates FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE a.is_active AND ${pendingCollection} ORDER BY t.occurred_at ASC, t.id`)).rows;
   }
   async updatePendingCollection(id:string,dto:UpdatePendingCollectionDto,actor:RequestUser) {
     this.assertCollectionWrite(actor);
@@ -355,8 +357,11 @@ export class FinanceService {
   async approveCollection(id: string, dto: ApproveCollectionDto, actor: RequestUser) {
     this.assertCollectionWrite(actor);
     return this.db.transaction(async client => {
-      const collection = await client.query<{ id: string; amount: string; currency:string }>(`SELECT t.id,t.amount,a.currency FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE t.id=$1 AND a.is_active AND ${pendingCollection} FOR UPDATE OF t`, [id]);
+      const collection = await client.query<{ id: string; amount: string; currency:string; collection_version:string }>(`SELECT t.id,t.amount,a.currency,${collectionVersion} AS collection_version FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE t.id=$1 AND a.is_active AND ${pendingCollection} FOR UPDATE OF t`, [id]);
       if (!collection.rowCount) throw new BadRequestException('Bekleyen havale kaydı bulunamadı veya daha önce onaylandı');
+      if (dto.expectedVersion && dto.expectedVersion !== collection.rows[0].collection_version) {
+        throw new ConflictException('Havale bilgileri değişti. Güncel kaydı kontrol edip yeniden eşleştirin.');
+      }
       const order = await client.query<{ id: string; status: string; sales_status:string; total_amount: string; checkout_id: string; currency:string }>(`SELECT o.id,o.status,${reportOrderStatus} AS sales_status,o.total_amount,o.checkout_id,o.currency FROM orders o WHERE o.archived_at IS NULL AND (o.id::text=$1 OR o.order_number=$1) FOR UPDATE OF o`, [dto.orderId.trim()]);
       if (!order.rowCount) throw new BadRequestException('Sipariş bulunamadı');
       const orderId = order.rows[0].id;

@@ -30,6 +30,16 @@ describe('Fully refunded fulfillment guard',()=>{
     await expect(s.service.updateStatus('order',{status} as never,'actor')).rejects.toThrow('Tamamen iade');
     expect(s.query).toHaveBeenCalledTimes(1);expect(s.commissions.awardForDeliveredOrder).not.toHaveBeenCalled();expect(s.notifications.recordOrderStatus).not.toHaveBeenCalled();
   });
+  it.each([
+    [{sales_status:'PROCESSING',fulfillment_hold:true},'Onaylı iade'],
+    [{sales_status:'REFUNDED',fulfillment_hold:false},'Tamamen iade'],
+  ] as const)('rechecks %j after the order lock and blocks manual dispatch',async (current,message)=>{
+    const s=shipping([{id:'shipment',status:'CREATED',order_status:'PROCESSING',sales_status:'PROCESSING'},current]);
+    await expect(s.service.updateStatus('order',{status:'IN_TRANSIT'},'actor')).rejects.toThrow(message);
+    expect(s.query).toHaveBeenCalledTimes(2);
+    expect(s.query.mock.calls.every(([sql])=>sql.trimStart().startsWith('SELECT'))).toBe(true);
+    expect(s.notifications.recordOrderStatus).not.toHaveBeenCalled();
+  });
   it('rejects preparation even when a completed pick could be replayed',async()=>{
     const query=jest.fn().mockResolvedValueOnce({rows:[{status:'PROCESSING',checkout_id:'checkout',sales_status:'REFUNDED'}]});
     await expect(new WarehouseService({transaction:async(work:any)=>work({query})} as never).prepareOrder('order','actor')).rejects.toThrow('Tamamen iade');

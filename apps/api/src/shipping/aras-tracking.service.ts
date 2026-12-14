@@ -84,7 +84,8 @@ export class ArasTrackingService implements OnModuleInit,OnModuleDestroy {
       'UPDATE shipments SET tracking_checked_at=now(),tracking_error=$3',
       "WHERE id=$1 AND provider='aras' AND provider_reference=$2",
       "AND status IN ('CREATED','IN_TRANSIT','FAILED','DELIVERED') AND tracking_direction_code IS DISTINCT FROM '3'",
-      "AND EXISTS(SELECT 1 FROM orders o WHERE o.id=shipments.order_id AND o.archived_at IS NULL AND o.status IN ('PROCESSING','SHIPPED'))",
+      `AND EXISTS(SELECT 1 FROM orders o WHERE o.id=shipments.order_id AND o.archived_at IS NULL
+        AND o.status IN ('PROCESSING','SHIPPED') AND (${reportOrderStatus})<>'REFUNDED')`,
       'AND EXISTS(SELECT 1 FROM background_job_leases l WHERE l.name=$4 AND l.owner_token=$5 AND l.lease_until>clock_timestamp())',
     ].join(' '),[row.id,row.provider_reference,message,jobName,token]);
   }

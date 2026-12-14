@@ -45,7 +45,7 @@ const returnFilters = `WHERE o.archived_at IS NULL
 
 @Injectable()
 export class ReturnsService {
-  constructor(private readonly db: DatabaseService, private readonly commissions?: CommissionsService) {}
+  constructor(private readonly db: DatabaseService, private readonly commissions: CommissionsService) {}
 
   async refundAccounts() {
     return (await this.db.query('SELECT id,name,currency FROM finance_accounts WHERE is_active ORDER BY name,id')).rows;
@@ -64,7 +64,7 @@ export class ReturnsService {
         EXISTS(SELECT 1 FROM shipments s WHERE s.order_id=o.id) AS has_shipment,
         EXISTS(SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id AND pk.packed_at IS NOT NULL) AS has_packed_order,
         (SELECT p.status::text FROM payments p WHERE p.checkout_id=o.checkout_id ORDER BY p.created_at,p.id LIMIT 1) AS payment_status,
-        EXISTS(SELECT 1 FROM finance_transactions t WHERE t.order_id=o.id AND t.kind='COLLECTION' AND t.payment_status='PAID' AND t.approved_at IS NOT NULL) AS has_approved_collection
+        EXISTS(SELECT 1 FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE t.order_id=o.id AND t.kind='COLLECTION' AND t.payment_status='PAID' AND t.approved_at IS NOT NULL AND t.amount>0 AND a.currency=o.currency) AS has_approved_collection
         FROM orders o JOIN checkout_sessions cs ON cs.id=o.checkout_id
         WHERE o.id=$1 AND o.archived_at IS NULL AND lower(cs.contact_email)=lower($2)
           AND NOT EXISTS(SELECT 1 FROM payments paid WHERE paid.checkout_id=o.checkout_id AND paid.status='REFUNDED')
@@ -181,7 +181,21 @@ export class ReturnsService {
         FROM returns r JOIN orders o ON o.id=r.order_id
         WHERE r.id=$1 AND r.status='APPROVED' AND o.archived_at IS NULL
         FOR UPDATE OF r,o`,[returnId])).rows[0];
-      if(!returned||!['PAID','PROCESSING'].includes(returned.order_status)||returned.has_shipment||returned.has_packed_order)
+      if(!returned){
+        const saved=(await client.query<{order_id:string;status:string;released_quantity:number;released_count:number}>(`
+          SELECT r.order_id,r.status,
+            (a.metadata->>'releasedQuantity')::int AS released_quantity,
+            (a.metadata->>'releasedReservationCount')::int AS released_count
+          FROM returns r JOIN audit_logs a ON a.entity_type='return' AND a.entity_id=r.id::text
+          WHERE r.id=$1 AND (
+            (r.status='CANCELLED' AND a.action='return.cancelled_before_shipment')
+            OR (r.status IN ('INSPECTED','REFUNDED') AND a.action='return.inspected_before_shipment')
+          )
+          ORDER BY a.created_at DESC LIMIT 1`,[returnId])).rows[0];
+        if(!saved) throw new ConflictException('Gönderim öncesi iptal yalnız paketlenmemiş ve kargo kaydı oluşmamış onaylı iadede kullanılabilir');
+        return {returnId,status:saved.status,orderId:saved.order_id,releasedQuantity:saved.released_quantity,releasedReservationCount:saved.released_count,refundRequired:saved.status==='INSPECTED',replayed:true};
+      }
+      if(!['PAID','PROCESSING'].includes(returned.order_status)||returned.has_shipment||returned.has_packed_order)
         throw new ConflictException('Gönderim öncesi iptal yalnız paketlenmemiş ve kargo kaydı oluşmamış onaylı iadede kullanılabilir');
       const competingReturn=await client.query("SELECT 1 FROM returns WHERE order_id=$1 AND id<>$2 AND status IN ('REQUESTED','APPROVED','RECEIVED','INSPECTED') LIMIT 1",[returned.order_id,returnId]);
       if(competingReturn.rowCount)throw new ConflictException('Bu siparişte başka bir açık iade var; önce mevcut iade işlemini tamamlayın');
@@ -200,7 +214,7 @@ export class ReturnsService {
       const payment=(await client.query<{id:string;status:string}>('SELECT id,status FROM payments WHERE checkout_id=$1 FOR UPDATE',[returned.checkout_id])).rows[0];
       if(!payment)throw new ConflictException('Sipariş ödeme kaydı doğrulanamadı; iade durumu değiştirilmedi');
       if(payment.status!=='PENDING'&&payment.status!=='SUCCEEDED')throw new ConflictException('Ödeme durumu gönderim öncesi iade için uygun değil');
-      const approvedCollection=((await client.query("SELECT 1 FROM finance_transactions WHERE order_id=$1 AND kind='COLLECTION' AND payment_status='PAID' AND approved_at IS NOT NULL LIMIT 1",[returned.order_id])).rowCount??0)>0;
+      const approvedCollection=((await client.query("SELECT 1 FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id JOIN orders o ON o.id=t.order_id WHERE t.order_id=$1 AND t.kind='COLLECTION' AND t.payment_status='PAID' AND t.approved_at IS NOT NULL AND t.amount>0 AND a.currency=o.currency LIMIT 1",[returned.order_id])).rowCount??0)>0;
       const collected=payment.status==='SUCCEEDED'||approvedCollection;
       if(!fullOrder&&!collected)throw new ConflictException('Tahsil edilmemiş siparişte gönderim öncesi kısmi iade yapılamaz');
 
@@ -261,7 +275,22 @@ export class ReturnsService {
         FOR UPDATE OF r,o
       )
       UPDATE returns SET status='INSPECTED' WHERE id IN (SELECT id FROM active_return) RETURNING order_id`,[returnId]);
-      if(!returned.rowCount) throw new ConflictException('İade incelemesi için gönderim ve depoya teslim adımları tamamlanmalıdır');
+      if(!returned.rowCount){
+        const saved=(await client.query<{return_item_id:string;warehouse_id:string;disposition:string;notes:string|null}>(`
+          SELECT d.return_item_id,d.warehouse_id,d.disposition,d.notes
+          FROM returns r JOIN return_item_dispositions d ON d.return_id=r.id
+          WHERE r.id=$1 AND r.status IN ('INSPECTED','REFUNDED')
+          ORDER BY d.return_item_id`,[returnId])).rows;
+        if(!saved.length) throw new ConflictException('İade incelemesi için gönderim ve depoya teslim adımları tamamlanmalıdır');
+        const specified=new Map((dto.items??[]).map(item=>[item.returnItemId.toLowerCase(),item.disposition]));
+        const sameItems=specified.size===(dto.items?.length??0)&&(!specified.size||specified.size===saved.length);
+        const sameInspection=sameItems&&saved.every(item=>
+          item.warehouse_id===dto.warehouseId.toLowerCase()
+          && item.disposition===(specified.size?specified.get(item.return_item_id):dto.disposition)
+          && item.notes===(dto.notes?.trim()||null));
+        if(!sameInspection) throw new ConflictException('İade farklı inceleme bilgileriyle tamamlanmış. Kayıtlı depo ve ürün durumunu kontrol edin.');
+        return {returnId,status:'INSPECTED',dispositions:saved.map(item=>({returnItemId:item.return_item_id,disposition:item.disposition})),replayed:true};
+      }
       const warehouse=await client.query('SELECT id FROM warehouses WHERE id=$1 AND is_active=true FOR UPDATE',[dto.warehouseId]);
       if(!warehouse.rowCount) throw new ConflictException('Aktif bir depo seçin');
       const items=await client.query<{return_item_id:string;product_id:string;quantity:number;ordered_quantity:number;inspected_quantity:string}>(`SELECT ri.id AS return_item_id,oi.product_id,ri.quantity,oi.quantity AS ordered_quantity,
@@ -314,10 +343,23 @@ export class ReturnsService {
         }
         return {returnId,status:'REFUNDED',financeTransactionId:saved.finance_transaction_id,orderId:saved.order_id,replayed:true};
       }
-      await client.query("SELECT id FROM dealers WHERE id=(SELECT (metadata->>'dealerId')::uuid FROM audit_logs WHERE entity_type='order' AND entity_id=$1 AND action='order.dealer.created' ORDER BY created_at LIMIT 1) FOR UPDATE",[order.order_id]);
+      // Serialize wallet adjustments with dealer spending and payouts, including older orders
+      // that have a commission entry but no dealer order audit marker.
+      await client.query(`
+        SELECT d.id FROM dealers d
+        WHERE d.id IN (
+          SELECT (a.metadata->>'dealerId')::uuid FROM audit_logs a
+          WHERE a.entity_type='order' AND a.entity_id=$1::text AND a.action='order.dealer.created'
+          UNION
+          SELECT e.dealer_id FROM commission_entries e WHERE e.order_id=$1::uuid AND e.dealer_id IS NOT NULL
+          UNION
+          SELECT sp.dealer_id FROM dealer_commission_spends sp WHERE sp.order_id=$1::uuid
+        )
+        ORDER BY d.id FOR UPDATE OF d`,[order.order_id]);
       const payment=(await client.query<{id:string;amount:string;provider:string;status:string;currency:string}>(
         'SELECT id,amount,provider,status,currency FROM payments WHERE checkout_id=$1 FOR UPDATE',[order.checkout_id],
       )).rows[0];
+      if(payment && payment.currency.trim()!==order.currency.trim())throw new ConflictException('Sipariş ve ödeme para birimi eşleşmiyor');
       const amount = cents(dto.amount);
       if (amount === 0n) throw new ConflictException('İade tutarı sıfırdan büyük olmalıdır');
       const maximum = (await client.query<{amount:string;valid:boolean}>(`
@@ -349,7 +391,7 @@ export class ReturnsService {
           await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1",[walletPayment.id]);
         }
         await client.query("UPDATE returns SET status='REFUNDED',completed_at=now() WHERE id=$1",[returnId]);
-        await this.commissions?.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);
+        await this.commissions.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);
         await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'return.refunded','return',returnId,JSON.stringify({amount:dto.amount,source:'dealer_commission'})]);
         return {returnId,status:'REFUNDED',financeTransactionId:null,orderId:order.order_id};
       }
@@ -357,7 +399,6 @@ export class ReturnsService {
       const account=await client.query<{id:string;currency:string}>('SELECT id,currency FROM finance_accounts WHERE id=$1 AND is_active=true FOR UPDATE',[dto.accountId]);
       if(!account.rowCount || account.rows[0].currency.trim()!==order.currency.trim()) throw new ConflictException('İade hesabı siparişle aynı para biriminde aktif bir hesap olmalıdır');
       if(payment?.status==='REFUNDED')throw new ConflictException('Bu siparişin ödemesi tamamen iade edilmiş');
-      if(payment && payment.currency.trim()!==order.currency.trim())throw new ConflictException('Sipariş ve ödeme para birimi eşleşmiyor');
       const balances=(await client.query<{collected:string;refunded:string}>(`SELECT cash.collected::text,cash.refunded::text FROM orders o CROSS JOIN LATERAL (${cashRefundBalance}) cash WHERE o.id=$1`,[order.order_id])).rows[0];
       const confirmed = payment?.status==='SUCCEEDED' ? cents(payment.amount) : cents(balances.collected);
       const totalRefunded = amount + cents(balances.refunded);
@@ -370,7 +411,7 @@ export class ReturnsService {
         await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1",[payment.id]);
       }
       await client.query("UPDATE returns SET status='REFUNDED',completed_at=now() WHERE id=$1",[returnId]);
-      await this.commissions?.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);
+      await this.commissions.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);
       await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actorId,'return.refunded','return',returnId,JSON.stringify({amount:dto.amount,accountId:dto.accountId,transactionId:transaction.rows[0].id})]);
       return {returnId,status:'REFUNDED',financeTransactionId:transaction.rows[0].id,orderId:order.order_id};
     });
