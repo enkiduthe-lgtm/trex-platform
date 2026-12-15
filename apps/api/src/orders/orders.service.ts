@@ -1,5 +1,5 @@
 import { companyExpense, companyIncome, realizedCash } from '../finance/finance-cash-sql';
-import { canCancelOrder, confirmedPaytrFailure, unstartedPanelPaytr, hasOpenFulfillmentReturn, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
+import { canCancelOrder, confirmedPaytrFailure, unstartedPanelPaytr, hasOpenFulfillmentReturn, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderDeliveryEditable, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
 import { reportPeriod } from './report-period';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -32,8 +32,8 @@ export class OrdersService {
       dealer.id AS dealer_id,COALESCE(NULLIF(dealer.company_name,''),dealer.contact_name) AS dealer_name,
       o.shipping_cost_amount,s.provider AS shipping_provider,s.tracking_number,s.status AS shipment_status,s.tracking_direction_code,s.tracking_checked_at,s.tracking_error,COALESCE(c.email,cs.contact_email) AS customer_email,COALESCE(NULLIF(trim(concat_ws(' ',c.first_name,c.last_name)),''),NULLIF(trim(cs.contact_name),''),oa.recipient_name) AS customer_name,
       (SELECT COALESCE(SUM(items.quantity),0)::int FROM order_items items WHERE items.order_id=o.id) AS item_count,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('product_name',lines.product_name,'sku',lines.sku,'quantity',lines.quantity) ORDER BY lines.product_name,lines.sku)
-        FROM (SELECT product_id,product_name,sku,SUM(quantity)::int AS quantity FROM order_items
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('product_name',lines.product_name,'sku',lines.sku,'quantity',lines.quantity,'net_quantity',lines.net_quantity) ORDER BY lines.product_name,lines.sku)
+        FROM (SELECT product_id,product_name,sku,SUM(quantity)::int AS quantity,SUM(${netItemQuantity})::int AS net_quantity FROM order_items oi
           WHERE order_id=o.id GROUP BY product_id,product_name,sku) lines),'[]'::jsonb) AS products
       FROM orders o LEFT JOIN customers c ON c.id=o.customer_id LEFT JOIN checkout_sessions cs ON cs.id=o.checkout_id LEFT JOIN order_addresses oa ON oa.order_id=o.id LEFT JOIN shipments s ON s.order_id=o.id
       LEFT JOIN payments p ON p.checkout_id=o.checkout_id
@@ -323,21 +323,38 @@ export class OrdersService {
         WHERE o.archived_at IS NULL AND t.status IN ('OPEN','IN_PROGRESS','WAITING_CUSTOMER') AND t.due_at<now() AND ${bounds('t.due_at')}) support_overdue`,[period.dateFrom,period.dateTo])).rows[0];
   }
   async detail(id:string) {
-    const result=await this.db.query<{contact_name:string|null;contact_email:string|null}>(`SELECT o.id,o.customer_id,dealer.id AS dealer_id,COALESCE(NULLIF(dealer.company_name,''),dealer.contact_name) AS dealer_name,level.name AS dealer_level_name,o.order_number,o.status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${canCancelOrder} AS can_cancel,o.sales_channel,o.total_amount,o.cod_service_fee,o.currency,o.created_at,COALESCE(c.email,cs.contact_email) AS customer_email,cs.contact_email,cs.contact_name,
+    const result=await this.db.query<{contact_name:string|null;contact_email:string|null}>(`SELECT o.id,o.customer_id,dealer.id AS dealer_id,COALESCE(NULLIF(dealer.company_name,''),dealer.contact_name) AS dealer_name,COALESCE(origin.level_name,level.name) AS dealer_level_name,o.order_number,o.status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${canCancelOrder} AS can_cancel,o.sales_channel,o.total_amount,o.cod_service_fee,o.currency,o.created_at,COALESCE(c.email,cs.contact_email) AS customer_email,cs.contact_email,cs.contact_name,
       o.archived_at,o.archive_reason,o.admin_note,COALESCE(cs.discount_amount,0)::text AS discount_amount,
+      ${orderDeliveryEditable} AS delivery_editable,
       (${orderPriceEditable} AND COALESCE(cs.discount_amount,0)=0) AS price_editable,
       (${orderPriceEditable} AND COALESCE(cs.discount_amount,0)=0
       AND NOT EXISTS(SELECT 1 FROM picking_sessions ps WHERE ps.order_id=o.id AND ps.status<>'OPEN')
       AND NOT EXISTS(SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id)) AS financial_editable
       FROM orders o LEFT JOIN customers c ON c.id=o.customer_id LEFT JOIN checkout_sessions cs ON cs.id=o.checkout_id
-      LEFT JOIN LATERAL (SELECT metadata->>'dealerId' AS dealer_id FROM audit_logs WHERE entity_type='order' AND action='order.dealer.created' AND entity_id=o.id::text ORDER BY created_at,id LIMIT 1) origin ON true
+      LEFT JOIN LATERAL (
+        SELECT metadata->>'dealerId' AS dealer_id, lower(metadata->>'dealerLevelId') AS level_id,
+          NULLIF(trim(metadata->>'dealerLevelName'),'') AS level_name
+        FROM audit_logs WHERE o.sales_channel='DEALER_PORTAL' AND entity_type='order'
+          AND action='order.dealer.created' AND entity_id=o.id::text
+        ORDER BY created_at,id LIMIT 1
+      ) origin ON true
       LEFT JOIN dealers dealer ON dealer.id::text=lower(origin.dealer_id)
-      LEFT JOIN dealer_levels level ON level.id=dealer.dealer_level_id
+      LEFT JOIN dealer_levels level ON level.id::text=origin.level_id
       WHERE o.id=$1`,[id]);
     if(!result.rows[0]) throw new NotFoundException('Sipariş bulunamadı');
     const [address,items,payments,supportTickets,shipments,returns,activity,fulfillment]=await Promise.all([
       this.db.query<{recipient_name:string;phone:string;city:string;district:string;address_line:string;postal_code:string|null}>('SELECT recipient_name,phone,city,district,address_line,postal_code FROM order_addresses WHERE order_id=$1',[id]),
-      this.db.query<{id:string;quantity:number;unit_amount:string}>('SELECT id,product_name,sku,quantity,unit_amount,currency FROM order_items WHERE order_id=$1 ORDER BY id',[id]),
+      this.db.query<{id:string;quantity:number;unit_amount:string}>(`SELECT oi.id,oi.product_name,oi.sku,oi.quantity,oi.unit_amount,oi.currency,
+        (${netItemQuantity})::int AS net_quantity,
+        CASE WHEN packed.id IS NOT NULL THEN COALESCE(pi.expected_quantity,0) END AS packed_quantity
+        FROM order_items oi
+        LEFT JOIN LATERAL (
+          SELECT ps.id FROM picking_sessions ps JOIN packing_sessions pk ON pk.picking_session_id=ps.id
+          WHERE ps.order_id=oi.order_id AND pk.packed_at IS NOT NULL
+            AND EXISTS (SELECT 1 FROM picking_items picked WHERE picked.picking_session_id=ps.id)
+        ) packed ON true
+        LEFT JOIN picking_items pi ON pi.picking_session_id=packed.id AND pi.order_item_id=oi.id
+        WHERE oi.order_id=$1 ORDER BY oi.id`,[id]),
       this.db.query<{provider_reference:string}>('SELECT p.id,p.provider,p.status,p.amount,p.currency,p.created_at,p.verified_at,p.provider_reference FROM payments p JOIN orders o ON o.checkout_id=p.checkout_id WHERE o.id=$1 ORDER BY p.created_at DESC',[id]),
       this.db.query('SELECT id,ticket_number,subject,status,priority,created_at FROM support_tickets WHERE order_id=$1 ORDER BY created_at DESC',[id]),
       this.db.query(`SELECT s.id,s.status,s.tracking_number,s.provider,s.created_at,s.provider_reference,s.failure_reason,pk.package_barcode,

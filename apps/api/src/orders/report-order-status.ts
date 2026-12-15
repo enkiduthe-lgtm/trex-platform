@@ -39,9 +39,25 @@ export const manualCancellationChannels = ['ADMIN_ORDER','RETAIL','WHOLESALE','I
 export const manualCancellationStatuses = ['PENDING_PAYMENT','PAID','PROCESSING'];
 export const manualPaymentProviders = ['bank_transfer','cash','cash_on_delivery_card','cash_on_delivery_cash','trextea_site'];
 export const editableAdminChannels = ['ADMIN_ORDER','RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','MARKETPLACE'];
+export const deliveryEditChannels = [...editableAdminChannels,'DEALER_PORTAL'];
 export const financialEditStatuses = ['PENDING_PAYMENT','PROCESSING'];
 
 const sqlValues = (values: string[]) => values.map(value => `'${value}'`).join(',');
+export const hasShipmentRecord = 'EXISTS (SELECT 1 FROM shipments s WHERE s.order_id=o.id)';
+export const hasShipmentWithFixedDelivery = `EXISTS (
+  SELECT 1 FROM shipments s WHERE s.order_id=o.id
+  AND NOT (s.provider='aras' AND s.status='FAILED'
+    AND s.provider_reference IS NULL AND s.provider_payload IS NULL
+    AND s.tracking_number IS NULL AND s.label_url IS NULL
+    AND s.dispatched_at IS NULL AND s.delivered_at IS NULL)
+)`;
+export const orderDeliveryEditable = `(
+  o.archived_at IS NULL
+  AND o.sales_channel IN (${sqlValues(deliveryEditChannels)})
+  AND o.status IN (${sqlValues(manualCancellationStatuses)})
+  AND (${reportOrderStatus}) <> 'REFUNDED'
+  AND NOT ${hasShipmentWithFixedDelivery}
+)`;
 export const hasApprovedCollection = `EXISTS (
   SELECT 1 FROM finance_transactions t WHERE t.order_id=o.id AND t.approved_at IS NOT NULL
 )`;
@@ -64,7 +80,7 @@ export const orderPriceEditable = `(
   AND NOT ${hasPackedOrder}
   AND NOT EXISTS (SELECT 1 FROM picking_sessions ps WHERE ps.order_id=o.id AND ps.status<>'OPEN')
   AND NOT EXISTS (SELECT 1 FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=o.id)
-  AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id=o.id)
+  AND NOT ${hasShipmentRecord}
   AND NOT ${hasCommittedInvoice}
 )`;
 export const confirmedPaytrFailure = `p.provider='paytr' AND p.status='FAILED' AND EXISTS (

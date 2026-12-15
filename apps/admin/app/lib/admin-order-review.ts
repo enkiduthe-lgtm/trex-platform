@@ -5,8 +5,9 @@ export type AdminOrderOptions={
   products:{id:string;name:string;sku:string;amount:string|null;currency:string|null}[];
   warehouses:{id:string;name:string}[];
   customers:{id:string;email:string;first_name:string;last_name:string;phone:string|null}[];
+  dealers?:{id:string;code:string;company_name:string;level_name:string}[];
 };
-export type AdminOrderForm=DealerDelivery&{whatsappOrderUpdates?:boolean;note?:string;salesChannel:string;customerId:string;warehouseId:string;paymentMethod:string;currency:string;priceChangeReason:string};
+export type AdminOrderForm=DealerDelivery&{whatsappOrderUpdates?:boolean;note?:string;salesChannel:string;dealerId?:string;customerId:string;warehouseId:string;paymentMethod:string;currency:string;priceChangeReason:string};
 export type AdminOrderLine={productId:string;quantity:number;unitAmount:string};
 const channels=['RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','DEALER_PORTAL','MARKETPLACE'];
 export function verifyAdminOrderOptions(value:unknown):AdminOrderOptions{
@@ -14,12 +15,16 @@ export function verifyAdminOrderOptions(value:unknown):AdminOrderOptions{
   const list=(value:unknown)=>Array.isArray(value)&&value.every(item=>row(item)&&typeof item.id==='string'&&!!item.id)&&new Set(value.map(item=>item.id)).size===value.length;
   if(!row(value)||!list(value.products)||!list(value.warehouses)||!list(value.customers))throw new Error('Ürün, depo ve müşteri listesi doğrulanamadı. Seçenekleri yeniden yükleyin.');
   const options=value as unknown as AdminOrderOptions;
+  if(options.dealers!==undefined&&(!list(options.dealers)||options.dealers.some(dealer=>[dealer.code,dealer.company_name,dealer.level_name].some(field=>typeof field!=='string'))))throw new Error('Bayi listesi doğrulanamadı. Listeyi yeniden yükleyin.');
   if(options.products.some(item=>typeof item.name!=='string'||typeof item.sku!=='string'||!(item.amount===null||typeof item.amount==='string'&&validDealerMoney(item.amount))||!(item.currency===null||typeof item.currency==='string'&&/^[A-Z]{3}$/.test(item.currency.trim())))||options.warehouses.some(item=>typeof item.name!=='string')||options.customers.some(item=>typeof item.email!=='string'||typeof item.first_name!=='string'||typeof item.last_name!=='string'||!(item.phone===null||typeof item.phone==='string')))throw new Error('Sipariş seçenekleri doğrulanamadı. Listeyi yeniden yükleyin.');
   return options;
 }
 const cents=(amount:string)=>{const [whole,fraction='']=amount.split('.');return BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));};
 export function reviewAdminOrder(form:AdminOrderForm,items:AdminOrderLine[],fee:string,options:AdminOrderOptions){
   if(!channels.includes(form.salesChannel))throw new Error('Satış kanalını seçin.');
+  const dealerSale=form.salesChannel==='DEALER_PORTAL';
+  if(dealerSale&&!options.dealers?.some(dealer=>dealer.id===form.dealerId))throw new Error('Bayi Satış kanalı için ilgili bayiyi seçin.');
+  if(dealerSale&&(form.paymentMethod==='HAND_CASH'||form.customerId))throw new Error('Bayi siparişi için alıcı bilgilerini ve ödeme yöntemini kontrol edin.');
   if(!options.warehouses.some(item=>item.id===form.warehouseId))throw new Error('Güncel listeden bir depo seçin.');
   if(form.customerId&&!options.customers.some(item=>item.id===form.customerId))throw new Error('Seçilen müşteri güncel listede bulunmuyor. Müşteriyi yeniden seçin.');
   const normalized=normalizeDealerDelivery(form),errors=Object.values(dealerDeliveryErrors(normalized));
@@ -37,6 +42,7 @@ export function reviewAdminOrder(form:AdminOrderForm,items:AdminOrderLine[],fee:
     if(!Number.isInteger(item.quantity)||item.quantity<1||item.quantity>100000)throw new Error('Ürün adedi 1 ile 100.000 arasında tam sayı olmalı.');
     if((item.unitAmount!==''&&!validDealerMoney(item.unitAmount))||(item.unitAmount===''&&form.currency!=='TRY'))throw new Error('Her ürün için geçerli birim fiyat girin. Döviz tutarlarını boş bırakmayın.');
     const amount=item.unitAmount!==''?item.unitAmount:product.amount;
+    if(dealerSale&&form.currency==='TRY'&&cents(amount)<cents(product.amount))throw new Error(`${product.name} için birim fiyat bayi alış fiyatının altında olamaz.`);
     subtotal+=cents(amount)*BigInt(item.quantity);
     return {productId:item.productId,quantity:item.quantity,...(item.unitAmount!==''?{unitAmount:Number(item.unitAmount)}:{})};
   });
@@ -46,7 +52,7 @@ export function reviewAdminOrder(form:AdminOrderForm,items:AdminOrderLine[],fee:
   if(reason.length>500||items.some(item=>item.unitAmount!=='')&&!reason)throw new Error('Özel fiyat için en fazla 500 karakterlik bir değişiklik nedeni girin.');
   const note=form.note?.trim();
   if(note&&note.length>1000)throw new Error('Sipariş açıklaması en fazla 1.000 karakter olabilir.');
-  return {...normalized,note:note||undefined,codServiceFee:cod?Number(fee):undefined,priceChangeReason:reason||undefined,customerId:form.customerId||undefined,items:lines};
+  return {...normalized,dealerId:dealerSale?form.dealerId:undefined,note:note||undefined,codServiceFee:cod?Number(fee):undefined,priceChangeReason:reason||undefined,customerId:form.customerId||undefined,items:lines};
 }
 
 export type EditableOrderLine={id:string;product_name:string;quantity:number;unit_amount:string};

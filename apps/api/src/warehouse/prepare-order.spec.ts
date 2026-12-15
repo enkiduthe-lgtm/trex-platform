@@ -6,7 +6,7 @@ describe('One-click order preparation', () => {
       .mockResolvedValueOnce({ rows: existing ? [existing] : [] })
       .mockResolvedValueOnce({ rows: [{ warehouse_id: 'warehouse', product_id: 'product', quantity: reservedQuantity }] })
       .mockResolvedValueOnce({ rows: [{ id: 'item', product_id: 'product', sku:'TREX-TEA', quantity: requiredQuantity }] })
-      .mockResolvedValueOnce({ rows: [{ id: 'pick' }] }).mockResolvedValue({ rows: [] });
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'pick' }] }).mockResolvedValue({ rows: [] });
     return { query, service: new WarehouseService({ transaction: async (work: (client: unknown) => unknown) => work({ query }) } as never) };
   }
   it('completes preparation and opens packing without consuming inventory', async () => {
@@ -42,5 +42,14 @@ describe('One-click order preparation', () => {
     const { query, service } = setup('PAID', undefined, 1);
     await expect(service.prepareOrder('order', 'user')).rejects.toThrow('TREX-TEA: gereken 2, ayrılan 1');
     expect(query).toHaveBeenCalledTimes(4);
+  });
+  it('reopens an unpacked cancelled pick using only the units left after a partial return', async () => {
+    const { query, service } = setup('PAID', { id: 'original-pick', status: 'CANCELLED', warehouse_id: 'warehouse' }, 3, true, '3');
+
+    await expect(service.prepareOrder('order', 'user')).resolves.toEqual({ id: 'original-pick', status: 'COMPLETED', replayed: false });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('pk.packed_at IS NOT NULL'), ['original-pick', 'warehouse', 'user']);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('previousScans'), ['user', 'original-pick', 'order']);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('expected_quantity,picked_quantity'), ['original-pick', 'item', 3]);
+    expect(query.mock.calls.some(([sql])=>/INSERT INTO picking_sessions|UPDATE inventory/.test(sql))).toBe(false);
   });
 });

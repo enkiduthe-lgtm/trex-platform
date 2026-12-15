@@ -47,4 +47,19 @@ describe('HealthController', () => {
     const controller = new HealthController(db as never, { waitUntilReady: jest.fn().mockResolvedValue(undefined) } as never);
     await expect(controller.releaseReadiness()).resolves.toMatchObject({ status: 'attention', checks: { legalDocumentCount: 0 } });
   });
+  it('reports dealer launch blockers separately from other published legal documents', async () => {
+    const db = { query: jest.fn()
+      .mockResolvedValueOnce({ rows: [{ count: '3', dealer_agreement_published: false }] })
+      .mockResolvedValueOnce({ rows: [{ missing_level: '2' }] }) };
+    const controller = new HealthController(db as never, { waitUntilReady: jest.fn().mockResolvedValue(undefined) } as never);
+
+    await expect(controller.releaseReadiness()).resolves.toMatchObject({
+      status: 'attention',
+      checks: { legalDocumentCount: 3, dealerAgreementPublished: false, activePortalDealersWithoutLevel: 2 },
+      blockers: expect.arrayContaining([
+        'Bayi siparişleri için bayilik sözleşmesi yayımlanmalı',
+        '2 aktif portal bayisinin fiyat seviyesi eksik veya pasif',
+      ]),
+    });
+  });
 });

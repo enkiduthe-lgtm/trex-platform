@@ -59,7 +59,7 @@ export class DealerPortalController {
       id: string; company_name: string; code: string; status: string; level_name: string | null; agreement_accepted_at: string | null;
       has_primary_iban: boolean; dealer_balance: string; order_count: string;
     }>(`SELECT d.id,d.company_name,d.code,d.status,level.name AS level_name,
-      CASE WHEN agreement.id IS NULL THEN dua.agreement_accepted_at ELSE acceptance.accepted_at END AS agreement_accepted_at,
+      acceptance.accepted_at AS agreement_accepted_at,
       CASE WHEN agreement.id IS NOT NULL THEN jsonb_build_object('id',agreement.id,'title',agreement.title,
         'body',agreement.body,'version',agreement.version,'published_at',agreement.published_at) END AS agreement,
       EXISTS(SELECT 1 FROM dealer_bank_accounts b WHERE b.dealer_id=d.id AND b.is_primary=true) AS has_primary_iban,
@@ -69,7 +69,7 @@ export class DealerPortalController {
       (SELECT count(*) FROM orders o WHERE o.archived_at IS NULL AND o.status='DELIVERED' AND ${dealerOwnsOrder})::text AS delivered_count,
       (SELECT COALESCE(sum(${netOrderAmount}),0) FROM orders o WHERE o.archived_at IS NULL AND o.status='DELIVERED' AND o.currency='TRY' AND ${dealerOwnsOrder})::text AS delivered_try
       FROM dealer_user_accounts dua JOIN dealers d ON d.id=dua.dealer_id
-      LEFT JOIN dealer_levels level ON level.id=d.dealer_level_id
+      LEFT JOIN dealer_levels level ON level.id=d.dealer_level_id AND level.is_active
       LEFT JOIN LATERAL (
         SELECT id,title,body,version,published_at FROM legal_documents
         WHERE code='bayilik-sozlesmesi' AND is_active AND published_at IS NOT NULL
@@ -189,14 +189,10 @@ export class DealerPortalController {
 
   @Post('orders')
   async createOrder(@Body() dto: CreateAdminOrderDto, @Headers('idempotency-key') key: string, @Req() req: UserRequest) {
-    const account = await this.db.query<{ dealer_id:string; agreement_ok:boolean }>(`SELECT dua.dealer_id,
-      COALESCE((SELECT EXISTS(SELECT 1 FROM legal_acceptances a WHERE a.user_id=dua.user_id AND a.document_id=l.id)
-        FROM legal_documents l WHERE l.code='bayilik-sozlesmesi' AND l.is_active AND l.published_at IS NOT NULL
-        ORDER BY l.published_at DESC,l.id DESC LIMIT 1),dua.agreement_accepted_at IS NOT NULL) AS agreement_ok
+    const account = await this.db.query<{ dealer_id:string }>(`SELECT dua.dealer_id
       FROM dealer_user_accounts dua JOIN dealers d ON d.id=dua.dealer_id
       WHERE dua.user_id=$1 AND d.status='ACTIVE' AND d.archived_at IS NULL`, [req.user.id]);
     if (!account.rowCount) throw new NotFoundException('Bayi hesabı bulunamadı');
-    if (!account.rows[0].agreement_ok) throw new ConflictException('Sipariş vermek için güncel Bayilik Sözleşmesini onaylayın.');
     return this.adminOrders.create({ ...dto, salesChannel: 'DEALER_PORTAL', customerId: undefined, priceChangeReason: dto.priceChangeReason?.trim() || 'Bayi portalı fiyatı' }, key, req.user, account.rows[0].dealer_id);
   }
 

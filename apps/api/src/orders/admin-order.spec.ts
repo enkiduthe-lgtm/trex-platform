@@ -42,6 +42,30 @@ describe('Administrator order input and access', () => {
     await expect(service.create({...dto,salesChannel:undefined} as CreateAdminOrderDto,'f61db1b6-5bd6-4c68-9564-e063d34e1f68',{} as never)).rejects.toThrow('Satış kanalı seçimi gerekli');
     expect(db.transaction).not.toHaveBeenCalled();
   });
+  it.each(['ADMIN', 'SUPER_ADMIN'])('blocks unassigned dealer orders from %s and recovers previous submissions', async role => {
+    const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
+    const optionsQuery = jest.fn();
+    const service = new AdminOrderService({
+      query: optionsQuery,
+      transaction: (work: Function) => work({ query }),
+    } as never);
+    const request = { ...dto, salesChannel: 'DEALER_PORTAL' } as CreateAdminOrderDto;
+    const actor = { id: 'staff-user', role } as never;
+    const message = 'Bayi Satış kanalı için ilgili bayiyi seçin.';
+
+    await expect(service.options(undefined, request.salesChannel)).rejects.toThrow(message);
+    expect(optionsQuery).not.toHaveBeenCalled();
+    await expect(service.create(request, dto.warehouseId, actor)).rejects.toThrow(message);
+    expect(query).toHaveBeenCalledTimes(2);
+
+    const hash = require('node:crypto').createHash('sha256').update(JSON.stringify(request)).digest('hex');
+    const order = { id: 'previous', order_number: '20261214-000001' };
+    query.mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ request_hash: hash, resource_id: order.id }] })
+      .mockResolvedValueOnce({ rows: [order] });
+    await expect(service.create(request, dto.warehouseId, actor)).resolves.toEqual({ ...order, replayed: true });
+    expect(query).toHaveBeenCalledTimes(5);
+  });
   it('blocks a new dealer cash order before reserving stock and preserves legacy retries',async ()=>{
     const query=jest.fn()
       .mockResolvedValueOnce({rows:[]})
@@ -58,12 +82,16 @@ describe('Administrator order input and access', () => {
       .mockResolvedValueOnce({rows:[{id:'previous'}]});
     await expect(service.create(request,key,actor,'dealer')).resolves.toEqual({id:'previous',replayed:true});
   });
-  it.each([2,3,5])('reserves main-product units for two %i-unit dealer packs with split prices', async size => {
+  it.each([
+    [2,'DEALER'],[3,'DEALER'],[5,'DEALER'],
+    [2,'ADMIN'],[3,'SUPER_ADMIN'],[5,'SUPER_ADMIN'],
+  ])('reserves main-product units for two %i-unit packs ordered by %s', async (size,role) => {
     const productId = dto.items[0].productId;
     const quantity = size * 2;
     const query = jest.fn(async (sql:string, _params?:unknown[]) => {
       if (sql.includes('FROM idempotency_records')) return {rows:[]};
-      if (sql.includes('FROM dealers')) return {rowCount:1, rows:[{dealer_level_id:'level'}]};
+      if (sql.includes('FROM dealers')) return {rowCount:1, rows:[{dealer_level_id:'level',dealer_level_name:'Bronz'}]};
+      if (sql.includes('FROM legal_documents')) return {rows:[{accepted:true}]};
       if (sql.includes('FROM warehouses')) return {rowCount:1, rows:[{id:dto.warehouseId}]};
       if (sql.includes('FROM products')) return {rows:[{name:'Ana ürün',sku:'TREX'}]};
       if (sql.includes('FROM product_prices')) return {rows:[{amount:'100.01',currency:'TRY'}]};
@@ -71,8 +99,8 @@ describe('Administrator order input and access', () => {
       return {rowCount:1, rows:[{id:'record'}]};
     });
     const service = new AdminOrderService({transaction:(work:Function)=>work({query})} as never);
-    const request = {...dto, items:[{productId,quantity,packSize:size,packAmount:100.03}]} as CreateAdminOrderDto;
-    await service.create(request,dto.warehouseId,{id:'dealer',role:'DEALER'} as never,'dealer');
+    const request = {...dto,salesChannel:'DEALER_PORTAL',items:[{productId,quantity,packSize:size,packAmount:100.03}]} as CreateAdminOrderDto;
+    await service.create(request,dto.warehouseId,{id:'operator',role} as never,'dealer');
     expect(query).toHaveBeenCalledWith(expect.stringContaining('reserved_quantity=reserved_quantity+$1'),[quantity,productId,dto.warehouseId]);
     const reservations = query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO stock_reservations'));
     expect(reservations.length).toBeGreaterThan(1);
@@ -80,6 +108,66 @@ describe('Administrator order input and access', () => {
     expect(reservations.reduce((total,[,params])=>total+Number(params?.[2]),0)).toBe(quantity);
     const pickingLines = query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO order_items'));
     expect(pickingLines.reduce((total,[,params])=>total+Number(params?.[4]),0)).toBe(quantity);
+    const agreement = query.mock.calls.find(([sql])=>sql.includes('FROM legal_documents'));
+    expect(agreement?.[1]).toEqual([role==='DEALER'?'operator':'dealer']);
+    const audit = query.mock.calls.find(([sql])=>sql.includes('INSERT INTO audit_logs'));
+    expect(audit?.[1]?.slice(0,2)).toEqual(['operator','order.dealer.created']);
+    expect(JSON.parse(String(audit?.[1]?.[4]))).toMatchObject({dealerId:'dealer',dealerLevelId:'level',dealerLevelName:'Bronz',commissionModel:'DEALER_MARGIN_V1'});
+  });
+  it('loads dealer-specific options for staff and rejects a dealer selection on other channels', async () => {
+    const dealer = { id: dto.warehouseId, code: 'BAYI-1', company_name: 'Bayi', level_name: 'Bronz' };
+    const query = jest.fn().mockResolvedValue({ rows: [dealer] });
+    const service = new AdminOrderService({ query } as never);
+    const options = jest.spyOn(service,'options').mockResolvedValue({ exchangeRate:1,products:[],warehouses:[],customers:[] });
+    await expect(service.staffOptions('DEALER_PORTAL')).resolves.toMatchObject({ dealers:[dealer],products:[] });
+    expect(options).not.toHaveBeenCalled();
+    await expect(service.staffOptions('DEALER_PORTAL',dealer.id)).resolves.toMatchObject({ dealers:[dealer] });
+    expect(options).toHaveBeenCalledWith(dealer.id,'DEALER_PORTAL');
+    await expect(service.staffOptions('RETAIL',dealer.id)).rejects.toThrow('yalnız Bayi Satış kanalında');
+  });
+  it('does not reserve stock if the selected dealer has not accepted the current agreement', async () => {
+    const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ dealer_level_id: 'level' }] })
+      .mockResolvedValueOnce({ rows: [{ accepted: false }] });
+    const service = new AdminOrderService({ transaction: (work: Function) => work({ query }) } as never);
+    const request = { ...dto, salesChannel: 'DEALER_PORTAL' } as CreateAdminOrderDto;
+
+    await expect(service.create(request,dto.warehouseId,{id:'operator',role:'ADMIN'} as never,'dealer'))
+      .rejects.toThrow('Seçilen bayi güncel Bayilik Sözleşmesini kendi panelinde onaylamalı.');
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('da.dealer_id=$1'),['dealer']);
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+  it.each([
+    { rows: [], message: 'Bayilik sözleşmesi henüz yayımlanmadı' },
+    { rows: [{ accepted: false }], message: 'güncel Bayilik Sözleşmesini' },
+  ])('blocks a new dealer order before touching stock when the agreement is unavailable or unaccepted', async ({ rows, message }) => {
+    const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ dealer_level_id: 'level' }] }).mockResolvedValueOnce({ rows });
+    const service = new AdminOrderService({ transaction: (work: Function) => work({ query }) } as never);
+
+    await expect(service.create(dto as CreateAdminOrderDto, dto.warehouseId, { id: 'dealer-user', role: 'DEALER' } as never, 'dealer')).rejects.toThrow(message);
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('a.document_id=l.id'), ['dealer-user']);
+    expect(query).toHaveBeenCalledTimes(4);
+  });
+  it('recovers a committed dealer order before checking the agreement again', async () => {
+    const hash = require('node:crypto').createHash('sha256').update(JSON.stringify(dto)).digest('hex');
+    const order = { id: 'existing', order_number: '20261214-000001', status: 'PENDING_PAYMENT' };
+    const query = jest.fn().mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ request_hash: hash, resource_id: order.id }] }).mockResolvedValueOnce({ rows: [order] });
+    const service = new AdminOrderService({ transaction: (work: Function) => work({ query }) } as never);
+
+    await expect(service.create(dto as CreateAdminOrderDto, dto.warehouseId, { id: 'dealer-user', role: 'DEALER' } as never, 'dealer')).resolves.toEqual({ ...order, replayed: true });
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+  it('stops new dealer orders with an inactive or missing price level before reserving stock', async () => {
+    const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ dealer_level_id: null }] })
+      .mockResolvedValueOnce({ rows: [{ accepted: true }] });
+    const service = new AdminOrderService({ transaction: (work: Function) => work({ query }) } as never);
+
+    await expect(service.create(dto as CreateAdminOrderDto, dto.warehouseId, { id: 'dealer-user', role: 'DEALER' } as never, 'dealer')).rejects.toThrow('Aktif Bir Bayi Seviyesi');
+    expect(query.mock.calls[2][0]).toContain('l.id=d.dealer_level_id AND l.is_active');
+    expect(query).toHaveBeenCalledTimes(4);
   });
   it.each(['TRANSFER','COD_CARD','COD_CASH','HAND_CASH'])('accepts %s and a manager price override',async paymentMethod=>{
     expect(await validate(plainToInstance(CreateAdminOrderDto,{...dto,paymentMethod,priceChangeReason:'Approved discount',items:[{...dto.items[0],unitAmount:500.25}]}))).toHaveLength(0);

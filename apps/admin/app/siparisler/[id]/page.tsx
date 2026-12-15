@@ -22,7 +22,6 @@ const preparationAction = (order:Detail) => nextPreparationAction({
   package_barcode:order.fulfillment?.package_barcode,
   payment_method:order.payments[0]?.provider ?? null, payment_status:order.payments[0]?.status ?? null,
 });
-const editableAdminChannels = ["ADMIN_ORDER", "RETAIL", "WHOLESALE", "PUBLIC_WEB", "INSTAGRAM", "MARKETPLACE"];
 
 type Detail = {
   id: string;
@@ -36,6 +35,7 @@ type Detail = {
   fulfillment_hold?: boolean;
   can_cancel?: boolean;
   price_editable?: boolean;
+  delivery_editable?: boolean;
   archived_at?: string | null;
   discount_amount?: string;
   archive_reason?: string | null;
@@ -56,6 +56,8 @@ type Detail = {
     product_name: string;
     sku: string;
     quantity: number;
+    net_quantity?: number;
+    packed_quantity?: number | null;
     unit_amount: string;
     currency: string;
   }[];
@@ -408,7 +410,7 @@ export default function OrderDetail() {
     }
     const orderNumber = escapeLabelHtml(data?.order_number ?? "");
     const recipient = escapeLabelHtml(data?.address?.recipient_name ?? data?.contact_name ?? "Alıcı bilgisi yok");
-    const items = data?.items ?? [];
+    const items = (data?.items ?? []).map(item => ({ ...item, quantity: item.packed_quantity ?? item.quantity })).filter(item => item.quantity > 0);
     const printedItems = arasPiece ? items.slice(0,4) : items;
     const hiddenItems = items.length - printedItems.length;
     const products = printedItems.length
@@ -594,8 +596,8 @@ export default function OrderDetail() {
                 <li className={data.fulfillment?.picking_status === 'COMPLETED' ? styles.flowDone : styles.flowCard}>
                   <span className={styles.flowNumber}>1</span>
                   <strong>Hazırla</strong>
-                  <p>{data.fulfillment ? (data.fulfillment.picking_status === "COMPLETED" ? "Ürünler hazırlandı." : "Hazırlama devam ediyor.") : "Siparişi depo hazırlamasına gönderin."}</p>
-                  {canPrepare && preparationAction(data) === 'prepare' && <button type="button" disabled={flowBusy} onClick={() => void startPreparation()}>{operationBusy ? "Hazırlanıyor…" : "Hazırla"}</button>}
+                  <p>{data.fulfillment?.picking_status === 'COMPLETED' ? 'Ürünler hazırlandı.' : data.fulfillment?.picking_status === 'CANCELLED' ? 'Önceki hazırlık kapatıldı.' : data.fulfillment ? 'Hazırlama devam ediyor.' : 'Siparişi depo hazırlamasına gönderin.'}</p>
+                  {canPrepare && preparationAction(data) === 'prepare' && <button type="button" disabled={flowBusy} onClick={() => void startPreparation()}>{operationBusy ? 'Hazırlanıyor…' : data.fulfillment?.picking_status === 'CANCELLED' ? 'Kalan Ürünleri Hazırla' : 'Hazırla'}</button>}
                 </li>
                 <li id="barkod" className={data.fulfillment?.packed_at ? styles.flowDone : styles.flowCard}>
                   <span className={styles.flowNumber}>2</span>
@@ -630,7 +632,7 @@ export default function OrderDetail() {
                 <div><small>Ödeme yöntemi</small><strong>{data.payments.map((payment) => paymentMethod[payment.provider] ?? payment.provider).join(", ") || "Belirtilmedi"}</strong></div>
               </div>
               <div className={styles.cardActions}>
-                {!data.archived_at && canEdit && editableAdminChannels.includes(data.sales_channel) && !["CANCELLED", "REFUNDED", "CARRIER_RETURN"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/duzenle`}>Siparişi düzenle</Link>}
+                {canEdit && data.delivery_editable && <Link className={styles.financeLink} href={`/siparisler/${id}/duzenle`}>{data.sales_channel === "DEALER_PORTAL" ? "Teslimat bilgilerini düzelt" : "Siparişi düzenle"}</Link>}
                 {canEdit && data.can_cancel && <button type="button" disabled={flowBusy || cancelling} onClick={() => void cancelOrder()}>{cancelling ? "İptal ediliyor…" : "Siparişi iptal et"}</button>}
                 {canEdit && data.price_editable && ["PENDING_PAYMENT", "PROCESSING"].includes(displayStatus) && <Link className={styles.financeLink} href={`/siparisler/${id}/fiyatlar`}>Sipariş fiyatlarını değiştir</Link>}
               </div>
@@ -640,7 +642,7 @@ export default function OrderDetail() {
               blocked={flowBusy||cancelling} onRefresh={()=>void refreshDetails()}
               onSaved={note=>setData(current=>current?.id===data.id?{...current,admin_note:note}:current)}/>
             <section className={styles.detailCard}>
-              {data.dealer_id && <div className={styles.cardActions}><strong>Siparişi Veren Bayi: {data.dealer_name || 'Bayi'}</strong><DealerLevelBadge name={data.dealer_level_name}/>{canViewDealer && <Link className={styles.secondaryAction} href={`/bayiler/${data.dealer_id}`}>Bayi Kartını Aç</Link>}</div>}
+              {data.dealer_id && <div className={styles.cardActions}><strong>Siparişin bayisi: {data.dealer_name || 'Bayi'}</strong><span>Sipariş seviyesi</span>{data.dealer_level_name ? <DealerLevelBadge name={data.dealer_level_name}/> : <small>Kaydedilmemiş</small>}{canViewDealer && <Link className={styles.secondaryAction} href={`/bayiler/${data.dealer_id}`}>Bayi Kartını Aç</Link>}</div>}
               <div id="musteri" className={styles.cardHeader}><h2>Müşteri Ve Teslimat</h2><span>Müşteri Kartı</span></div>
               {canViewCustomer && data.customer_id && <div className={styles.cardActions}><Link className={styles.secondaryAction} href={`/musteriler?customer=${encodeURIComponent(data.customer_id)}`}>Müşteri Kartı Ve Geçmiş Siparişleri Aç</Link></div>}
               <div className={styles.tableWrap}><table className="order-delivery-table"><thead><tr><th>Müşteri</th><th>E-Posta</th><th>Alıcı</th><th>Telefon</th><th>Teslimat Adresi</th></tr></thead><tbody><tr>
@@ -668,7 +670,7 @@ export default function OrderDetail() {
                     <tr key={item.id}>
                       <td>{item.product_name}</td>
                       <td>{item.sku}</td>
-                      <td>{item.quantity}</td>
+                      <td>{item.quantity}{item.net_quantity !== undefined && item.net_quantity < item.quantity && <small> · İade sonrası {item.net_quantity}</small>}</td>
                       <td className={styles.moneyCell}>{money(item.unit_amount, item.currency)}</td>
                     </tr>
                   ))}

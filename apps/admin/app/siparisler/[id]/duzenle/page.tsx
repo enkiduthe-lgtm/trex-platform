@@ -15,6 +15,7 @@ type Detail = {
   archived_at?: string | null;
   fulfillment_hold?: boolean;
   discount_amount?: string;
+  delivery_editable: boolean;
   order_number: string;
   currency: string;
   cod_service_fee?: string;
@@ -72,7 +73,7 @@ export default function EditOrder() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!authorized || !mayEdit() || lock.current || savedRef.current || !data || data.archived_at || ['CANCELLED','REFUNDED'].includes(data.status??'') || context.current.id!==id || context.current.role!==role || !context.current.authorized) return;
+    if (!authorized || !mayEdit() || lock.current || savedRef.current || !data?.delivery_editable || context.current.id!==id || context.current.role!==role || !context.current.authorized) return;
     let body;
     try{
       const latest=draft.current,delivery=reviewEditDelivery(latest.form);
@@ -93,14 +94,14 @@ export default function EditOrder() {
 
   const canChangePrices = ['SUPER_ADMIN','ADMIN'].includes(role);
   const serviceFee = Number(data?.cod_service_fee ?? 0);
-  const canChangePayment = Boolean(data?.financial_editable)&&!data?.fulfillment_hold&&Number(data?.discount_amount??0)===0;
+  const canChangePayment = Boolean(data?.delivery_editable&&data.financial_editable)&&!data?.fulfillment_hold&&Number(data?.discount_amount??0)===0;
   const wasCod = data?.payments[0]?.provider.startsWith('cash_on_delivery');
   const nextFee = canChangePayment ? (form.paymentMethod.startsWith('COD_') ? (wasCod ? serviceFee : 75) : 0) : serviceFee;
   const total = items.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unitAmount), nextFee - Number(data?.discount_amount ?? 0));
   const previewValid=items.length>0&&items.every(item=>/^\d+$/.test(item.quantity)&&Number(item.quantity)>=1&&Number(item.quantity)<=100000&&validOrderAmount(item.unitAmount));
   return <main><AdminNav /><section className={styles.page}>{accessLoading ? <p role="status">İşlem Yetkileri Kontrol Ediliyor…</p> : (accessError || !permissions.edit) && <p role="alert">{accessError || 'Sipariş Düzenleme Yetkiniz Yok.'}</p>}
     <Link href={`/siparisler/${id}`}>← Sipariş detayı</Link><h1>Siparişi düzenle {data?.order_number}</h1>
-    <p className={styles.notice}>Yönetici ve Müdür; uygun durumdaki siparişlerde müşteri, teslimat, adet, ödeme yöntemi ve birim fiyatı düzenleyebilir. Tahsilat, onaylı iade, fatura veya paketleme başladıysa fiyat ve adet bilgileri korunur.</p>
+    <p className={styles.notice}>Yönetici ve Müdür kargo kaydı açılmadan önce alıcı ve teslimat bilgilerini düzeltebilir. Bayi siparişlerinde ürün, fiyat, adet ve ödeme bilgileri korunur.</p>
     {accessChecking&&!accessLoading&&<p role="status">Güncel işlem yetkileri kontrol ediliyor…</p>}
     {accessError&&<button type="button" onClick={()=>void refreshAccess()}>Yetkileri Yeniden Kontrol Et</button>}
     {saved&&authorized&&<section className={styles.notice} role="status">Sipariş kaydedildi. <Link href={`/siparisler/${id}`}>Kaydedilen Siparişi Aç</Link></section>}
@@ -108,9 +109,9 @@ export default function EditOrder() {
     {authorized&&stale&&<section className={styles.warningNotice} role="alert"><p>Sipariş siz bu ekranı açtıktan sonra değişti veya düzenleme koşulları güncellendi. Bu ekrandaki bilgiler kaydedilmedi; güncel siparişi yükleyip yeniden kontrol edin.</p><button type="button" disabled={busy||accessChecking} onClick={()=>setRevision(value=>value+1)}>Güncel Siparişi Yükle</button></section>}
     {authorized&&!data&&message&&<button type="button" disabled={busy||accessChecking} onClick={()=>setRevision(value=>value+1)}>Siparişi Yeniden Yükle</button>}
     {data?.archived_at && <p className={styles.notice}>Arşivlenen siparişi düzenlemek için önce sipariş listesine geri alın.</p>}
-    {data?.fulfillment_hold && <p className={styles.notice}>Onaylı iade sürecinde ürün, ödeme ve fiyat bilgileri korunur. Müşteri ve teslimat bilgilerini düzeltebilirsiniz.</p>}
-    {data&&['CANCELLED','REFUNDED'].includes(data.status??'')&&<p className={styles.notice}>İptal veya tamamen iade edilen sipariş düzenlenemez.</p>}
-    {data && !saved && !data.archived_at && !['CANCELLED','REFUNDED'].includes(data.status??'') && <form className={styles.newOrder} onSubmit={submit}>
+    {data?.delivery_editable&&data.fulfillment_hold && <p className={styles.notice}>Onaylı iade sürecinde ürün, ödeme ve fiyat bilgileri korunur.</p>}
+    {data&&!data.delivery_editable&&!data.archived_at&&<p className={styles.notice}>Bu siparişin teslimat bilgileri düzenlemeye kapalı. Sipariş detayında kargo kaydını ve sipariş durumunu kontrol edin.</p>}
+    {data?.delivery_editable && !saved && <form className={styles.newOrder} onSubmit={submit}>
       <fieldset disabled={accessLoading || accessChecking || !permissions.edit || busy || stale}><legend>Müşteri ve teslimat</legend><div className={styles.formGrid}>
         <label>Ad soyad<input required maxLength={160} value={form.recipientName} onChange={e => setForm({ ...form, recipientName: e.target.value })} /></label>
         <label>E-posta<input required type="email" maxLength={254} value={form.contactEmail} onChange={e => setForm({ ...form, contactEmail: e.target.value })} /></label>

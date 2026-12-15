@@ -8,9 +8,12 @@ type Turnstile = {
     sitekey: string;
     action: string;
     language: string;
+    size: 'flexible';
     callback: (token: string) => void;
     'expired-callback': () => void;
-    'error-callback': () => void;
+    'timeout-callback': () => void;
+    'unsupported-callback': () => void;
+    'error-callback': (code: string) => void;
   }): string;
   remove(id: string): void;
 };
@@ -29,10 +32,10 @@ export function LoginChallenge({ siteKey, attempt, onToken }: {
     const provider = (window as Window & { turnstile?: Turnstile }).turnstile;
     if (!ready || !provider || !container.current) return;
     let active = true;
-    const fail = () => {
+    const fail = (message: string) => {
       if (!active) return;
       onToken(null);
-      setProblem('İnsan doğrulaması tamamlanamadı. Tekrar deneyin.');
+      setProblem(message);
     };
     setProblem('');
     let id: string;
@@ -41,12 +44,15 @@ export function LoginChallenge({ siteKey, attempt, onToken }: {
         sitekey: siteKey,
         action: 'panel_login',
         language: 'tr',
+        size: 'flexible',
         callback: token => { if (active) { onToken(token); setProblem(''); } },
-        'expired-callback': () => { if (active) onToken(null); },
-        'error-callback': fail,
+        'expired-callback': () => fail('Doğrulamanın süresi doldu. Aşağıdaki düğmeyle yenileyin.'),
+        'timeout-callback': () => fail('Doğrulama zaman aşımına uğradı. Aşağıdaki düğmeyle yeniden deneyin.'),
+        'unsupported-callback': () => fail('Bu tarayıcı insan doğrulamasını desteklemiyor. Bayi giriş bağlantısını güncel bir tarayıcıda açın.'),
+        'error-callback': code => fail(`İnsan doğrulaması tamamlanamadı. Aşağıdaki düğmeyle yeniden deneyin.${/^\d{6}$/.test(code) ? ` Destek kodu ${code}.` : ''}`),
       });
     } catch {
-      fail();
+      fail('İnsan doğrulaması başlatılamadı. Aşağıdaki düğmeyle yeniden deneyin.');
       return;
     }
     return () => {

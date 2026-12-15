@@ -68,8 +68,15 @@ export class HealthController {
   @Get('integrity/release-readiness') @UseGuards(JwtAuthGuard, RolesGuard) @RequireRoles(Roles.SUPER_ADMIN)
   async releaseReadiness() {
     try {
-      const [legal] = await Promise.all([
-        this.db.query<{ count: string }>("SELECT count(*)::text count FROM legal_documents WHERE is_active=true AND published_at IS NOT NULL"),
+      const [legal, dealers] = await Promise.all([
+        this.db.query<{ count: string; dealer_agreement_published: boolean }>(`SELECT count(*)::text AS count,
+          COALESCE(bool_or(code='bayilik-sozlesmesi'),false) AS dealer_agreement_published
+          FROM legal_documents WHERE is_active AND published_at IS NOT NULL`),
+        this.db.query<{ missing_level: string }>(`SELECT count(*)::text AS missing_level
+          FROM dealers d LEFT JOIN dealer_levels l ON l.id=d.dealer_level_id AND l.is_active
+          WHERE d.status='ACTIVE' AND d.archived_at IS NULL AND l.id IS NULL
+            AND EXISTS (SELECT 1 FROM dealer_user_accounts a JOIN users u ON u.id=a.user_id
+              WHERE a.dealer_id=d.id AND u.is_active AND u.role='DEALER')`),
         this.queue.waitUntilReady(),
       ]);
       const origin = process.env.CORS_ORIGIN ?? '';
@@ -79,6 +86,8 @@ export class HealthController {
         publicSiteDomain: siteUrl === 'https://www.trextea.com.tr',
         corsIncludesPublicDomain: origin.split(',').map(value => value.trim()).includes('https://www.trextea.com.tr'),
         legalDocumentCount: Number(legal.rows[0]?.count ?? 0),
+        dealerAgreementPublished: legal.rows[0]?.dealer_agreement_published === true,
+        activePortalDealersWithoutLevel: Number(dealers.rows[0]?.missing_level ?? 0),
         paymentConfigured: Boolean(process.env.PAYMENT_PROVIDER && process.env.PAYMENT_PROVIDER !== 'mock'),
         shippingConfigured: Boolean(process.env.SHIPPING_PROVIDER && process.env.SHIPPING_PROVIDER !== 'mock'),
         notificationConfigured: Boolean(process.env.NOTIFICATION_PROVIDER && process.env.NOTIFICATION_PROVIDER !== 'mock'),
@@ -90,6 +99,8 @@ export class HealthController {
         !checks.publicSiteDomain && 'Ana site adresi trextea.com.tr değil',
         !checks.corsIncludesPublicDomain && 'Ana site için CORS tanımı eksik',
         checks.legalDocumentCount === 0 && 'Yayınlanmış yasal doküman yok',
+        !checks.dealerAgreementPublished && 'Bayi siparişleri için bayilik sözleşmesi yayımlanmalı',
+        checks.activePortalDealersWithoutLevel > 0 && `${checks.activePortalDealersWithoutLevel} aktif portal bayisinin fiyat seviyesi eksik veya pasif`,
         !checks.paymentConfigured && 'Canlı ödeme sağlayıcısı yapılandırılmamış',
         !checks.shippingConfigured && 'Canlı kargo sağlayıcısı yapılandırılmamış',
         !checks.notificationConfigured && 'Canlı e-posta sağlayıcısı yapılandırılmamış',

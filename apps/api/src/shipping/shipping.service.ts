@@ -8,6 +8,8 @@ import { UpdateShipmentStatusDto } from './dto/update-shipment-status.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CommissionsService } from '../commissions/commissions.service';
 import { reportOrderStatus, hasOpenFulfillmentReturn } from '../orders/report-order-status';
+import { cents, formatCents } from '../orders/order-pricing';
+import type { PoolClient } from 'pg';
 interface Address { recipient_name: string; phone: string; city: string; district: string; address_line: string; postal_code: string | null; }
 // Prefer the barcode sent to Aras. An old shipment without a recorded barcode is unambiguous only when one packed label exists.
 const shipmentBarcode = `(
@@ -25,6 +27,25 @@ export class ShippingService {
     if (process.env.SHIPPING_PROVIDER === 'aras') return { name: 'aras', client: this.aras };
     assertMockIntegrationAllowed('SHIPPING_PROVIDER');
     return { name: 'mock', client: this.mock };
+  }
+  private async remainingCodAmount(client: PoolClient, orderId: string, order: { payment_provider: string; total_amount: string; currency: string }) {
+    const { rows: [payment] } = await client.query<{ status: string; verified_at: Date | null; collected: string }>(`
+      SELECT p.status,p.verified_at,(SELECT COALESCE(SUM(t.amount),0)::text
+        FROM finance_transactions t JOIN finance_accounts fa ON fa.id=t.account_id
+        WHERE t.order_id=o.id AND t.kind='COLLECTION' AND t.payment_status='PAID'
+          AND t.approved_at IS NOT NULL AND fa.currency=o.currency) AS collected
+      FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id
+      WHERE o.id=$1 AND p.provider=$2 AND p.amount=o.total_amount AND p.currency=o.currency
+      ORDER BY p.created_at DESC,p.id DESC LIMIT 1 FOR UPDATE OF p`, [orderId, order.payment_provider]);
+    if (!payment || (payment.status !== 'PENDING' && payment.status !== 'SUCCEEDED' && !(payment.status === 'REFUNDED' && payment.verified_at))) {
+      throw new ConflictException('Kapıda tahsilat bakiyesi doğrulanamadı. Aras kaydı açılmadan önce ödeme ve iade kayıtlarını kontrol edin.');
+    }
+    if (payment.status !== 'PENDING') return 0n;
+    const remaining = cents(order.total_amount) - cents(payment.collected);
+    if (remaining < 0n || order.currency.trim() !== 'TRY') {
+      throw new ConflictException('Kapıda tahsilat tutarı veya para birimi doğrulanamadı.');
+    }
+    return remaining;
   }
   async status() { const provider = process.env.SHIPPING_PROVIDER === 'aras' ? 'aras' : 'mock'; const fields = ['ARAS_CUSTOMER_CODE','ARAS_SET_ORDER_USERNAME','ARAS_SET_ORDER_PASSWORD','ARAS_SET_ORDER_ENDPOINT']; return { provider, ready: provider === 'aras' && fields.every(field=>Boolean(process.env[field])), missing: provider === 'aras' ? fields.filter(field=>!process.env[field]) : [], tracking:{ configured:Boolean(process.env.ARAS_QUERY_USERNAME&&process.env.ARAS_QUERY_PASSWORD&&process.env.ARAS_CUSTOMER_CODE),enabled:process.env.ARAS_TRACKING_ENABLED==='true',intervalMinutes:5} }; }
   async list() { return (await this.db.query(`SELECT s.id,s.order_id,s.provider,s.tracking_number,s.status,s.label_url,s.label_format,s.failure_reason,s.tracking_checked_at,s.tracking_error,s.tracking_status_code,s.tracking_direction_code,s.created_at,s.updated_at,s.dispatched_at,s.delivered_at,o.order_number,o.status AS order_status,o.total_amount,o.currency,oa.recipient_name,oa.city,oa.district,pk.package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN order_addresses oa ON oa.order_id=o.id LEFT JOIN picking_sessions ps ON ps.order_id=o.id LEFT JOIN packing_sessions pk ON pk.picking_session_id=ps.id WHERE o.archived_at IS NULL ORDER BY s.created_at DESC,s.id`)).rows; }
@@ -148,9 +169,12 @@ export class ShippingService {
       const packed = await client.query<{ package_barcode: string | null }>(`SELECT pk.package_barcode FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=$1 AND pk.packed_at IS NOT NULL ORDER BY pk.packed_at DESC LIMIT 1`, [orderId]);
       if (!packed.rows[0]?.package_barcode) throw new ConflictException('Kargo kaydı için paketleme tamamlanmalı ve paket barkodu oluşturulmuş olmalı');
       const configured = this.provider();
+      const orderData = order.rows[0];
+      const isCod = ['cash_on_delivery_cash', 'cash_on_delivery_card'].includes(orderData.payment_provider);
+      const codAmount = isCod ? await this.remainingCodAmount(client, orderId, orderData) : null;
       let created: ShippingProviderResult;
       try {
-        created = await configured.client.createShipment({ paymentProvider:order.rows[0].payment_provider, totalAmount:order.rows[0].total_amount, currency:order.rows[0].currency, orderId, orderNumber:order.rows[0].order_number, recipientName: address.rows[0].recipient_name, phone: address.rows[0].phone, city: address.rows[0].city, district: address.rows[0].district, addressLine: address.rows[0].address_line, postalCode:address.rows[0].postal_code, packageBarcode: packed.rows[0].package_barcode });
+        created = await configured.client.createShipment({ paymentProvider:codAmount === 0n ? undefined : orderData.payment_provider, totalAmount:codAmount === null ? orderData.total_amount : formatCents(codAmount), currency:orderData.currency, orderId, orderNumber:orderData.order_number, recipientName: address.rows[0].recipient_name, phone: address.rows[0].phone, city: address.rows[0].city, district: address.rows[0].district, addressLine: address.rows[0].address_line, postalCode:address.rows[0].postal_code, packageBarcode: packed.rows[0].package_barcode });
       } catch (error) {
         const message=error instanceof Error ? error.message : 'Bilinmeyen kargo sağlayıcı hatası';
         const uncertain=error instanceof ArasSubmissionUncertainException&&configured.name==='aras';
@@ -163,7 +187,7 @@ export class ShippingService {
       const shipment = await client.query<{ id: string }>(`INSERT INTO shipments (order_id,provider,tracking_number,status,provider_reference,label_url,label_format,provider_payload) VALUES ($1,$2,$3,'CREATED',$4,$5,$6,$7) ON CONFLICT (order_id) DO UPDATE SET provider=EXCLUDED.provider,tracking_number=EXCLUDED.tracking_number,status='CREATED',provider_reference=EXCLUDED.provider_reference,label_url=EXCLUDED.label_url,label_format=EXCLUDED.label_format,provider_payload=EXCLUDED.provider_payload,failure_reason=NULL,updated_at=now() WHERE shipments.status IN ('CREATED','FAILED') RETURNING id`, [orderId, configured.name, created.trackingNumber, created.reference,created.labelUrl??null,created.labelFormat??null,created.payload?JSON.stringify(created.payload):null]);
       if (!shipment.rows[0]) throw new ConflictException('Gönderi Durumu Değişti. Ekranı Yenileyin.');
       await client.query("INSERT INTO shipment_events (shipment_id,status,provider_event_id,description) VALUES ($1,'CREATED',$2,$3) ON CONFLICT DO NOTHING", [shipment.rows[0].id, created.reference,configured.name==='aras'?'Aras Kargo gönderi kaydı oluşturuldu':'Deneme kargo gönderi kaydı oluşturuldu']);
-      await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)',[userId??null,'shipment.created','shipment',shipment.rows[0].id,JSON.stringify({provider:configured.name,orderId,trackingNumber:created.trackingNumber})]);
+      await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)',[userId??null,'shipment.created','shipment',shipment.rows[0].id,JSON.stringify({provider:configured.name,orderId,trackingNumber:created.trackingNumber,cashOnDeliveryAmount:codAmount===null?undefined:formatCents(codAmount)})]);
       return {value:{shipmentId: shipment.rows[0].id, trackingNumber: created.trackingNumber, labelUrl:created.labelUrl, replayed:false}};
     });
     if ('error' in result) throw result.error;

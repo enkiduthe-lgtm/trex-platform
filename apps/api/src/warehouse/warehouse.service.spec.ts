@@ -19,7 +19,7 @@ describe('WarehouseService', () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
   it('creates pick items from a paid order', async () => {
-    const client={query:jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{checkout_id:'checkout'}]}).mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rowCount:1}).mockResolvedValueOnce({rows:[{id:'pick'}]}).mockResolvedValueOnce({rows:[{id:'item',quantity:2}]}).mockResolvedValue({rows:[]})};
+    const client={query:jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{checkout_id:'checkout'}]}).mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rowCount:1}).mockResolvedValueOnce({rows:[{id:'item',quantity:2}]}).mockResolvedValueOnce({rows:[{id:'pick'}]}).mockResolvedValue({rows:[]})};
     const db={transaction:jest.fn((work) => work(client))};
     const result=await new WarehouseService(db as never).createPick('order','warehouse','user');
     expect(result).toEqual({id:'pick',replayed:false});
@@ -30,6 +30,20 @@ describe('WarehouseService', () => {
     const client={query:jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{checkout_id:'checkout'}]}).mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rowCount:0,rows:[]})};
     const db={transaction:jest.fn((work) => work(client))};
     await expect(new WarehouseService(db as never).createPick('order','wrong-warehouse','user')).rejects.toBeInstanceOf(ConflictException);
+  });
+  it.each(['manual', 'queue'])('reopens a cancelled pick through the %s flow without duplicating the order pick', async flow => {
+    const query = jest.fn()
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ checkout_id: 'checkout' }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'original-pick', status: 'CANCELLED' }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ warehouse_id: 'warehouse' }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'item', quantity: '3' }] })
+      .mockResolvedValue({ rowCount: 1, rows: [] });
+    const service = new WarehouseService({ transaction: async (work: Function) => work({ query }) } as never);
+
+    await expect(flow === 'manual' ? service.createPick('order', 'warehouse', 'user') : service.startQueuedPick('order', 'user'))
+      .resolves.toEqual({ id: 'original-pick', replayed: false });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO picking_items'), ['original-pick', 'item', '3']);
+    expect(query.mock.calls.some(([sql])=>sql.includes('INSERT INTO picking_sessions'))).toBe(false);
   });
 
   it('does not allow a picker to exceed the ordered quantity', async () => {

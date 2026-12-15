@@ -35,7 +35,7 @@ type Order = {
   customer_email: string | null;
   customer_name: string | null;
   item_count: string;
-  products?: { product_name: string; sku: string; quantity: number }[];
+  products?: { product_name: string; sku: string; quantity: number; net_quantity?: number }[];
   payment_method?: string | null;
   payment_status?: string | null;
   sales_channel?: string;
@@ -615,7 +615,7 @@ function OrdersContent() {
                     <small>Toplam {Number(order.item_count)} Adet</small>
                     {!!order.products?.length && <ul className={styles.productSummary} aria-label="Sipariş Ürünleri">
                       {order.products.map((product,index) => <li key={product.sku + ':' + index}>
-                        <span>{product.product_name}</span><strong>{product.quantity} Adet</strong>
+                        <span>{product.product_name}</span><strong>{product.quantity} Adet{product.net_quantity !== undefined && product.net_quantity < product.quantity && <small>İade sonrası {product.net_quantity} adet</small>}</strong>
                       </li>)}
                     </ul>}
                   </td>

@@ -74,7 +74,14 @@ export class DealersService {
   }
   private dealerOrderSource() {
     const uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-    return `WITH dealer_orders AS(SELECT DISTINCT ON(entity_id) entity_id,CASE WHEN metadata->>'dealerId' ~* '${uuid}' THEN (metadata->>'dealerId')::uuid END dealer_id,CASE WHEN metadata->>'dealerLevelId' ~* '${uuid}' THEN (metadata->>'dealerLevelId')::uuid END level_id FROM audit_logs WHERE entity_type='order' AND action='order.dealer.created' ORDER BY entity_id,created_at,id)`;
+    return `WITH dealer_orders AS(
+      SELECT DISTINCT ON(entity_id) entity_id,
+        CASE WHEN metadata->>'dealerId' ~* '${uuid}' THEN (metadata->>'dealerId')::uuid END dealer_id,
+        CASE WHEN metadata->>'dealerLevelId' ~* '${uuid}' THEN (metadata->>'dealerLevelId')::uuid END level_id,
+        NULLIF(trim(metadata->>'dealerLevelName'),'') AS level_name
+      FROM audit_logs WHERE entity_type='order' AND action='order.dealer.created'
+      ORDER BY entity_id,created_at,id
+    )`;
   }
   async salesReport(days=30) {
     const period=reportPeriod(days),args=[period.dateFrom,period.dateTo],where="o.archived_at IS NULL AND o.created_at>=($1::date::timestamp AT TIME ZONE 'Europe/Istanbul') AND o.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Europe/Istanbul')";
@@ -89,7 +96,7 @@ export class DealersService {
     if(dealerId&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(dealerId))throw new BadRequestException('Geçerli Bir Bayi Seçin.');
     if(status&&!orderQueueStages.includes(status))throw new BadRequestException('Geçerli Bir Sipariş Durumu Seçin.');
     const search=product?.trim().replace(/[\\%_]/g,'\\$&')||null;
-    return (await this.db.query(`${this.dealerOrderSource()} SELECT d.id AS dealer_id,d.code AS dealer_code,d.company_name,a.level_id AS dealer_level_id,l.name AS dealer_level_name,o.id AS order_id,o.order_number,o.created_at,report.status,o.total_amount,o.currency,
+    return (await this.db.query(`${this.dealerOrderSource()} SELECT d.id AS dealer_id,d.code AS dealer_code,d.company_name,a.level_id AS dealer_level_id,COALESCE(a.level_name,l.name) AS dealer_level_name,o.id AS order_id,o.order_number,o.created_at,report.status,o.total_amount,o.currency,
       oi.id AS item_id,oi.product_name,oi.sku,oi.quantity,oi.unit_amount,(oi.quantity*oi.unit_amount)::text AS line_total,
       units.net_quantity::int,(units.net_quantity*oi.unit_amount)::text AS net_line_total,COALESCE(payment.status::text,'') AS payment_status
       FROM dealer_orders a JOIN orders o ON o.id::text=a.entity_id JOIN dealers d ON d.id=a.dealer_id JOIN order_items oi ON oi.order_id=o.id LEFT JOIN dealer_levels l ON l.id=a.level_id
@@ -110,6 +117,17 @@ export class DealersService {
   async setLevel(dealerId:string,levelId:string|null|undefined,actor:RequestUser) { if(levelId) { const level=await this.db.query('SELECT 1 FROM dealer_levels WHERE id=$1 AND is_active=true',[levelId]); if(!level.rowCount) throw new NotFoundException('Aktif bayi seviyesi bulunamadı'); } const result=await this.db.query<{id:string}>('UPDATE dealers SET dealer_level_id=$1,price_group_id=NULL,updated_at=now() WHERE id=$2 RETURNING id',[levelId??null,dealerId]); if(!result.rowCount) throw new NotFoundException('Bayi bulunamadı'); await this.audit(actor,'dealer.level_changed',dealerId); return result.rows[0]; }
   async updateStatus(dealerId: string, status: DealerStatus, actor: RequestUser) {
     const changed = await this.db.transaction(async client => {
+      if (status === DealerStatus.ACTIVE) {
+        const { rows: [dealer] } = await client.query<{ status: DealerStatus; has_active_level: boolean }>(`
+          SELECT d.status, EXISTS (
+            SELECT 1 FROM dealer_levels l WHERE l.id=d.dealer_level_id AND l.is_active
+          ) AS has_active_level
+          FROM dealers d WHERE d.id=$1 AND d.archived_at IS NULL FOR UPDATE OF d`, [dealerId]);
+        if (!dealer) throw new NotFoundException('Bayi bulunamadı');
+        if (dealer.status !== DealerStatus.ACTIVE && dealer.status !== DealerStatus.SUSPENDED && !dealer.has_active_level) {
+          throw new ConflictException('Başvuruyu onaylamadan önce aktif bir bayi seviyesi seçip kaydedin.');
+        }
+      }
       const updated = await client.query<{ id: string; status: string }>('UPDATE dealers SET status=$1,updated_at=now() WHERE id=$2 AND archived_at IS NULL RETURNING id,status', [status, dealerId]);
       if (!updated.rowCount) throw new NotFoundException('Bayi bulunamadı');
       await client.query("UPDATE users SET is_active=$2,updated_at=now() WHERE role='DEALER' AND id IN (SELECT user_id FROM dealer_user_accounts WHERE dealer_id=$1)", [dealerId, status === 'ACTIVE']);

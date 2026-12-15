@@ -71,3 +71,11 @@ test('an approved return pauses new fulfillment but preserves carrier visibility
   }
   assert.equal(orderQueueStatus({status:'SHIPPED',shipment_status:'DELIVERED',fulfillment_hold:true}),'DELIVERED');
 });
+
+test('an unpacked cancelled pick can restart only once the partial return hold is lifted',()=>{
+  const order = {status:'PAID',preparation_status:'CANCELLED'};
+  assert.equal(nextPreparationAction(order),'prepare');
+  assert.equal(nextPreparationAction({...order,fulfillment_hold:true}),null);
+  assert.equal(nextPreparationAction({...order,sales_status:'REFUNDED'}),null);
+  assert.equal(nextPreparationAction({...order,status:'CANCELLED'}),null);
+});

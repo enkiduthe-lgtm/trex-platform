@@ -8,7 +8,7 @@ import { ArchiveOrderDto } from './dto/archive-order.dto';
 import { OrdersService } from './orders.service';
 import { RequestUser } from '../auth/auth.types';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
-import { CreateAdminOrderDto } from './dto/create-admin-order.dto';
+import { CreateStaffOrderDto } from './dto/create-admin-order.dto';
 import { AdminOrderService } from './admin-order.service';
 import { UpdateAdminOrderPricesDto } from './dto/update-admin-order-prices.dto';
 import { UpdateAdminOrderDto } from './dto/update-admin-order.dto';
@@ -49,10 +49,10 @@ export class OrdersController {
   @Get('special-report') @RequireRoles(Roles.SUPER_ADMIN)
   async specialReport(@Req() req:UserRequest,@Query('dateFrom') dateFrom?:string,@Query('dateTo') dateTo?:string,@Query('currency') currency?:string) { if(!(await new StaffChannelService(this.db).access(req.user)).canSeeAll)throw new ForbiddenException('Bu Rapor Özel Prim Bilgileri İçerir. Kendi Hakedişlerinizi Prim Panelinizden Görebilirsiniz.');return this.orders.specialReport(dateFrom,dateTo,currency??'TRY'); }
   @Get('creation-options') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
-  options(@Query('channel') channel?: string) { return this.adminOrders.options(undefined, channel); }
+  options(@Query('channel') channel?: string, @Query('dealerId',new ParseUUIDPipe({optional:true})) dealerId?: string) { return this.adminOrders.staffOptions(channel,dealerId); }
   @Get('notes') listNotes() { return this.orders.listNotes(); }
   @Post() @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN)
-  create(@Body() dto: CreateAdminOrderDto, @Headers('idempotency-key') key: string, @Req() req: UserRequest) { return this.adminOrders.create(dto,key,req.user); }
+  create(@Body() dto: CreateStaffOrderDto, @Headers('idempotency-key') key: string, @Req() req: UserRequest) { return this.adminOrders.create(dto,key,req.user,dto.dealerId); }
   @Get(':id') detail(@Param('id',new ParseUUIDPipe()) id:string) { return this.orders.detail(id); }
   @Get(':id/invoice') @RequireRoles(Roles.SUPER_ADMIN) invoice(@Param('id',new ParseUUIDPipe()) id:string) { return this.orders.invoice(id); }
   @Get(':id/invoice/pdf') @Header('Cache-Control', 'no-store') @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN) invoicePdf(@Param('id',new ParseUUIDPipe()) id:string) { return this.orders.invoicePdf(id); }

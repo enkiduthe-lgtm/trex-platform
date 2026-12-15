@@ -101,17 +101,17 @@ describe('DealerPortalController', () => {
   });
 
   it('creates a dealer order without requiring bank details and preserves dealer pricing scope', async () => {
-    const query = jest.fn().mockResolvedValue({ rowCount: 1, rows: [{ dealer_id: 'dealer', agreement_ok:true }] });
+    const query = jest.fn().mockResolvedValue({ rowCount: 1, rows: [{ dealer_id: 'dealer' }] });
     const create = jest.fn().mockResolvedValue({ id: 'order' });
     const controller = new DealerPortalController({ query } as never, {} as never, { create } as never);
     await expect(controller.createOrder({ salesChannel: 'RETAIL', customerId: 'other' } as never, 'key', request)).resolves.toEqual({ id: 'order' });
     expect(query.mock.calls[0][0]).not.toContain('dealer_bank_accounts');
-    expect(query.mock.calls[0][0]).toContain("a.document_id=l.id");
+    expect(query.mock.calls[0][0]).toContain("d.status='ACTIVE'");
     expect(query.mock.calls[0][1]).toEqual(['dealer-user']);
     expect(create).toHaveBeenCalledWith({ salesChannel: 'DEALER_PORTAL', customerId: undefined, priceChangeReason: 'Bayi portalı fiyatı' }, 'key', (request as any).user, 'dealer');
   });
 
-  it('does not create an order when the active account or accepted agreement is missing', async () => {
+  it('does not create an order or accept an agreement when the active account is missing', async () => {
     const query = jest.fn().mockResolvedValue({ rowCount: 0, rows: [] });
     const create = jest.fn();
     const controller = new DealerPortalController({ query } as never, {} as never, { create } as never);
@@ -120,20 +120,14 @@ describe('DealerPortalController', () => {
     await expect(controller.acceptAgreement(request,{documentId:'agreement',accepted:true})).rejects.toThrow('aktif bayi hesabı');
   });
 
-  it('blocks order creation when the current agreement has not been accepted',async()=>{
-    const query=jest.fn().mockResolvedValue({rowCount:1,rows:[{dealer_id:'dealer',agreement_ok:false}]});
-    const create=jest.fn();
-    const controller=new DealerPortalController({query} as never,{} as never,{create} as never);
-    await expect(controller.createOrder({} as never,'key',request)).rejects.toThrow('güncel Bayilik Sözleşmesini');
-    expect(create).not.toHaveBeenCalled();
-  });
-
   it('counts orders for the current dealer account and uses wallet rules for its balance', async () => {
     const query = jest.fn().mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'dealer', order_count: '2' }] })
       .mockResolvedValueOnce({ rows: [{ available: '12.34' }] });
     const controller = new DealerPortalController({ query } as never, {} as never, {} as never);
     await expect(controller.summary(request)).resolves.toEqual({ order_count: '2', available_commission: '12.34' });
     expect(query.mock.calls[0][0]).toContain('origin.dealer_id=portal.dealer_id::text');
+    expect(query.mock.calls[0][0]).toContain('acceptance.accepted_at AS agreement_accepted_at');
+    expect(query.mock.calls[0][0]).not.toContain('dua.agreement_accepted_at');
     expect(query.mock.calls[1][1]).toEqual(['dealer', 'TRY', null]);
     expect(query.mock.calls[0][0]).toContain("'order.dealer.created','order.admin.created'");
   });

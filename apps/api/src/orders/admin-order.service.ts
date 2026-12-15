@@ -9,10 +9,11 @@ import { editVersion } from './edit-version';
 import { nextOrderNumber } from './order-number';
 import { allocatePack, cents, codFee, formatCents } from './order-pricing';
 import { dealerWallet,moneyCents } from '../commissions/dealer-wallet';
-import { editableAdminChannels, financialEditStatuses, hasCommittedInvoice, hasOpenFulfillmentReturn, manualPaymentProviders, reportOrderStatus } from './report-order-status';
+import { deliveryEditChannels, editableAdminChannels, financialEditStatuses, hasCommittedInvoice, hasOpenFulfillmentReturn, hasShipmentRecord, hasShipmentWithFixedDelivery, manualCancellationStatuses, manualPaymentProviders, reportOrderStatus } from './report-order-status';
 
 const manualSalesChannels = ['RETAIL','WHOLESALE','PUBLIC_WEB','INSTAGRAM','DEALER_PORTAL','MARKETPLACE'] as const;
 type ManualSalesChannel = typeof manualSalesChannels[number];
+const dealerSelectionMessage = 'Bayi Satış kanalı için ilgili bayiyi seçin.';
 
 const effectivePrice = `SELECT amount,currency FROM product_prices
   WHERE product_id=$1 AND pack_size=1 AND starts_at<=now() AND (ends_at IS NULL OR ends_at>now())
@@ -25,11 +26,31 @@ const activeWarehouseOrder = "WHERE is_active=true ORDER BY CASE WHEN code='GENE
 @Injectable()
 export class AdminOrderService {
   constructor(private readonly db: DatabaseService) {}
+
+  async staffOptions(channel?: string, dealerId?: string) {
+    if (channel?.trim().toUpperCase() !== 'DEALER_PORTAL') {
+      if (dealerId) throw new BadRequestException('Bayi seçimi yalnız Bayi Satış kanalında kullanılabilir.');
+      return this.options(undefined, channel);
+    }
+    const { rows: dealers } = await this.db.query(`SELECT d.id,d.code,d.company_name,l.name AS level_name
+      FROM dealers d JOIN dealer_levels l ON l.id=d.dealer_level_id AND l.is_active
+      WHERE d.status='ACTIVE' AND d.archived_at IS NULL ORDER BY d.company_name,d.code,d.id`);
+    if (!dealerId) return { dealers, exchangeRate: 1, products: [], warehouses: [], customers: [] };
+    if (!dealers.some(dealer => dealer.id === dealerId.toLowerCase())) {
+      throw new BadRequestException('Aktif fiyat seviyesi olan bir bayi seçin.');
+    }
+    const options = await this.options(dealerId, 'DEALER_PORTAL');
+    return { ...options, dealers };
+  }
+
   async options(dealerId?: string, requestedChannel?: string, currency = 'TRY') {
     const salesChannel = (requestedChannel ?? 'RETAIL').trim().toUpperCase() as ManualSalesChannel;
     if (!dealerId && !manualSalesChannels.includes(salesChannel)) throw new BadRequestException('Geçersiz satış kanalı');
+    if (!dealerId && salesChannel === 'DEALER_PORTAL') throw new BadRequestException(dealerSelectionMessage);
     const dealerContext = dealerId ? await this.db.query<{ id:string; dealer_level_id:string|null; price_group_id:string|null }>(
-      "SELECT d.id,d.dealer_level_id,d.price_group_id FROM dealers d WHERE d.id=$1 AND d.status='ACTIVE' AND d.archived_at IS NULL", [dealerId]) : null;
+      `SELECT d.id,l.id AS dealer_level_id,d.price_group_id FROM dealers d
+       LEFT JOIN dealer_levels l ON l.id=d.dealer_level_id AND l.is_active
+       WHERE d.id=$1 AND d.status='ACTIVE' AND d.archived_at IS NULL`, [dealerId]) : null;
     if (dealerId && !dealerContext?.rowCount) throw new ForbiddenException('Aktif bayi hesabı bulunamadı');
     const context = dealerContext?.rows[0];
     const productQuery = dealerId
@@ -92,6 +113,11 @@ export class AdminOrderService {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key ?? '')) {
       throw new BadRequestException('Sipariş işlem anahtarı gerekli');
     }
+    const staffDealerOrder = Boolean(dealerId && actor.role !== 'DEALER');
+    if (staffDealerOrder && !['ADMIN','SUPER_ADMIN'].includes(actor.role)) throw new ForbiddenException('Bayi adına sipariş açmak için yönetim yetkisi gerekli.');
+    if (staffDealerOrder && (dto.salesChannel !== 'DEALER_PORTAL' || dto.customerId)) {
+      throw new BadRequestException('Bayi Satış kanalını seçip alıcı ve teslimat bilgilerini girin.');
+    }
     const salesChannel = dealerId ? 'DEALER_PORTAL' : dto.salesChannel;
     if(dto.paymentMethod==='COMMISSION'&&(!dealerId||actor.role!=='DEALER'))throw new ForbiddenException('Primle Ödeme Yalnız Bayinin Kendi Panelinden Yapılabilir');
     if (!salesChannel || !manualSalesChannels.includes(salesChannel)) throw new BadRequestException('Satış kanalı seçimi gerekli');
@@ -102,7 +128,9 @@ export class AdminOrderService {
     const currency = dto.currency ?? 'TRY';
     if (!['TRY','EUR','USD'].includes(currency)) throw new BadRequestException('Geçersiz para birimi');
     if (currency !== 'TRY' && !['TRANSFER','HAND_CASH','TREXTEA_SITE','PAYTR'].includes(dto.paymentMethod)) throw new BadRequestException('Kapıda ödeme yalnız TL olabilir');
-    if (!dealerId && currency !== 'TRY' && items.some(item=>item.unitAmount===undefined)) throw new BadRequestException('Dövizli siparişte her ürünün birim fiyatını elle girin');
+    if ((!dealerId || staffDealerOrder) && currency !== 'TRY' && items.some(item=>item.unitAmount===undefined && item.packAmount===undefined)) {
+      throw new BadRequestException('Dövizli siparişte her ürünün fiyatını elle girin');
+    }
     if (new Set(items.map(item => item.productId)).size !== items.length) {
       throw new BadRequestException('Aynı ürün için tek satır kullanın');
     }
@@ -121,10 +149,29 @@ export class AdminOrderService {
         const order = await client.query('SELECT id,order_number,status,total_amount,currency FROM orders WHERE id=$1', [prior.rows[0].resource_id]);
         return { ...order.rows[0], replayed: true };
       }
+      if (!dealerId && salesChannel === 'DEALER_PORTAL') throw new BadRequestException(dealerSelectionMessage);
       if(dealerId&&dto.paymentMethod==="HAND_CASH")throw new BadRequestException("Elden tahsilat yeni bayi siparişlerinde kullanılamaz.");
-      const dealer = dealerId ? await client.query<{id:string;dealer_level_id:string|null;price_group_id:string|null}>("SELECT id,dealer_level_id,price_group_id FROM dealers WHERE id=$1 AND status='ACTIVE' AND archived_at IS NULL FOR UPDATE", [dealerId]) : null;
+      const dealer = dealerId ? await client.query<{id:string;dealer_level_id:string|null;dealer_level_name:string|null;price_group_id:string|null}>(`
+        SELECT d.id,l.id AS dealer_level_id,l.name AS dealer_level_name,d.price_group_id FROM dealers d
+        LEFT JOIN dealer_levels l ON l.id=d.dealer_level_id AND l.is_active
+        WHERE d.id=$1 AND d.status='ACTIVE' AND d.archived_at IS NULL FOR UPDATE OF d`, [dealerId]) : null;
       if (dealerId && !dealer?.rowCount) throw new ForbiddenException('Aktif bayi hesabı bulunamadı');
-      if (dealerId && !dealer?.rows[0].dealer_level_id) throw new ForbiddenException('Sipariş İçin Bayi Seviyesi Atanmalı.');
+      if (dealerId) {
+        const acceptance = staffDealerOrder
+          ? `EXISTS (SELECT 1 FROM legal_acceptances a JOIN dealer_user_accounts da ON da.user_id=a.user_id
+               JOIN users u ON u.id=da.user_id AND u.is_active AND u.role='DEALER'
+               WHERE da.dealer_id=$1 AND a.document_id=l.id)`
+          : 'EXISTS (SELECT 1 FROM legal_acceptances a WHERE a.user_id=$1 AND a.document_id=l.id)';
+        const { rows: [agreement] } = await client.query<{ accepted: boolean }>(`
+          SELECT ${acceptance} AS accepted
+          FROM legal_documents l WHERE l.code='bayilik-sozlesmesi' AND l.is_active AND l.published_at IS NOT NULL
+          ORDER BY l.published_at DESC,l.id DESC LIMIT 1 FOR SHARE OF l`, [staffDealerOrder ? dealerId : actor.id]);
+        if (!agreement) throw new ConflictException('Bayilik sözleşmesi henüz yayımlanmadı. Destek bölümünden TREX ekibine ulaşabilirsiniz.');
+        if (!agreement.accepted) throw new ConflictException(staffDealerOrder
+          ? 'Seçilen bayi güncel Bayilik Sözleşmesini kendi panelinde onaylamalı.'
+          : 'Sipariş vermek için güncel Bayilik Sözleşmesini onaylayın.');
+      }
+      if (dealerId && !dealer?.rows[0].dealer_level_id) throw new ForbiddenException('Sipariş İçin Aktif Bir Bayi Seviyesi Atanmalı.');
       const exchangeRate=dealerId?await this.dealerRate(currency):1;
       const warehouse = dealerId
         ? await client.query<{id:string}>(`SELECT id FROM warehouses ${activeWarehouseOrder} LIMIT 1 FOR SHARE`)
@@ -201,7 +248,14 @@ export class AdminOrderService {
       await client.query('INSERT INTO payment_attempts(payment_id,provider_request_id) VALUES ($1,$2)', [payment.rows[0].id,reference]);
       if(isCommission){await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1",[payment.rows[0].id]);}
       await client.query('INSERT INTO order_status_history(order_id,status,actor_user_id) VALUES ($1,$3,$2)', [orderId,actor.id,orderStatus]);
-      await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)', [actor.id,dealerId ? 'order.dealer.created' : 'order.admin.created','order',orderId,JSON.stringify({ commissionModel: dealerId ? 'DEALER_MARGIN_V1' : undefined,dealerLevelId: dealer?.rows[0].dealer_level_id ?? null,dealerId: dealerId ?? null,salesChannel,currency,originalCurrency:'TRY',exchangeRate,priceCurrency:currency,paymentMethod: dto.paymentMethod, warehouseId: dto.warehouseId, total,priceChangeReason:dto.priceChangeReason?.trim(),prices:priced.map(item=>({productId:item.productId,orderItemId:item.orderItemId,originalAmount:item.originalAmount,unitAmount:item.amount})) })]);
+      await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)', [actor.id,dealerId ? 'order.dealer.created' : 'order.admin.created','order',orderId,JSON.stringify({
+        commissionModel: dealerId ? 'DEALER_MARGIN_V1' : undefined,
+        dealerLevelId: dealer?.rows[0].dealer_level_id ?? null,
+        dealerLevelName: dealer?.rows[0].dealer_level_name ?? null,
+        dealerId: dealerId ?? null,salesChannel,currency,originalCurrency:'TRY',exchangeRate,priceCurrency:currency,
+        paymentMethod:dto.paymentMethod,warehouseId:dto.warehouseId,total,priceChangeReason:dto.priceChangeReason?.trim(),
+        prices:priced.map(item=>({productId:item.productId,orderItemId:item.orderItemId,originalAmount:item.originalAmount,unitAmount:item.amount})),
+      })]);
       await client.query("INSERT INTO idempotency_records(key,request_hash,resource_type,resource_id,expires_at) VALUES ($1,$2,'admin_order',$3,now()+interval '30 days')", [identity,hash,orderId]);
       return { ...order.rows[0], replayed: false };
     });
@@ -216,12 +270,15 @@ export class AdminOrderService {
         cs.discount_amount FROM orders o JOIN checkout_sessions cs ON cs.id=o.checkout_id
         WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE OF o`,[id])).rows[0];
       if(!order) throw new NotFoundException('Sipariş bulunamadı');
-      const returnState=(await client.query<{fulfillment_hold:boolean;sales_status:string}>(`SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1`,[id])).rows[0];
+      const returnState=(await client.query<{fulfillment_hold:boolean;sales_status:string;delivery_locked:boolean;has_shipment:boolean}>(`SELECT
+          ${hasShipmentWithFixedDelivery} AS delivery_locked,${hasShipmentRecord} AS has_shipment,
+          ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1`,[id])).rows[0];
       const fulfillmentHold=returnState.fulfillment_hold;
       order.sales_status=returnState.sales_status;
       const hasInvoice=(await client.query<{locked:boolean}>(`SELECT ${hasCommittedInvoice} AS locked FROM orders o WHERE o.id=$1`,[id])).rows[0].locked;
       if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Sipariş Düzenlenemez');
-      if(!editableAdminChannels.includes(order.sales_channel)||order.status==='CANCELLED') throw new ConflictException('İptal edilmemiş yönetici siparişleri düzenlenebilir');
+      if(returnState.delivery_locked) throw new ConflictException('Kargo kaydı açılmış veya sonucu belirsiz siparişin teslimat bilgileri panelden değiştirilemez.');
+      if(!deliveryEditChannels.includes(order.sales_channel)||!manualCancellationStatuses.includes(order.status)) throw new ConflictException('Bu siparişin teslimat bilgileri düzenlemeye kapalı.');
       const contact=(await client.query<{contact_name:string|null;contact_email:string|null}>('SELECT contact_name,contact_email FROM checkout_sessions WHERE id=$1 FOR UPDATE',[order.checkout_id])).rows[0];
       const payments=(await client.query<{id:string;status:string;provider:string;provider_reference:string}>('SELECT id,status,provider,provider_reference FROM payments WHERE checkout_id=$1 FOR UPDATE',[order.checkout_id])).rows;
       if(payments.length!==1) throw new ConflictException('Ödeme kaydı doğrulanamadı');
@@ -236,13 +293,15 @@ export class AdminOrderService {
       const changes=lines.map(line=>({...line,next:dto.items.find(item=>item.itemId===line.id)!}));
       const financialChanged=changes.some(line=>line.quantity!==line.next.quantity||line.unit_amount!==line.next.unitAmount.toFixed(2));
       const priceChanged=changes.some(line=>line.unit_amount!==line.next.unitAmount.toFixed(2));
-      if(fulfillmentHold&&financialChanged) throw new ConflictException('Onaylı iade sürecinde ürün adetleri ve fiyatları değiştirilemez. Müşteri ve teslimat bilgileri düzeltilebilir.');
-      if(priceChanged&&!['SUPER_ADMIN','ADMIN'].includes(actor.role)) throw new ForbiddenException('Sipariş birim fiyatını yalnız yönetici veya Müdür değiştirebilir');
-      const financialEditable=financialEditStatuses.includes(order.status)&&payments[0].status==='PENDING'&&manualPaymentProviders.includes(payments[0].provider)&&!collected&&!packing&&!hasInvoice&&picks.every(pick=>pick.status==='OPEN');
-      if(financialChanged&&!financialEditable) throw new ConflictException('Fatura, tahsilat veya depo işlemi başlamış siparişte yalnız müşteri ve teslimat bilgileri düzeltilebilir');
       const providerByMethod={TRANSFER:'bank_transfer',HAND_CASH:'cash',TREXTEA_SITE:'trextea_site',COD_CARD:'cash_on_delivery_card',COD_CASH:'cash_on_delivery_cash'} as const;
       const requestedProvider=dto.paymentMethod?providerByMethod[dto.paymentMethod]:undefined;
       const paymentChanged=Boolean(requestedProvider&&requestedProvider!==payments[0].provider);
+      const adminFinancialChannel=editableAdminChannels.includes(order.sales_channel);
+      if(!adminFinancialChannel&&(financialChanged||paymentChanged)) throw new ConflictException('Bayi siparişlerinde yalnız müşteri ve teslimat bilgileri düzenlenebilir.');
+      if(fulfillmentHold&&financialChanged) throw new ConflictException('Onaylı iade sürecinde ürün adetleri ve fiyatları değiştirilemez. Müşteri ve teslimat bilgileri düzeltilebilir.');
+      if(priceChanged&&!['SUPER_ADMIN','ADMIN'].includes(actor.role)) throw new ForbiddenException('Sipariş birim fiyatını yalnız yönetici veya Müdür değiştirebilir');
+      const financialEditable=adminFinancialChannel&&financialEditStatuses.includes(order.status)&&payments[0].status==='PENDING'&&manualPaymentProviders.includes(payments[0].provider)&&!collected&&!packing&&!hasInvoice&&!returnState.has_shipment&&picks.every(pick=>pick.status==='OPEN');
+      if(financialChanged&&!financialEditable) throw new ConflictException('Fatura, tahsilat veya depo işlemi başlamış siparişte yalnız müşteri ve teslimat bilgileri düzeltilebilir');
       if(fulfillmentHold&&paymentChanged) throw new ConflictException('Onaylı iade sürecinde ödeme yöntemi değiştirilemez. Müşteri ve teslimat bilgileri düzeltilebilir.');
       if((financialChanged||paymentChanged)&&moneyCents(order.discount_amount??'0')>0n) throw new ConflictException('Kuponlu siparişte yalnızca müşteri ve teslimat bilgileri düzenlenebilir.');
       if(paymentChanged&&!financialEditable) throw new ConflictException('Fatura, tahsilat veya depo işlemi başlamış siparişte ödeme yöntemi değiştirilemez');
@@ -282,7 +341,9 @@ export class AdminOrderService {
       const delivery=[dto.recipientName.trim(),dto.phone.trim(),dto.city.trim(),dto.district.trim(),dto.addressLine.trim(),dto.postalCode.trim()||null];
       await client.query('UPDATE order_addresses SET recipient_name=$1,phone=$2,city=$3,district=$4,address_line=$5,postal_code=$6 WHERE order_id=$7',[...delivery,id]);
       await client.query('UPDATE checkout_addresses SET recipient_name=$1,phone=$2,city=$3,district=$4,address_line=$5,postal_code=$6 WHERE checkout_id=$7',[...delivery,order.checkout_id]);
-      await client.query('UPDATE checkout_sessions SET contact_name=$1,contact_email=$2,total_amount=$3 WHERE id=$4',[dto.recipientName.trim(),dto.contactEmail.trim().toLowerCase(),total,order.checkout_id]);
+      await client.query(`UPDATE checkout_sessions SET contact_name=$1,contact_email=$2,total_amount=$3,
+        whatsapp_updates_phone=CASE WHEN whatsapp_order_phone($5)=whatsapp_order_phone($6) THEN whatsapp_updates_phone END
+        WHERE id=$4`,[dto.recipientName.trim(),dto.contactEmail.trim().toLowerCase(),total,order.checkout_id,delivery[1],address.phone]);
       if(amountChanged) {
         await client.query('UPDATE orders SET total_amount=$1,cod_service_fee=$3 WHERE id=$2',[total,id,formatCents(nextFee)]);
         await client.query('UPDATE payments SET amount=$1 WHERE id=$2',[total,payments[0].id]);

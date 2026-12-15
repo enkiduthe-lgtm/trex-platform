@@ -13,7 +13,7 @@ import { matchesCustomer } from '../../lib/customer-search';
 import { clearPendingOrderIntent, isDefinitiveOrderRejection, restorePendingOrderIntent, storePendingOrderIntent, type PendingOrderIntent } from '../../lib/pending-order-intent';
 
 const money = (value:number,currency='TRY') => value.toLocaleString('tr-TR',{style:'currency',currency});
-const emptyOrderForm={salesChannel:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:'',whatsappOrderUpdates:false,note:''};
+const emptyOrderForm={salesChannel:'',dealerId:'',customerId:'',warehouseId:'',recipientName:'',contactEmail:'',phone:'',city:'',district:'',addressLine:'',postalCode:'',paymentMethod:'TRANSFER',currency:'TRY',priceChangeReason:'',whatsappOrderUpdates:false,note:''};
 export default function NewOrder() {
   const router = useRouter();
   const { permissions, checking: accessLoading, error: accessError, accessRef, refresh:refreshAccess } = useOrderPermissions();
@@ -36,7 +36,8 @@ export default function NewOrder() {
   const [form,setForm] = useState(emptyOrderForm);
   const [codServiceFee,setCodServiceFee] = useState('75');
   const [items,setItems] = useState([{ productId:'',quantity:1,unitAmount:'' }]);
-  const optionsKey=form.salesChannel+':'+optionsRevision;
+  const dealerSale=form.salesChannel==='DEALER_PORTAL';
+  const optionsKey=form.salesChannel+':'+form.dealerId+':'+optionsRevision;
   const options=permissions.create&&optionsRecord?.key===optionsKey?optionsRecord.value:null;
   const optionsError=readState.key===optionsKey?readState.error:'';
   const optionsLoading=!!form.salesChannel&&permissions.create&&(readState.key!==optionsKey||readState.loading);
@@ -68,9 +69,18 @@ export default function NewOrder() {
     if (!permissions.create || !form.salesChannel) {setOptionsRecord(null);setReadState({key:'',loading:false,error:''});return;}
     let cancelled=false;
     setReadState({key:optionsKey,loading:true,error:''});
-    api<unknown>(`/admin/orders/creation-options?channel=${encodeURIComponent(form.salesChannel)}`).then(result=>{if(!cancelled)setOptionsRecord({key:optionsKey,value:verifyAdminOrderOptions(result)});}).catch(error => {if(!cancelled)setReadState({key:optionsKey,loading:false,error:error instanceof Error?error.message:'Sipariş bilgileri yüklenemedi.'});}).finally(()=>{if(!cancelled)setReadState(previous=>previous.key===optionsKey?{...previous,loading:false}:previous);});
+    const { salesChannel, dealerId } = form;
+    const params = new URLSearchParams({ channel: salesChannel });
+    if (dealerId) params.set('dealerId',dealerId);
+    api<unknown>(`/admin/orders/creation-options?${params}`).then(result=>{
+      if(cancelled)return;
+      const value=verifyAdminOrderOptions(result);
+      setOptionsRecord({key:optionsKey,value});
+      if(dealerId)setForm(previous=>previous.salesChannel===salesChannel&&previous.dealerId===dealerId
+        ?{...previous,warehouseId:value.warehouses[0]?.id??''}:previous);
+    }).catch(error => {if(!cancelled)setReadState({key:optionsKey,loading:false,error:error instanceof Error?error.message:'Sipariş bilgileri yüklenemedi.'});}).finally(()=>{if(!cancelled)setReadState(previous=>previous.key===optionsKey?{...previous,loading:false}:previous);});
     return ()=>{cancelled=true;};
-  },[form.salesChannel,permissions.create,optionsRevision]);
+  },[form.salesChannel,form.dealerId,permissions.create,optionsRevision]);
   function chooseCustomer(id:string) {
     if(!alive.current||!mayCreate()||lock.current||!current.current.options||current.current.optionsKey!==optionsKey)return;
     if(id&&!current.current.options.customers.some(item=>item.id===id))return;
@@ -128,11 +138,37 @@ export default function NewOrder() {
     {uncertain&&<section className={styles.warningNotice} role="alert"><p>Önceki kaydın sonucu henüz doğrulanmadı. Kayıt varsa aynı sipariş açılır; yoksa önce gönderdiğiniz bilgilerle tamamlanır. Formda sonradan yapılan değişiklikler bu işlemde kullanılmaz. Bekleyen işlem bilgisi aynı tarayıcı sekmesinde geçici olarak saklanır ve sonuç alınınca silinir.</p>{retrySummary&&<p><strong>Bekleyen kayıt:</strong> {retrySummary}</p>}<div className="button-row"><button type="button" disabled={busy||accessLoading||!recoveryReady||!permissions.create} onClick={()=>{if(attempt.current)void sendAttempt(attempt.current);}}>Kaydı Kontrol Et / Tamamla</button><Link href="/siparisler">Sipariş Listesini Aç</Link></div></section>}
     {receipt&&!accessLoading&&permissions.viewOrders&&<section className={styles.notice} role="status"><p>Sipariş kaydı oluşturuldu.</p><div className="button-row"><Link href={'/siparisler/'+receipt.id}>Kaydedilen Siparişi Aç</Link><button type="button" disabled={busy||!permissions.create} onClick={startNew}>Yeni Siparişe Başla</button></div></section>}
     {accessError&&<button type="button" onClick={()=>void refreshAccess()}>Yetkileri Yeniden Kontrol Et</button>}
-    <section className={styles.notice}><label>Satış kanalı<select required value={form.salesChannel} disabled={busy||accessLoading||!recoveryReady||!permissions.create||!!receipt||uncertain||expiredRecoveryHold} onChange={event=>{setMessage('');setForm({...form,salesChannel:event.target.value});setItems([{productId:'',quantity:1,unitAmount:''}]);}}><option value="">Kanal seçin</option><option value="RETAIL">Perakende Satış</option><option value="WHOLESALE">Toptan Satış</option><option value="PUBLIC_WEB">Site Satış</option><option value="INSTAGRAM">Instagram Satış</option><option value="DEALER_PORTAL">Bayi Satış</option><option value="MARKETPLACE">Pazaryeri Satış</option></select></label><p>Seçim, sipariş raporları ve kanal bazlı fiyatlandırmada kullanılır. Pazaryeri entegrasyonu bağlandığında kayıtlar otomatik bu kanala düşer.</p></section>
+    <section className={styles.notice}>
+      <label>Satış kanalı<select required value={form.salesChannel} disabled={busy||accessLoading||!recoveryReady||!permissions.create||!!receipt||uncertain||expiredRecoveryHold} onChange={event=>{
+        const channel=event.target.value;
+        const isDealer=channel==='DEALER_PORTAL';
+        setMessage('');
+        setForm({...form,salesChannel:channel,dealerId:'',warehouseId:isDealer||dealerSale?'':form.warehouseId,customerId:isDealer?'':form.customerId,currency:isDealer?'TRY':form.currency,paymentMethod:isDealer&&form.paymentMethod==='HAND_CASH'?'TRANSFER':form.paymentMethod});
+        setItems([{productId:'',quantity:1,unitAmount:''}]);
+      }}>
+        <option value="">Kanal seçin</option>
+        <option value="RETAIL">Perakende Satış</option>
+        <option value="WHOLESALE">Toptan Satış</option>
+        <option value="PUBLIC_WEB">Site Satış</option>
+        <option value="INSTAGRAM">Instagram Satış</option>
+        <option value="DEALER_PORTAL">Bayi Satış</option>
+        <option value="MARKETPLACE">Pazaryeri Satış</option>
+      </select></label>
+      {dealerSale&&<label>İlgili bayi<select required value={form.dealerId} disabled={busy||accessLoading||!recoveryReady||!permissions.create||!!receipt||uncertain||expiredRecoveryHold} onChange={event=>{
+        setMessage('');
+        setForm({...form,dealerId:event.target.value,warehouseId:''});
+        setItems([{productId:'',quantity:1,unitAmount:''}]);
+      }}>
+        <option value="">Bayi seçin</option>
+        {optionsRecord?.value.dealers?.map(dealer=><option key={dealer.id} value={dealer.id}>{dealer.company_name} · {dealer.code} · {dealer.level_name}</option>)}
+      </select></label>}
+      {dealerSale&&options?.dealers?.length===0&&<p role="status">Aktif fiyat seviyesi olan bayi bulunamadı.</p>}
+      {dealerSale&&<p>Bayi seviyesine göre alış fiyatı uygulanır. Sipariş hem ana listede hem ilgili bayinin panelinde görünür.</p>}
+    </section>
     {optionsLoading&&<p role="status">Ürün Ve Depo Seçenekleri Yükleniyor…</p>}{optionsError&&<section className={styles.errorNotice}><p role="alert">{optionsError}</p><button type="button" disabled={busy||optionsLoading||accessLoading||!permissions.create} onClick={()=>setOptionsRevision(value=>value+1)}>Tekrar Dene</button></section>}
-    {options&&<form onSubmit={submit} className={styles.newOrder}>
+    {options&&(!dealerSale||form.dealerId)&&<form onSubmit={submit} className={styles.newOrder}>
       <fieldset disabled={accessLoading||!recoveryReady||!permissions.create||busy||unavailable||!!receipt||uncertain||expiredRecoveryHold}><legend>Müşteri ve teslimat</legend><div className={styles.formGrid}>
-        <div className="customer-picker">{recentCustomer && !form.customerId && <div className="customer-suggestions"><button type="button" onClick={()=>chooseCustomer(recentCustomer.id)}><small>Son Kullanılan Müşteri</small><strong>{recentCustomer.first_name} {recentCustomer.last_name}</strong><span>{recentCustomer.email} · {recentCustomer.phone??'Telefon Yok'}</span><small>Bu Müşteriyi Siparişe Ata</small></button></div>}<label>Kayıtlı Müşteri Ara<input value={customerSearch} onChange={event=>setCustomerSearch(event.target.value)} placeholder="Ad, Telefon Veya E-Posta" autoComplete="off" /></label>{customerSearch.trim() && <div className="customer-suggestions">{!matchedCustomers.length&&<p role="status">Eşleşen Müşteri Bulunamadı.</p>}{matchedCustomers.map(customer=><button type="button" key={customer.id} onClick={()=>{chooseCustomer(customer.id);setCustomerSearch('');}}><strong>{customer.first_name} {customer.last_name}</strong><span>{customer.email} · {customer.phone??'Telefon Yok'}</span><small>Bu Müşteriyi Siparişe Ata</small></button>)}</div>}<label>Seçilen Müşteri<select value={form.customerId} onChange={event=>chooseCustomer(event.target.value)}><option value="">Yeni / Misafir Müşteri</option>{options.customers.map(customer=><option key={customer.id} value={customer.id}>{customer.first_name} {customer.last_name} · {customer.email}</option>)}</select></label></div>
+        {!dealerSale&&<div className="customer-picker">{recentCustomer && !form.customerId && <div className="customer-suggestions"><button type="button" onClick={()=>chooseCustomer(recentCustomer.id)}><small>Son Kullanılan Müşteri</small><strong>{recentCustomer.first_name} {recentCustomer.last_name}</strong><span>{recentCustomer.email} · {recentCustomer.phone??'Telefon Yok'}</span><small>Bu Müşteriyi Siparişe Ata</small></button></div>}<label>Kayıtlı Müşteri Ara<input value={customerSearch} onChange={event=>setCustomerSearch(event.target.value)} placeholder="Ad, Telefon Veya E-Posta" autoComplete="off" /></label>{customerSearch.trim() && <div className="customer-suggestions">{!matchedCustomers.length&&<p role="status">Eşleşen Müşteri Bulunamadı.</p>}{matchedCustomers.map(customer=><button type="button" key={customer.id} onClick={()=>{chooseCustomer(customer.id);setCustomerSearch('');}}><strong>{customer.first_name} {customer.last_name}</strong><span>{customer.email} · {customer.phone??'Telefon Yok'}</span><small>Bu Müşteriyi Siparişe Ata</small></button>)}</div>}<label>Seçilen Müşteri<select value={form.customerId} onChange={event=>chooseCustomer(event.target.value)}><option value="">Yeni / Misafir Müşteri</option>{options.customers.map(customer=><option key={customer.id} value={customer.id}>{customer.first_name} {customer.last_name} · {customer.email}</option>)}</select></label></div>}
         <label>Depo<select required value={form.warehouseId} onChange={event=>setForm({...form,warehouseId:event.target.value})}><option value="">Depo seçin</option>{options.warehouses.map(warehouse=><option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>)}</select></label>
         <label>Alıcı adı<input required maxLength={160} value={form.recipientName} onChange={event=>setForm({...form,recipientName:event.target.value})}/></label>
         <label>E-posta<input required type="email" maxLength={254} value={form.contactEmail} onChange={event=>setForm({...form,contactEmail:event.target.value})}/></label>
@@ -156,7 +192,7 @@ export default function NewOrder() {
         <p>TL için özel fiyat boşsa sistem fiyatı kullanılır. Dövizde her tutarı elle girin; otomatik kur dönüşümü yapılmaz. Buradaki fiyat yalnız bu siparişi etkiler.</p>
         {items.some(item=>item.unitAmount!=='')&&<label>Fiyat değişiklik nedeni<input required maxLength={500} value={form.priceChangeReason} onChange={event=>setForm({...form,priceChangeReason:event.target.value})}/></label>}
       </fieldset>
-      <fieldset disabled={accessLoading||!recoveryReady||!permissions.create||busy||unavailable||!!receipt||uncertain||expiredRecoveryHold}><legend>Ödeme</legend><label>Ödeme yöntemi<select value={form.paymentMethod} onChange={event=>{const method=event.target.value;setForm({...form,paymentMethod:method,currency:method.startsWith('COD_')?'TRY':form.currency});if(method.startsWith('COD_')&&form.currency!=='TRY')setItems(current=>current.map(item=>({...item,unitAmount:''})))}}><option value="TRANSFER">Havale / EFT</option><option value="PAYTR">Online Öde (PayTR)</option><option value="HAND_CASH">Elden nakit</option><option value="TREXTEA_SITE">Trextea.tr Site Sipariş</option><option value="COD_CARD">Kapıda ödeme — kart</option><option value="COD_CASH">Kapıda ödeme — nakit</option></select></label><label>Para birimi<select value={form.currency} disabled={form.paymentMethod.startsWith('COD_')} onChange={event=>{setForm({...form,currency:event.target.value});setItems(current=>current.map(item=>({...item,unitAmount:''})))}}><option value="TRY">TL — Türk lirası</option><option value="EUR">EUR — Euro</option><option value="USD">USD — Dolar</option></select></label>{form.paymentMethod.startsWith('COD_')&&<label>Kapıda Ödeme Hizmet Bedeli (TL)<input type="number" min="0" max="9999999999.99" step="0.01" required value={codServiceFee} onChange={event=>setCodServiceFee(event.target.value)}/></label>}<p>Ürün Toplamı: <strong>{money(total,form.currency)}</strong></p><p>Hizmet Bedeli: <strong>{money(form.paymentMethod.startsWith('COD_')?Number(codServiceFee):0,form.currency)}</strong></p>{form.paymentMethod.startsWith('COD_')&&<div role="note" style={{gridColumn:'1 / -1',padding:16,border:'1px solid #cbd5e1',borderRadius:8,background:'#f8fafc',color:'#0f172a'}}><strong>Aras Kapıda Ödeme</strong><p>Tahsilat: {form.paymentMethod==='COD_CARD'?'Kredi Kartı':'Nakit'} · Kargo Ücreti: Gönderici Ödemeli</p><p>Ürünler Ve Hizmet Bedeli Müşteriden Birlikte Tahsil Edilir.</p></div>}{form.paymentMethod==='TREXTEA_SITE'&&<div role="note" style={{gridColumn:'1 / -1',padding:16,border:'1px solid #cbd5e1',borderRadius:8,background:'#eff6ff',color:'#0f172a'}}><strong>Trextea.tr Site Siparişi</strong><p>Kapıda ödeme alınmaz; Aras gönderi ücreti gönderici tarafından ödenir. Ödeme havale gibi bekleyen kayıtta izlenir.</p></div>}<p>Tahmini toplam: <strong>{money(total+(form.paymentMethod.startsWith('COD_')?Number(codServiceFee):0),form.currency)}</strong> · Kesin fiyat ve stok kayıt sırasında doğrulanır.</p><button type="submit">{busy?'Kaydediliyor…':'Siparişi oluştur'}</button></fieldset>
+      <fieldset disabled={accessLoading||!recoveryReady||!permissions.create||busy||unavailable||!!receipt||uncertain||expiredRecoveryHold}><legend>Ödeme</legend><label>Ödeme yöntemi<select value={form.paymentMethod} onChange={event=>{const method=event.target.value;setForm({...form,paymentMethod:method,currency:method.startsWith('COD_')?'TRY':form.currency});if(method.startsWith('COD_')&&form.currency!=='TRY')setItems(current=>current.map(item=>({...item,unitAmount:''})))}}><option value="TRANSFER">Havale / EFT</option><option value="PAYTR">Online Öde (PayTR)</option>{!dealerSale&&<option value="HAND_CASH">Elden nakit</option>}<option value="TREXTEA_SITE">Trextea.tr Site Sipariş</option><option value="COD_CARD">Kapıda ödeme — kart</option><option value="COD_CASH">Kapıda ödeme — nakit</option></select></label><label>Para birimi<select value={form.currency} disabled={form.paymentMethod.startsWith('COD_')} onChange={event=>{setForm({...form,currency:event.target.value});setItems(current=>current.map(item=>({...item,unitAmount:''})))}}><option value="TRY">TL — Türk lirası</option><option value="EUR">EUR — Euro</option><option value="USD">USD — Dolar</option></select></label>{form.paymentMethod.startsWith('COD_')&&<label>Kapıda Ödeme Hizmet Bedeli (TL)<input type="number" min="0" max="9999999999.99" step="0.01" required value={codServiceFee} onChange={event=>setCodServiceFee(event.target.value)}/></label>}<p>Ürün Toplamı: <strong>{money(total,form.currency)}</strong></p><p>Hizmet Bedeli: <strong>{money(form.paymentMethod.startsWith('COD_')?Number(codServiceFee):0,form.currency)}</strong></p>{form.paymentMethod.startsWith('COD_')&&<div role="note" style={{gridColumn:'1 / -1',padding:16,border:'1px solid #cbd5e1',borderRadius:8,background:'#f8fafc',color:'#0f172a'}}><strong>Aras Kapıda Ödeme</strong><p>Tahsilat: {form.paymentMethod==='COD_CARD'?'Kredi Kartı':'Nakit'} · Kargo Ücreti: Gönderici Ödemeli</p><p>Ürünler Ve Hizmet Bedeli Müşteriden Birlikte Tahsil Edilir.</p></div>}{form.paymentMethod==='TREXTEA_SITE'&&<div role="note" style={{gridColumn:'1 / -1',padding:16,border:'1px solid #cbd5e1',borderRadius:8,background:'#eff6ff',color:'#0f172a'}}><strong>Trextea.tr Site Siparişi</strong><p>Kapıda ödeme alınmaz; Aras gönderi ücreti gönderici tarafından ödenir. Ödeme havale gibi bekleyen kayıtta izlenir.</p></div>}<p>Tahmini toplam: <strong>{money(total+(form.paymentMethod.startsWith('COD_')?Number(codServiceFee):0),form.currency)}</strong> · Kesin fiyat ve stok kayıt sırasında doğrulanır.</p><button type="submit">{busy?'Kaydediliyor…':'Siparişi oluştur'}</button></fieldset>
     </form>}
   </section></main>;
 }

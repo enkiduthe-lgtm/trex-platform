@@ -5,6 +5,9 @@ import { api, ApiError } from '../lib/api';
 
 export default function PasswordResetWorkspace(){
   const router=useRouter(),query=useSearchParams(),token=query.get('token')??'';
+  const dealerEntry = query.get('rol') === 'bayi';
+  const loginPath = dealerEntry ? '/giris?rol=bayi' : '/giris';
+  const resetPath = dealerEntry ? '/sifre-sifirla?rol=bayi' : '/sifre-sifirla';
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[confirmation,setConfirmation]=useState('');
   const [message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [completed,setCompleted]=useState(false),[needsCheck,setNeedsCheck]=useState(false);
@@ -33,7 +36,7 @@ export default function PasswordResetWorkspace(){
     try{
       const result=await api<{message:string}>('/auth/password-reset/confirm',{method:'POST',body:JSON.stringify({token,password})});
       if(typeof result?.message!=='string'||!result.message)throw new Error('Şifre değiştirme sonucu doğrulanamadı.');
-      if(alive.current&&currentToken.current===requestToken){setCompleted(true);setPassword('');setConfirmation('');setMessage(result.message);redirectTimer.current=window.setTimeout(()=>{if(alive.current&&currentToken.current===requestToken)router.replace('/giris');},1500);}
+      if(alive.current&&currentToken.current===requestToken){setCompleted(true);setPassword('');setConfirmation('');setMessage(result.message);redirectTimer.current=window.setTimeout(()=>{if(alive.current&&currentToken.current===requestToken)router.replace(loginPath);},1500);}
     }catch(reason){
       if(alive.current&&currentToken.current===requestToken){
         const rejected=reason instanceof ApiError&&reason.status>=400&&reason.status<500&&reason.status!==408;
@@ -46,6 +49,6 @@ export default function PasswordResetWorkspace(){
     <form className="form-card" onSubmit={token?confirm:request}>{token?<><label>Yeni Şifre<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={password} disabled={busy||completed||needsCheck} onChange={event=>setPassword(event.target.value)}/></label><label>Yeni Şifre Tekrarı<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmation} disabled={busy||completed||needsCheck} onChange={event=>setConfirmation(event.target.value)}/></label><small>En az 12 karakter kullanın. Şifreniz değişince açık oturumlar kapanır.</small></>:<label>E-Posta<input type="email" autoComplete="username" maxLength={320} required value={email} disabled={busy} onChange={event=>setEmail(event.target.value)}/></label>}
       {error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
       <button disabled={busy||completed||Boolean(token)&&needsCheck}>{busy?'İşlem Yapılıyor…':completed?'Şifre Oluşturuldu':token?'Yeni Şifreyi Oluştur':'Sıfırlama Bağlantısı İste'}</button>
-    </form><div className="button-row"><button className="secondary" type="button" disabled={busy} onClick={()=>router.replace('/giris')}>Girişe Dön</button>{token&&!completed&&<button className="secondary" type="button" disabled={busy} onClick={()=>router.replace('/sifre-sifirla')}>Yeni Bağlantı İste</button>}</div>
+    </form><div className="button-row"><button className="secondary" type="button" disabled={busy} onClick={()=>router.replace(loginPath)}>Girişe Dön</button>{token&&!completed&&<button className="secondary" type="button" disabled={busy} onClick={()=>router.replace(resetPath)}>Yeni Bağlantı İste</button>}</div>
   </section></main>;
 }

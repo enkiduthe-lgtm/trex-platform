@@ -29,3 +29,7 @@ export class CreateAdminOrderDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100)
   @ValidateNested({ each: true }) @Type(() => AdminOrderItemDto) items!: AdminOrderItemDto[];
 }
+
+export class CreateStaffOrderDto extends CreateAdminOrderDto {
+  @IsOptional() @IsUUID() dealerId?: string;
+}

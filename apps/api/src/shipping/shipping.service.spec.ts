@@ -97,6 +97,35 @@ describe('ShippingService', () => {
     expect(provider.createShipment).not.toHaveBeenCalled();
   });
 
+  function setupCodRegistration(payment: { status: string; verified_at: Date | null; collected: string }) {
+    const query = jest.fn()
+      .mockResolvedValueOnce({ rows: [{ locked: true }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ order_number: 'ORDER', total_amount: '500.00', currency: 'TRY', payment_provider: 'cash_on_delivery_card' }] })
+      .mockResolvedValueOnce({ rows: [{ recipient_name: 'Test', phone: '05000000000', city: 'Bursa', district: 'Nilüfer', address_line: 'Test', postal_code: null }] })
+      .mockResolvedValueOnce({ rows: [{ package_barcode: 'PACKAGE' }] })
+      .mockResolvedValueOnce({ rows: [payment] })
+      .mockResolvedValue({ rows: [{ id: 'shipment' }] });
+    const provider = { createShipment: jest.fn().mockResolvedValue({ reference: 'REFERENCE', trackingNumber: null }) };
+    const service = new ShippingService({ transaction: async (work: Function) => work({ query }) } as never, provider as never, provider as never);
+    return { service, provider };
+  }
+  it.each([
+    ['PENDING', null, '0.00', '500.00', 'cash_on_delivery_card'],
+    ['PENDING', null, '120.32', '379.68', 'cash_on_delivery_card'],
+    ['SUCCEEDED', new Date(), '500.00', '0.00', undefined],
+    ['REFUNDED', new Date(), '500.00', '0.00', undefined],
+  ])('sends only the uncollected COD balance for payment status %s', async (status, verified_at, collected, totalAmount, paymentProvider) => {
+    const { service, provider } = setupCodRegistration({ status, verified_at, collected });
+    await expect(service.create('order')).resolves.toMatchObject({ shipmentId: 'shipment' });
+    expect(provider.createShipment).toHaveBeenCalledWith(expect.objectContaining({ totalAmount, paymentProvider }));
+  });
+  it('keeps ambiguous COD refunds out of carrier registration', async () => {
+    const { service, provider } = setupCodRegistration({ status: 'REFUNDED', verified_at: null, collected: '120.32' });
+    await expect(service.create('order')).rejects.toThrow('Kapıda tahsilat bakiyesi doğrulanamadı');
+    expect(provider.createShipment).not.toHaveBeenCalled();
+  });
+
   it('lists only packed orders without an existing shipment in the shipment queue', async () => {
     const db={query:jest.fn().mockResolvedValue({rows:[{order_id:'order',order_number:'2026-0001'}]})};
     const service=new ShippingService(db as never,{} as never,{} as never);

@@ -40,4 +40,22 @@ describe('Account archives',()=>{
   expect(query.mock.calls[1]).toEqual([expect.stringContaining('UPDATE users SET is_active=$2'), ['dealer', false]]);
   expect(query.mock.calls[2]).toEqual([expect.stringContaining('UPDATE sessions SET revoked_at'), ['dealer']]);
  });
+ it('does not approve a new dealer before an active price level has been assigned', async () => {
+  const query = jest.fn().mockResolvedValue({ rows: [{ status: DealerStatus.RECEIVED, has_active_level: false }] });
+  const service = new DealersService({ transaction: async (work: any) => work({ query }) } as never, {} as never);
+
+  await expect(service.updateStatus('dealer', DealerStatus.ACTIVE, { id: 'owner' } as never)).rejects.toThrow('aktif bir bayi seviyesi');
+  expect(query).toHaveBeenCalledTimes(1);
+ });
+ it.each([
+  { status: DealerStatus.RECEIVED, has_active_level: true },
+  { status: DealerStatus.SUSPENDED, has_active_level: false },
+ ])('activates portal access for an eligible dealer in status $status', async dealer => {
+  const result = { id: 'dealer', status: DealerStatus.ACTIVE };
+  const query = jest.fn().mockResolvedValueOnce({ rows: [dealer] }).mockResolvedValue({ rowCount: 1, rows: [result] });
+  const service = new DealersService({ query: jest.fn().mockResolvedValue({ rows: [] }), transaction: async (work: any) => work({ query }) } as never, {} as never);
+
+  await expect(service.updateStatus('dealer', DealerStatus.ACTIVE, { id: 'owner' } as never)).resolves.toEqual(result);
+  expect(query.mock.calls[2]).toEqual([expect.stringContaining('UPDATE users SET is_active=$2'), ['dealer', true]]);
+ });
 });
