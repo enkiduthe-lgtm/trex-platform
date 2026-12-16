@@ -89,6 +89,11 @@ export const confirmedPaytrFailure = `p.provider='paytr' AND p.status='FAILED' A
 
 export const unstartedPanelPaytr = `p.provider='paytr' AND p.status='PENDING' AND p.panel_form_issued IS FALSE`;
 
+const hasConsumedOrderReservation = `EXISTS (
+  SELECT 1 FROM stock_reservations sr
+  WHERE sr.reference_type='checkout' AND sr.reference_id=o.checkout_id AND sr.status='CONSUMED'
+)`;
+
 export const canCancelOrder = `(
   o.archived_at IS NULL
   AND o.sales_channel IN (${sqlValues(manualCancellationChannels)})
@@ -103,4 +108,6 @@ export const canCancelOrder = `(
   AND NOT ${hasApprovedCollection}
   AND NOT ${hasPackedOrder}
   AND NOT ${hasCommittedInvoice}
+  AND NOT ${hasShipmentWithFixedDelivery}
+  AND NOT ${hasConsumedOrderReservation}
 )`;

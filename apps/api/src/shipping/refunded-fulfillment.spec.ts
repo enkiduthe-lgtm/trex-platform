@@ -11,18 +11,22 @@ describe('Fully refunded fulfillment guard',()=>{
     return {query,provider,commissions,notifications,service:new ShippingService({transaction:async(work:any)=>work({query})} as never,provider as never,provider as never,notifications as never,commissions as never)};
   }
   it.each(['CREATED','FAILED'])('rejects %s shipment replay before calling the provider',async status=>{
-    const s=shipping([{locked:true},{status,provider:'aras',sales_status:'REFUNDED'}]);
+    const s=shipping([{locked:true},{status,provider:'aras'},{sales_status:'REFUNDED'}]);
     await expect(s.service.create('order')).rejects.toThrow('Tamamen iade');
     expect(s.provider.createShipment).not.toHaveBeenCalled();expect(s.provider.verifyRegisteredShipment).not.toHaveBeenCalled();
-    expect(s.query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+    expect(s.query.mock.calls.every(([sql])=>sql.trimStart().startsWith('SELECT'))).toBe(true);
   });
   it('rejects registration without a previous shipment',async()=>{
-    const s=shipping([{locked:true},null,{id:'order',sales_status:'REFUNDED'}]);
+    const s=shipping([{locked:true},null,{id:'order'},{sales_status:'REFUNDED'}]);
     await expect(s.service.create('order')).rejects.toThrow('Tamamen iade');expect(s.provider.createShipment).not.toHaveBeenCalled();
   });
-  it('holds an approved return before registration or replay',async()=>{
-    const s=shipping([{locked:true},{status:'CREATED',provider:'aras',sales_status:'PROCESSING',fulfillment_hold:true}]);
+  it.each(['existing','new'])('rechecks an approved return after locking the order for a %s shipment',async kind=>{
+    const shipment=kind==='existing'?{status:'CREATED',provider:'aras'}:null;
+    const lockedRows=shipment?[shipment]:[null,{id:'order'}];
+    const s=shipping([{locked:true},...lockedRows,{sales_status:'PROCESSING',fulfillment_hold:true}]);
     await expect(s.service.create('order')).rejects.toThrow('Onaylı iade');
+    expect(s.query.mock.calls.at(-2)?.[0]).toMatch(/FOR UPDATE OF (s,)?o/);
+    expect(s.query.mock.calls.at(-1)?.[0]).toContain('AS fulfillment_hold FROM orders o');
     expect(s.provider.verifyRegisteredShipment).not.toHaveBeenCalled();expect(s.provider.createShipment).not.toHaveBeenCalled();
   });
   it.each(['IN_TRANSIT','DELIVERED'])('never applies %s or awards new commissions to a full refund',async status=>{
@@ -40,14 +44,26 @@ describe('Fully refunded fulfillment guard',()=>{
     expect(s.query.mock.calls.every(([sql])=>sql.trimStart().startsWith('SELECT'))).toBe(true);
     expect(s.notifications.recordOrderStatus).not.toHaveBeenCalled();
   });
-  it('rejects preparation even when a completed pick could be replayed',async()=>{
-    const query=jest.fn().mockResolvedValueOnce({rows:[{status:'PROCESSING',checkout_id:'checkout',sales_status:'REFUNDED'}]});
-    await expect(new WarehouseService({transaction:async(work:any)=>work({query})} as never).prepareOrder('order','actor')).rejects.toThrow('Tamamen iade');
-    expect(query).toHaveBeenCalledTimes(1);
+  it.each([
+    [{sales_status:'REFUNDED',fulfillment_hold:false},'Tamamen iade'],
+    [{sales_status:'PROCESSING',fulfillment_hold:true},'Onaylı iade'],
+  ] as const)('rechecks %j before preparing an order or replaying completed preparation',async(current,message)=>{
+    const query=jest.fn().mockResolvedValueOnce({rows:[{status:'PROCESSING',checkout_id:'checkout'}]})
+      .mockResolvedValueOnce({rows:[current]});
+    await expect(new WarehouseService({transaction:async(work:any)=>work({query})} as never).prepareOrder('order','actor')).rejects.toThrow(message);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF o');
+    expect(query.mock.calls[1][0]).toContain('AS fulfillment_hold');
   });
-  it('rejects packing before any inventory change or successful replay',async()=>{
-    const query=jest.fn().mockResolvedValueOnce({rows:[{sales_status:'REFUNDED',package_barcode:'PACKAGE',packed_at:'now'}]});
-    await expect(new WarehouseService({transaction:async(work:any)=>work({query})} as never).completePacking('pick','actor')).rejects.toThrow('Tamamen iade');
-    expect(query).toHaveBeenCalledTimes(1);
+  it.each([
+    [{sales_status:'REFUNDED',fulfillment_hold:false},'Tamamen iade'],
+    [{sales_status:'PROCESSING',fulfillment_hold:true},'Onaylı iade'],
+  ] as const)('rechecks %j before consuming stock or replaying a package',async(current,message)=>{
+    const query=jest.fn().mockResolvedValueOnce({rows:[{order_id:'order',package_barcode:'PACKAGE',packed_at:'now'}]})
+      .mockResolvedValueOnce({rows:[current]});
+    await expect(new WarehouseService({transaction:async(work:any)=>work({query})} as never).completePacking('pick','actor')).rejects.toThrow(message);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF o');
+    expect(query.mock.calls[1][0]).toContain('AS fulfillment_hold FROM orders o');
   });
 });

@@ -85,6 +85,7 @@ describe('WarehouseService', () => {
     const quantity = size * 2;
     const client={query:jest.fn()
       .mockResolvedValueOnce({rowCount:1,rows:[{id:'packing',order_id:'order',checkout_id:'checkout',warehouse_id:'warehouse'}]})
+      .mockResolvedValueOnce({rows:[{sales_status:'PROCESSING',fulfillment_hold:false}]})
       .mockResolvedValueOnce({rows:[{id:'reservation',product_id:'product',warehouse_id:'warehouse',quantity}]})
       .mockResolvedValueOnce({rows:[{product_id:'product',quantity:2},{product_id:'product',quantity:quantity-2}]})
       .mockResolvedValueOnce({rowCount:1,rows:[{physical_quantity:8}]})
@@ -142,6 +143,7 @@ describe('WarehouseService', () => {
   it('does not complete packing when lot records cannot cover the reservation', async () => {
     const query=jest.fn()
       .mockResolvedValueOnce({rowCount:1,rows:[{id:'packing',order_id:'order',checkout_id:'checkout',warehouse_id:'warehouse'}]})
+      .mockResolvedValueOnce({rows:[{sales_status:'PROCESSING',fulfillment_hold:false}]})
       .mockResolvedValueOnce({rows:[{id:'reservation',product_id:'product',warehouse_id:'warehouse',quantity:2}]})
       .mockResolvedValueOnce({rows:[{product_id:'product',quantity:2}]})
       .mockResolvedValueOnce({rowCount:1,rows:[{physical_quantity:8}]})
@@ -155,27 +157,30 @@ describe('WarehouseService', () => {
   it('does not create a package barcode when there is no active reservation', async () => {
     const query=jest.fn()
       .mockResolvedValueOnce({rowCount:1,rows:[{id:'packing',order_id:'order',checkout_id:'checkout'}]})
+      .mockResolvedValueOnce({rows:[{sales_status:'PROCESSING',fulfillment_hold:false}]})
       .mockResolvedValueOnce({rows:[]});
     const service=new WarehouseService({transaction:async(work:any)=>work({query})} as never);
     await expect(service.completePacking('pick','user')).rejects.toThrow('aktif stok rezervasyonu');
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(3);
   });
 
   it.each([['warehouse',1,'gereken 2, ayrılan 1'],['other-warehouse',2,'paketleme kaydındaki depodan farklı']])('rejects a reservation that cannot cover packing from %s', async (warehouse, quantity, message) => {
     const query = jest.fn()
       .mockResolvedValueOnce({rows:[{id:'packing',order_id:'order',checkout_id:'checkout',warehouse_id:'warehouse'}]})
+      .mockResolvedValueOnce({rows:[{sales_status:'PROCESSING',fulfillment_hold:false}]})
       .mockResolvedValueOnce({rows:[{id:'reservation',product_id:'product',warehouse_id:warehouse,quantity}]})
       .mockResolvedValueOnce({rows:[{product_id:'product',quantity:2}]});
     const service = new WarehouseService({transaction:async(work:any)=>work({query})} as never);
     await expect(service.completePacking('pick','user')).rejects.toThrow(message);
-    expect(query).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenCalledTimes(4);
   });
 
   it('returns the original barcode when a completed package is requested again', async () => {
-    const query = jest.fn().mockResolvedValue({rows:[{packed_at:'2026-11-13T00:00:00Z',package_barcode:'TRX-PKG-1793882683821'}]});
+    const query = jest.fn().mockResolvedValueOnce({rows:[{order_id:'order',packed_at:'2026-11-13T00:00:00Z',package_barcode:'TRX-PKG-1793882683821'}]})
+      .mockResolvedValueOnce({rows:[{sales_status:'PROCESSING',fulfillment_hold:false}]});
     const service = new WarehouseService({transaction:async(work:any)=>work({query})} as never);
     await expect(service.completePacking('pick','user')).resolves.toEqual({pickId:'pick',status:'READY_FOR_SHIPMENT',packageBarcode:'TRX-PKG-1793882683821'});
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(2);
   });
 
   it('lists recent inventory movements newest first', async () => {

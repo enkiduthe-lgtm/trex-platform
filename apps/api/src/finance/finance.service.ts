@@ -186,22 +186,26 @@ export class FinanceService {
     const amount=cents(dto.amount);
     if(amount<1n||amount>999999999999n)throw new BadRequestException('Geçerli havale tutarı girin');
     return this.db.transaction(async client=>{
-      const current=await client.query<{account_id:string;currency:string;amount:string;counterparty_name:string|null;reference_number:string|null;description:string}>(
-        `SELECT t.account_id,a.currency,t.amount,t.counterparty_name,t.reference_number,t.description
+      const current=await client.query<{account_id:string;currency:string;amount:string;collection_version:string}>(
+        `SELECT t.account_id,a.currency,t.amount,${collectionVersion} AS collection_version
          FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id
          WHERE t.id=$1 AND ${pendingCollection} FOR UPDATE OF t`,[id]);
-      if(!current.rows[0])throw new BadRequestException('Yalnızca henüz eşleştirilmemiş ve onaylanmamış gelen havaleler düzenlenebilir');
+      const previous=current.rows[0];
+      if (dto.expectedVersion && dto.expectedVersion !== previous?.collection_version) {
+        throw new ConflictException('Havale bu sırada değişti veya onaylandı. Güncel kaydı kontrol edin.');
+      }
+      if(!previous)throw new BadRequestException('Yalnızca henüz eşleştirilmemiş ve onaylanmamış gelen havaleler düzenlenebilir');
       const account=await client.query<{id:string;currency:string}>(
         'SELECT id,currency FROM finance_accounts WHERE id=$1 AND is_active=true FOR KEY SHARE',[dto.accountId]);
       if(!account.rows[0])throw new BadRequestException('Aktif finans hesabı bulunamadı');
-      if(account.rows[0].currency!==current.rows[0].currency)throw new BadRequestException('Havale tutarı aynı para birimindeki hesaba aktarılmalıdır');
+      if(account.rows[0].currency!==previous.currency)throw new BadRequestException('Havale tutarı aynı para birimindeki hesaba aktarılmalıdır');
       await client.query(
         `UPDATE finance_transactions SET account_id=$1,amount=$2,counterparty_name=$3,reference_number=$4,description=$5
          WHERE id=$6`,
         [dto.accountId,formatCents(amount),dto.counterpartyName?.trim()||null,dto.referenceNumber?.trim()||null,description,id]);
       await client.query(
         'INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',
-        [actor.id,'finance.pending_collection.updated','finance_transaction',id,JSON.stringify({previousAccountId:current.rows[0].account_id,accountId:dto.accountId,previousAmount:current.rows[0].amount,amount:formatCents(amount)})]);
+        [actor.id,'finance.pending_collection.updated','finance_transaction',id,JSON.stringify({previousAccountId:previous.account_id,accountId:dto.accountId,previousAmount:previous.amount,amount:formatCents(amount)})]);
       return {id,updated:true};
     });
   }

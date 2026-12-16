@@ -1,10 +1,10 @@
 import { OrdersService } from './orders.service';
 
 describe('Cancellation with invoice commitments',()=>{
-  function setup(invoiceStatus?:string, payment: {status:string;provider:string;paytr_failure_confirmed:boolean;paytr_unstarted?:boolean} = {status:'PENDING',provider:'bank_transfer',paytr_failure_confirmed:false}, withReservation=false, reservedQuantity=2, reservationStatus='ACTIVE'){
+  function setup(invoiceStatus?:string, payment: {status:string;provider:string;paytr_failure_confirmed:boolean;paytr_unstarted?:boolean} = {status:'PENDING',provider:'bank_transfer',paytr_failure_confirmed:false}, withReservation=false, reservedQuantity=2, reservationStatus='ACTIVE', shipmentBlocksCancellation=false){
     const query=jest.fn(async(sql:string)=>{
       if(sql.startsWith('SELECT o.checkout_id'))return {rows:[{checkout_id:'checkout',status:payment.provider==='dealer_commission'?'PAID':'PENDING_PAYMENT',sales_status:'PENDING_PAYMENT',sales_channel:'DEALER_PORTAL'}],rowCount:1};
-      if(sql.includes(' AS fulfillment_hold FROM orders o'))return {rows:[{fulfillment_hold:false,sales_status:'PENDING_PAYMENT'}],rowCount:1};
+      if(sql.includes(' AS fulfillment_hold FROM orders o'))return {rows:[{fulfillment_hold:false,sales_status:'PENDING_PAYMENT',shipment_blocks_cancel:shipmentBlocksCancellation}],rowCount:1};
       if(sql.startsWith('SELECT id,status,provider,'))return {rows:[{id:'payment',...payment}],rowCount:1};
       if(sql.includes('FROM order_invoices'))return {rows:invoiceStatus&&['ISSUED','PENDING_PROVIDER'].includes(invoiceStatus)?[{order_id:'order'}]:[],rowCount:invoiceStatus&&['ISSUED','PENDING_PROVIDER'].includes(invoiceStatus)?1:0};
       if(sql.includes('FROM stock_reservations'))return {rows:withReservation?[{id:'hold',product_id:'tea',warehouse_id:'warehouse',quantity:reservedQuantity,status:reservationStatus}]:[],rowCount:withReservation?1:0};
@@ -43,6 +43,14 @@ describe('Cancellation with invoice commitments',()=>{
     const {service,query}=setup(undefined,{status:'SUCCEEDED',provider:'dealer_commission',paytr_failure_confirmed:false},true,10,'CONSUMED');
     await expect(service.cancel('order',{id:'director',role:'SUPER_ADMIN'} as never)).rejects.toThrow('fiziksel stok çıkışı yapılmış');
     expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+  });
+  it.each(['SUPER_ADMIN','ADMIN','DEALER'])('blocks %s cancellation after carrier registration even without a packing record',async role=>{
+    const {service,query}=setup(undefined,undefined,true,2,'ACTIVE',true);
+    await expect(service.cancel('order',{id:'user',role} as never)).rejects.toThrow('Kargo kaydı oluşturulmuş veya sonucu belirsiz');
+    expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF o');
+    expect(query.mock.calls.find(([sql])=>sql.includes('AS shipment_blocks_cancel'))?.[0]).toContain('FROM shipments');
+    expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+    expect(query.mock.calls.some(([sql])=>sql.includes('FOR UPDATE OF p'))).toBe(false);
   });
   it('releases reserved units when cancelling a confirmed PayTR failure',async()=>{
     const {service,query}=setup(undefined,{status:'FAILED',provider:'paytr',paytr_failure_confirmed:true},true);

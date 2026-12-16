@@ -81,16 +81,18 @@ describe('ShippingService', () => {
   });
 
   it('never sends an in-transit shipment back to the carrier registration step',async()=>{
-    const query=jest.fn().mockResolvedValueOnce({rows:[{locked:true}]}).mockResolvedValueOnce({rows:[{status:'IN_TRANSIT'}]});
+    const query=jest.fn().mockResolvedValueOnce({rows:[{locked:true}]}).mockResolvedValueOnce({rows:[{status:'IN_TRANSIT'}]})
+      .mockResolvedValueOnce({rows:[{sales_status:'SHIPPED',fulfillment_hold:false}]});
     const provider={createShipment:jest.fn()};
     const service=new ShippingService({transaction:async(work:any)=>work({query})} as never,provider as never,provider as never);
     await expect(service.create('order')).rejects.toThrow('Yeni Kargo Kaydı Oluşturulamaz');
     expect(provider.createShipment).not.toHaveBeenCalled();
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(3);
   });
 
   it('never registers a shipment that Aras marked as returned',async()=>{
-    const query=jest.fn().mockResolvedValueOnce({rows:[{locked:true}]}).mockResolvedValueOnce({rows:[{status:'FAILED',tracking_direction_code:'3'}]});
+    const query=jest.fn().mockResolvedValueOnce({rows:[{locked:true}]}).mockResolvedValueOnce({rows:[{status:'FAILED',tracking_direction_code:'3'}]})
+      .mockResolvedValueOnce({rows:[{sales_status:'PROCESSING',fulfillment_hold:false}]});
     const provider={createShipment:jest.fn()};
     const service=new ShippingService({transaction:async(work:any)=>work({query})} as never,provider as never,provider as never);
     await expect(service.create('order')).rejects.toThrow('iade bildirilen gönderi');
@@ -102,6 +104,7 @@ describe('ShippingService', () => {
       .mockResolvedValueOnce({ rows: [{ locked: true }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ order_number: 'ORDER', total_amount: '500.00', currency: 'TRY', payment_provider: 'cash_on_delivery_card' }] })
+      .mockResolvedValueOnce({ rows: [{ sales_status: 'PROCESSING', fulfillment_hold: false }] })
       .mockResolvedValueOnce({ rows: [{ recipient_name: 'Test', phone: '05000000000', city: 'Bursa', district: 'Nilüfer', address_line: 'Test', postal_code: null }] })
       .mockResolvedValueOnce({ rows: [{ package_barcode: 'PACKAGE' }] })
       .mockResolvedValueOnce({ rows: [payment] })

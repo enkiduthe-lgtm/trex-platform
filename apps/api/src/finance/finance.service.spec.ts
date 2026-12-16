@@ -59,6 +59,29 @@ describe('FinanceService marketplace settlements', () => {
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF t');
   });
+  it.each([
+    {state:'changed',rows:[{account_id:'bank', currency:'TRY', amount:'120.00', collection_version:'b'.repeat(32)}]},
+    {state:'approved',rows:[]},
+  ])('does not overwrite a $state collection', async ({rows}) => {
+    const query = jest.fn().mockResolvedValueOnce({rows});
+    const service = new FinanceService({transaction:async(work:any)=>work({query})} as never);
+    await expect(service.updatePendingCollection('collection',{
+      accountId:'bank',amount:90,description:'Havale',expectedVersion:'a'.repeat(32),
+    },{role:'SUPER_ADMIN'} as never)).rejects.toMatchObject({status:409});
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF t');
+  });
+  it('updates a pending collection when the reviewed version still matches', async () => {
+    const expectedVersion = 'a'.repeat(32);
+    const query = jest.fn().mockResolvedValue({rows:[]})
+      .mockResolvedValueOnce({rows:[{account_id:'bank',currency:'TRY',amount:'100.00',collection_version:expectedVersion}]})
+      .mockResolvedValueOnce({rows:[{id:'bank',currency:'TRY'}]});
+    const service = new FinanceService({transaction:async(work:any)=>work({query})} as never);
+    await expect(service.updatePendingCollection('collection',{
+      accountId:'bank',amount:90,description:'Havale',expectedVersion,
+    },{id:'manager',role:'SUPER_ADMIN'} as never)).resolves.toEqual({id:'collection',updated:true});
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('UPDATE finance_transactions'),['bank','90.00',null,null,'Havale','collection']);
+  });
   it('rejects cancelled order collection',async()=>{
     const query=jest.fn().mockResolvedValueOnce({rowCount:1,rows:[{id:'collection',amount:'100.00',currency:'TRY'}]}).mockResolvedValueOnce({rowCount:1,rows:[{id:'order',status:'CANCELLED',currency:'TRY'}]});
     await expect(new FinanceService({transaction:async(work:any)=>work({query})} as never).approveCollection('collection',{orderId:'order'},{} as never)).rejects.toThrow('İptal edilmiş');

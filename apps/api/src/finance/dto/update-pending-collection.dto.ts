@@ -1,4 +1,4 @@
-import { IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, Min } from 'class-validator';
 
 export class UpdatePendingCollectionDto {
   @IsUUID() accountId!: string;
@@ -6,4 +6,5 @@ export class UpdatePendingCollectionDto {
   @IsOptional() @IsString() @MaxLength(240) counterpartyName?: string;
   @IsOptional() @IsString() @MaxLength(120) referenceNumber?: string;
   @IsString() @MaxLength(1000) description!: string;
+  @IsOptional() @Matches(/^[a-f0-9]{32}$/) expectedVersion?: string;
 }

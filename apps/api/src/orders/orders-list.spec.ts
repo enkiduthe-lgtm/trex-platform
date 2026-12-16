@@ -10,6 +10,9 @@ describe('Central order history',()=>{
     expect(db.query.mock.calls[0][1]).toEqual([null,null,null,null,null,null]);
     expect(db.query.mock.calls[0][0]).toContain("o.admin_note");
     expect(db.query.mock.calls[0][0]).toContain("o.customer_id");
+    const cancellationSql=db.query.mock.calls[0][0].split('AS can_cancel')[0];
+    expect(cancellationSql).toContain("sr.status='CONSUMED'");
+    expect(cancellationSql).toContain('FROM shipments s WHERE s.order_id=o.id');
   });
   it('uses a stable date and id cursor so new orders do not shift older pages',async()=>{
     const db={query:jest.fn().mockResolvedValue({rows:[]})};

@@ -1,5 +1,5 @@
 import { companyExpense, companyIncome, realizedCash } from '../finance/finance-cash-sql';
-import { canCancelOrder, confirmedPaytrFailure, unstartedPanelPaytr, hasOpenFulfillmentReturn, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderDeliveryEditable, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
+import { canCancelOrder, confirmedPaytrFailure, unstartedPanelPaytr, hasOpenFulfillmentReturn, hasShipmentWithFixedDelivery, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderDeliveryEditable, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
 import { reportPeriod } from './report-period';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -9,6 +9,13 @@ import { editVersion } from './edit-version';
 import { ShippingService } from '../shipping/shipping.service';
 import { CreateInvoiceDraftDto } from './dto/create-invoice-draft.dto';
 import { ParasutInvoiceOutcomeUnknown, ParasutInvoiceProvider } from './parasut-invoice.provider';
+
+const hasPendingPaytrForm = `EXISTS (
+  SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id AND p.provider='paytr'
+  AND p.status='PENDING' AND p.panel_form_issued IS DISTINCT FROM false
+)`;
+const pendingPaytrArchiveMessage = 'PayTR ödeme sonucu bekleniyor. Sipariş sonuç kesinleşmeden arşivlenemez.';
+
 @Injectable()
 export class OrdersService {
   constructor(private readonly db: DatabaseService,private readonly shipping?: ShippingService, private readonly parasut?: ParasutInvoiceProvider) {}
@@ -125,10 +132,13 @@ export class OrdersService {
   async testArchiveCandidate(number:string,actor:RequestUser) {
     if(actor.role!=='SUPER_ADMIN')throw new ForbiddenException('Bu İşlemi Yalnız Müdür Yapabilir');
     if(typeof number!=='string'||!number.trim()||number.length>64)throw new BadRequestException('Geçerli Sipariş Numarası Girin');
-    const order=(await this.db.query(`SELECT id,order_number,status,total_amount,currency FROM orders
-      WHERE order_number=$1 AND archived_at IS NULL AND status IN ('PENDING_PAYMENT','PAID','PROCESSING')`,[number.trim()])).rows[0];
+    const order=(await this.db.query<{id:string;order_number:string;status:string;total_amount:string;currency:string;paytr_payment_pending:boolean}>(`SELECT id,order_number,status,total_amount,currency,
+      ${hasPendingPaytrForm} AS paytr_payment_pending
+      FROM orders o WHERE order_number=$1 AND archived_at IS NULL AND status IN ('PENDING_PAYMENT','PAID','PROCESSING')`,[number.trim()])).rows[0];
     if(!order)throw new NotFoundException('Arşivlenebilir Deneme Siparişi Bulunamadı');
-    return order;
+    const {paytr_payment_pending,...candidate}=order;
+    if(paytr_payment_pending)throw new ConflictException(pendingPaytrArchiveMessage);
+    return candidate;
   }
   async archivedOrders(actor:RequestUser) {
     if(actor.role!=='SUPER_ADMIN')throw new ForbiddenException('Bu İşlemi Yalnız Müdür Yapabilir');
@@ -144,6 +154,11 @@ export class OrdersService {
       if(testOrderNumber&&!testArchive)throw new ConflictException('Deneme Sipariş Numarası Veya Durumu Doğrulanamadı');
       if(reason!==null&&order.status!=='CANCELLED'&&!testArchive)throw new ConflictException('Önce Siparişi İptal Edin. Ödeme Ve Stok İşlemleri Tamamlanmadan Silinemez.');
       if((reason!==null)===Boolean(order.archived_at))return {id,replayed:true};
+      if(testArchive){
+        // PayTR form issuance and callbacks also take the order lock first.
+        const pending=await client.query<{blocked:boolean}>(`SELECT ${hasPendingPaytrForm} AS blocked FROM orders o WHERE o.id=$1`,[id]);
+        if(pending.rows[0]?.blocked)throw new ConflictException(pendingPaytrArchiveMessage);
+      }
       await client.query('UPDATE orders SET archived_at=CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,archived_by=CASE WHEN $2::text IS NULL THEN NULL ELSE $3::uuid END,archive_reason=$2 WHERE id=$1',[id,reason?.trim()??null,actor.id]);
       await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',[actor.id,reason===null?'order.list.restored':'order.list.deleted','order',id,JSON.stringify({reason:reason?.trim()??null,testArchive,orderNumber:order.order_number})]);
       return {id,replayed:false};
@@ -405,13 +420,16 @@ export class OrdersService {
       if(order.status==='CANCELLED') return {id,status:'CANCELLED',replayed:true};
       if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Sipariş İptal Edilemez');
       if(!manualCancellationChannels.includes(order.sales_channel)||!manualCancellationStatuses.includes(order.status)) throw new ConflictException('Bu sipariş güvenli iptal kapsamı dışında; iade akışını kullanın');
-      // Read again after acquiring the order lock: an approval may have committed
-      // while the preceding statement was waiting, without updating the order row.
-      const returnState=(await client.query<{fulfillment_hold:boolean;sales_status:string}>(`SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1`,[id])).rows[0];
+      // Read again after taking the order lock. A carrier registration or a return
+      // approval can commit without changing the order row.
+      const returnState=(await client.query<{fulfillment_hold:boolean;sales_status:string;shipment_blocks_cancel:boolean}>(`SELECT
+        ${hasShipmentWithFixedDelivery} AS shipment_blocks_cancel,
+        ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1`,[id])).rows[0];
       const fulfillmentHold=returnState.fulfillment_hold;
       order.sales_status=returnState.sales_status;
       if(order.sales_status==='REFUNDED') throw new ConflictException('Tamamen İade Edilmiş Sipariş İptal Edilemez');
       if(fulfillmentHold) throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş iptal edilemez. Önce iade sürecini kontrol edin.');
+      if(returnState.shipment_blocks_cancel) throw new ConflictException('Kargo kaydı oluşturulmuş veya sonucu belirsiz sipariş iptal edilemez. Gönderi durumunu kontrol edin.');
       await client.query('SELECT id FROM checkout_sessions WHERE id=$1 FOR UPDATE',[order.checkout_id]);
       const payment=(await client.query<{id:string;status:string;provider:string;paytr_failure_confirmed:boolean;paytr_unstarted:boolean}>(
         `SELECT id,status,provider, (${confirmedPaytrFailure}) AS paytr_failure_confirmed, (${unstartedPanelPaytr}) AS paytr_unstarted FROM payments p WHERE checkout_id=$1 FOR UPDATE OF p`,[order.checkout_id])).rows[0];

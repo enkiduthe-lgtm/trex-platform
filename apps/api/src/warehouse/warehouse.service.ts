@@ -317,15 +317,24 @@ export class WarehouseService {
   }
   async prepareOrder(orderId: string, userId: string) {
     return this.db.transaction(async client => {
-      const order = (await client.query<{ checkout_id: string; status: string; sales_status?:string;fulfillment_hold?:boolean; preparation_allowed?:boolean }>(`SELECT o.checkout_id,o.status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,EXISTS(SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id AND (p.status='SUCCEEDED' OR (p.status='PENDING' AND p.provider IN ('cash_on_delivery_cash','cash_on_delivery_card')))) AS preparation_allowed FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE OF o`, [orderId])).rows[0];
+      const order = (await client.query<{checkout_id:string;status:string}>(`
+        SELECT o.checkout_id,o.status FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL FOR UPDATE OF o
+      `, [orderId])).rows[0];
       if (!order) throw new NotFoundException('Sipariş Bulunamadı');
-      if(order.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş hazırlanamaz.');
-      if(order.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş hazırlanamaz.');
+      const current = (await client.query<FulfillmentState & {preparation_allowed:boolean}>(`
+        SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,
+          EXISTS(SELECT 1 FROM payments p WHERE p.checkout_id=o.checkout_id AND (p.status='SUCCEEDED'
+            OR (p.status='PENDING' AND p.provider IN ('cash_on_delivery_cash','cash_on_delivery_card')))) AS preparation_allowed
+        FROM orders o WHERE o.id=$1
+      `, [orderId])).rows[0];
+      if (!current) throw new NotFoundException('Sipariş Bulunamadı');
+      if(current.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş hazırlanamaz.');
+      if(current.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş hazırlanamaz.');
       if (!['PAID', 'PROCESSING'].includes(order.status)) throw new ConflictException('Yalnızca Ödemesi Onaylanan Sipariş Hazırlanabilir');
       const previous = (await client.query<PickingSession>('SELECT id,status,warehouse_id FROM picking_sessions WHERE order_id=$1 FOR UPDATE', [orderId])).rows[0];
       const existing = previous?.status === 'CANCELLED' ? undefined : previous;
       if (existing?.status === 'COMPLETED') return { id: existing.id, status: 'COMPLETED', replayed: true };
-      if ((order.status !== 'PAID' && !order.preparation_allowed) || (existing && !['OPEN', 'IN_PROGRESS'].includes(existing.status))) throw new ConflictException('Sipariş Hazırlama Aşamasında Değil');
+      if ((order.status !== 'PAID' && !current.preparation_allowed) || (existing && !['OPEN', 'IN_PROGRESS'].includes(existing.status))) throw new ConflictException('Sipariş Hazırlama Aşamasında Değil');
       const reservations = await client.query<ProductQuantity & {warehouse_id:string}>(`
         SELECT sr.warehouse_id,sr.product_id,sr.quantity,p.sku FROM stock_reservations sr JOIN products p ON p.id=sr.product_id
         WHERE sr.reference_type='checkout' AND sr.reference_id=$1 AND sr.status='ACTIVE'
@@ -402,16 +411,21 @@ export class WarehouseService {
   async completePick(id:string,userId:string) { return this.db.transaction(async client=>{ const pick=await client.query<{id:string}&FulfillmentState>(`SELECT ps.id,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM picking_sessions ps JOIN orders o ON o.id=ps.order_id WHERE ps.id=$1 AND o.archived_at IS NULL AND o.status IN ('PAID','PROCESSING') AND ps.status IN ('OPEN','IN_PROGRESS') FOR UPDATE OF o,ps`,[id]); if(!pick.rowCount) throw new NotFoundException('Aktif toplama listesi bulunamadı'); assertPickingAvailable(pick.rows[0]); const missing=await client.query('SELECT 1 FROM picking_items WHERE picking_session_id=$1 AND picked_quantity<expected_quantity LIMIT 1',[id]); if(missing.rowCount) throw new ConflictException('Tüm ürünler toplanmadan liste tamamlanamaz'); await client.query('UPDATE picking_sessions SET status=\'COMPLETED\',completed_at=now() WHERE id=$1',[id]); await client.query('INSERT INTO packing_sessions(picking_session_id,packed_by) VALUES ($1,$2) ON CONFLICT (picking_session_id) DO NOTHING',[id,userId]); await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4)',[userId,'warehouse.pick.completed','picking_session',id]); return {id,status:'COMPLETED'}; }); }
   async completePacking(pickId: string, userId: string) {
     return this.db.transaction(async client => {
-      const packing = (await client.query<{ id: string; order_id: string; sales_status?:string;fulfillment_hold?:boolean; checkout_id: string; warehouse_id: string; package_barcode: string | null; packed_at: string | null }>(
-        `SELECT pk.id,ps.order_id,o.checkout_id,ps.warehouse_id,pk.package_barcode,pk.packed_at,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold
+      const packing = (await client.query<{ id: string; order_id: string; checkout_id: string; warehouse_id: string; package_barcode: string | null; packed_at: string | null }>(
+        `SELECT pk.id,ps.order_id,o.checkout_id,ps.warehouse_id,pk.package_barcode,pk.packed_at
          FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id JOIN orders o ON o.id=ps.order_id
          WHERE pk.picking_session_id=$1 AND o.archived_at IS NULL AND ps.status='COMPLETED'
            AND (o.status IN ('PAID','PROCESSING') OR (o.status IN ('SHIPPED','DELIVERED') AND pk.packed_at IS NOT NULL))
          FOR UPDATE OF o,ps,pk`, [pickId],
       )).rows[0];
       if (!packing) throw new NotFoundException('Açık paketleme kaydı bulunamadı');
-      if(packing.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş paketlenemez.');
-      if(packing.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş paketlenemez.');
+      // A return can commit while the locking SELECT is waiting on the order.
+      const current = (await client.query<FulfillmentState>(`
+        SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1
+      `, [packing.order_id])).rows[0];
+      if (!current) throw new NotFoundException('Paketlenecek sipariş bulunamadı');
+      if(current.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş paketlenemez.');
+      if(current.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan sipariş paketlenemez.');
       if (packing.packed_at && packing.package_barcode) {
         return { pickId, status: 'READY_FOR_SHIPMENT', packageBarcode: packing.package_barcode };
       }

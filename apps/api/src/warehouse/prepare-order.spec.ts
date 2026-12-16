@@ -2,7 +2,8 @@ import { WarehouseService } from './warehouse.service';
 
 describe('One-click order preparation', () => {
   function setup(status = 'PAID', existing: unknown = undefined, reservedQuantity = 2, preparationAllowed=false, requiredQuantity:number|string=2) {
-    const query = jest.fn().mockResolvedValueOnce({ rows: [{ status, checkout_id: 'checkout',preparation_allowed:preparationAllowed }] })
+    const query = jest.fn().mockResolvedValueOnce({ rows: [{ status, checkout_id: 'checkout' }] })
+      .mockResolvedValueOnce({ rows: [{ sales_status:status, fulfillment_hold:false, preparation_allowed:preparationAllowed }] })
       .mockResolvedValueOnce({ rows: existing ? [existing] : [] })
       .mockResolvedValueOnce({ rows: [{ warehouse_id: 'warehouse', product_id: 'product', quantity: reservedQuantity }] })
       .mockResolvedValueOnce({ rows: [{ id: 'item', product_id: 'product', sku:'TREX-TEA', quantity: requiredQuantity }] })
@@ -19,14 +20,14 @@ describe('One-click order preparation', () => {
   it.each(['PENDING_PAYMENT', 'CANCELLED', 'SHIPPED', 'DELIVERED'])('rejects %s orders before opening a pick', async status => {
     const { query, service } = setup(status);
     await expect(service.prepareOrder('order', 'user')).rejects.toThrow('Ödemesi Onaylanan');
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(2);
   });
   it('prepares a processing COD order before packing',async()=>{const {service}=setup('PROCESSING',{id:'pick',status:'OPEN',warehouse_id:'warehouse'},2,true);await expect(service.prepareOrder('order','user')).resolves.toMatchObject({status:'COMPLETED'});});
   it('does not bypass payment for processing transfers',async()=>{const {service}=setup('PROCESSING',{id:'pick',status:'OPEN'},2,false);await expect(service.prepareOrder('order','user')).rejects.toThrow('Hazırlama Aşamasında');});
   it('does not duplicate already completed preparation', async () => {
     const { query, service } = setup('PAID', { id: 'pick', status: 'COMPLETED' });
     await expect(service.prepareOrder('order', 'user')).resolves.toMatchObject({ id: 'pick', replayed: true });
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(3);
   });
   it('accepts PostgreSQL quantities returned as strings', async () => {
     const {query,service}=setup('PAID',undefined,2,false,'2');
@@ -36,12 +37,12 @@ describe('One-click order preparation', () => {
   it('identifies a reservation held in a different warehouse from the existing pick', async () => {
     const {query,service} = setup('PAID',{id:'pick',status:'OPEN',warehouse_id:'other-warehouse'});
     await expect(service.prepareOrder('order','user')).rejects.toThrow('hazırlık kaydındaki depodan farklı');
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   });
   it('rejects incomplete reservations before writing preparation', async () => {
     const { query, service } = setup('PAID', undefined, 1);
     await expect(service.prepareOrder('order', 'user')).rejects.toThrow('TREX-TEA: gereken 2, ayrılan 1');
-    expect(query).toHaveBeenCalledTimes(4);
+    expect(query).toHaveBeenCalledTimes(5);
   });
   it('reopens an unpacked cancelled pick using only the units left after a partial return', async () => {
     const { query, service } = setup('PAID', { id: 'original-pick', status: 'CANCELLED', warehouse_id: 'warehouse' }, 3, true, '3');

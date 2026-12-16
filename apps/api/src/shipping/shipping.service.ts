@@ -135,13 +135,22 @@ export class ShippingService {
     const found=await this.aras.verifyRegisteredShipment(integrationCode,row.package_barcode);
     return {orderNumber:row.order_number,integrationCode,packageBarcode:row.package_barcode,found,checkedAt:new Date().toISOString()};
   }
+  private async assertRegistrationAllowed(client:PoolClient,orderId:string) {
+    // Read return rows after the order lock is held, including returns approved while it was waiting.
+    const current=(await client.query<{sales_status:string;fulfillment_hold:boolean}>(`
+      SELECT ${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold FROM orders o WHERE o.id=$1
+    `,[orderId])).rows[0];
+    if(!current)throw new NotFoundException('Kargolanabilir sipariş bulunamadı.');
+    if(current.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş için kargo kaydı oluşturulamaz.');
+    if(current.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan yeni kargo kaydı oluşturulamaz.');
+  }
+
   async create(orderId: string, userId?: string) {
     const result = await this.db.transaction(async client => {
       const locked = await client.query<{locked:boolean}>(`SELECT pg_try_advisory_xact_lock(hashtextextended('trex.shipment:' || $1::uuid::text,0)) AS locked`,[orderId]);
       if (!locked.rows[0]?.locked) throw new ConflictException('Bu Siparişin Kargo Kaydı Şu Anda İşleniyor.');
-      const existing = await client.query<{ id: string; status: string; sales_status?:string;fulfillment_hold?:boolean; tracking_number: string | null;provider:string;provider_reference:string|null;provider_payload:unknown;package_barcode:string|null;order_number:string;order_status:string;tracking_direction_code:string|null }>(`SELECT s.id,s.status,s.tracking_number,s.provider,s.provider_reference,s.provider_payload,s.tracking_direction_code,o.order_number,o.status AS order_status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${shipmentBarcode} AS package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`, [orderId]);
-      if(existing.rows[0]?.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş için kargo kaydı oluşturulamaz.');
-      if(existing.rows[0]?.fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan yeni kargo kaydı oluşturulamaz.');
+      const existing = await client.query<{ id: string; status: string; tracking_number: string | null;provider:string;provider_reference:string|null;provider_payload:unknown;package_barcode:string|null;order_number:string;order_status:string;tracking_direction_code:string|null }>(`SELECT s.id,s.status,s.tracking_number,s.provider,s.provider_reference,s.provider_payload,s.tracking_direction_code,o.order_number,o.status AS order_status,${shipmentBarcode} AS package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`, [orderId]);
+      if(existing.rows[0])await this.assertRegistrationAllowed(client,orderId);
       if (existing.rows[0]?.tracking_direction_code === '3') throw new ConflictException('Aras tarafından iade bildirilen gönderi yeniden kaydedilemez. İade işlemlerini kontrol edin.');
       if (existing.rows[0]?.status === 'CREATED') {
         const row=existing.rows[0];
@@ -161,10 +170,9 @@ export class ShippingService {
         return {value:{shipmentId:row.id,trackingNumber:row.tracking_number===row.order_number?null:row.tracking_number,replayed:true}};
       }
       if(existing.rows[0]&&!['CREATED','FAILED'].includes(existing.rows[0].status))throw new ConflictException('Bu Gönderi Durumunda Yeni Kargo Kaydı Oluşturulamaz');
-      const order = await client.query<{ id: string; order_number:string; sales_status?:string;fulfillment_hold?:boolean; total_amount:string; currency:string; payment_provider:string }>(`SELECT o.id,o.order_number,o.total_amount,o.currency,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,(SELECT p.provider FROM payments p WHERE p.checkout_id=o.checkout_id ORDER BY p.created_at DESC,id DESC LIMIT 1) AS payment_provider FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PROCESSING' FOR UPDATE OF o`, [orderId]); if (!order.rows[0]) throw new NotFoundException('Kargolanabilir sipariş bulunamadı. Sipariş önce paketleme adımını tamamlamalıdır.');
+      const order = await client.query<{ id: string; order_number:string; total_amount:string; currency:string; payment_provider:string }>(`SELECT o.id,o.order_number,o.total_amount,o.currency,(SELECT p.provider FROM payments p WHERE p.checkout_id=o.checkout_id ORDER BY p.created_at DESC,id DESC LIMIT 1) AS payment_provider FROM orders o WHERE o.id=$1 AND o.archived_at IS NULL AND o.status='PROCESSING' FOR UPDATE OF o`, [orderId]); if (!order.rows[0]) throw new NotFoundException('Kargolanabilir sipariş bulunamadı. Sipariş önce paketleme adımını tamamlamalıdır.');
       if (order.rows[0].payment_provider==='marketplace') throw new ConflictException('Bu siparişin gönderimi mağazanın kargo etiketi üzerinden yürütülür.');
-      if(order.rows[0].sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş sipariş için kargo kaydı oluşturulamaz.');
-      if(order.rows[0].fulfillment_hold)throw new ConflictException('Onaylı iade süreci tamamlanmadan yeni kargo kaydı oluşturulamaz.');
+      if(!existing.rows[0])await this.assertRegistrationAllowed(client,orderId);
       const address = await client.query<Address>('SELECT recipient_name,phone,city,district,address_line,postal_code FROM order_addresses WHERE order_id=$1', [orderId]); if (!address.rows[0]) throw new ConflictException('Sipariş teslimat adresi bulunamadı');
       const packed = await client.query<{ package_barcode: string | null }>(`SELECT pk.package_barcode FROM packing_sessions pk JOIN picking_sessions ps ON ps.id=pk.picking_session_id WHERE ps.order_id=$1 AND pk.packed_at IS NOT NULL ORDER BY pk.packed_at DESC LIMIT 1`, [orderId]);
       if (!packed.rows[0]?.package_barcode) throw new ConflictException('Kargo kaydı için paketleme tamamlanmalı ve paket barkodu oluşturulmuş olmalı');

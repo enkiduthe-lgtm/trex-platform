@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { usePathname, useSearchParams } from 'next/navigation';
 import styles from './live-support-widget.module.css';
 
 import {ProfileAvatar} from "./profile-avatar";
@@ -26,6 +27,13 @@ function validateConversation(value:unknown):Conversation|null{
 async function readError(response:Response){try{const value=await response.json();return typeof value?.message==='string'?value.message:'İşlem tamamlanamadı. Tekrar deneyin.';}catch{return 'İşlem tamamlanamadı. Tekrar deneyin.';}}
 
 export function LiveSupportWidget(){
+ const pathname=usePathname();
+ const params=useSearchParams();
+ const isDealerEntry=(pathname==='/giris'||pathname==='/sifre-sifirla')&&params.get('rol')==='bayi';
+ return isDealerEntry?null:<SupportDock />;
+}
+
+function SupportDock(){
  const [open,setOpen]=useState(false),[saved,setSaved]=useState<StoredSession|null>(null),[conversation,setConversation]=useState<Conversation|null>(null);
  const [form,setForm]=useState({contactName:'',contactEmail:'',contactPhone:'',subject:'',message:''});
  const [reply,setReply]=useState(''),[busy,setBusy]=useState(false),[recovering,setRecovering]=useState(false),[recoveryNotFound,setRecoveryNotFound]=useState(false),[conversationNotFound,setConversationNotFound]=useState(false),[message,setMessage]=useState('');

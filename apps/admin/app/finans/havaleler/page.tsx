@@ -15,7 +15,7 @@ import {createRequestGate} from '../../lib/async-controls';
 type Collection = { candidates?:string[]; collection_version?:string; id: string; account_id: string; account_name: string; currency: string; amount: string; payment_status: string | null; counterparty_name: string | null; reference_number: string | null; description: string; occurred_at: string };
 type Transfer = Collection & { kind: string; order_number: string | null; order_id: string | null; approved_at: string | null };
 type Approval = { outstandingAmount: number };
-type CollectionDraft = { id:string; accountId:string; amount:string; counterpartyName:string; referenceNumber:string; description:string };
+type CollectionDraft = { id:string; accountId:string; amount:string; counterpartyName:string; referenceNumber:string; description:string; expectedVersion?:string };
 const statusLabels: Record<string,string> = { PENDING: 'Bekliyor', COLLECTION_PENDING: 'Tahsilat Bekliyor', PARTIALLY_PAID: 'Kısmen Ödendi', PAID: 'Ödendi', REFUNDED: 'İade Edildi', OVERDUE: 'Gecikmiş' };
 type Account = { id: string; name: string; currency: string; is_active: boolean };
 type User = { user: { role: string } };
@@ -156,7 +156,7 @@ function CollectionsContent() {
     if(!canEdit||loading||actionLock.current||item.payment_status==='PAID')return;
     if(editingId===item.id){editForm.current?.focus();return;}
     setMessage('');
-    setEditing({id:item.id,accountId:item.account_id,amount:item.amount,counterpartyName:item.counterparty_name??'',referenceNumber:item.reference_number??'',description:item.description});
+    setEditing({id:item.id,accountId:item.account_id,amount:item.amount,counterpartyName:item.counterparty_name??'',referenceNumber:item.reference_number??'',description:item.description,expectedVersion:item.collection_version});
   }
   async function updateCollection(event:FormEvent){
     event.preventDefault();
@@ -166,7 +166,7 @@ function CollectionsContent() {
     }
     actionLock.current=true;setBusy(true);
     try{
-      await api(`/admin/finance/collections/${editing.id}`,{method:'PATCH',body:JSON.stringify({accountId:editing.accountId,amount:Number(editing.amount),counterpartyName:editing.counterpartyName.trim()||undefined,referenceNumber:editing.referenceNumber.trim()||undefined,description:editing.description.trim()})});
+      await api(`/admin/finance/collections/${editing.id}`,{method:'PATCH',body:JSON.stringify({accountId:editing.accountId,amount:Number(editing.amount),counterpartyName:editing.counterpartyName.trim()||undefined,referenceNumber:editing.referenceNumber.trim()||undefined,description:editing.description.trim(),expectedVersion:editing.expectedVersion})});
       if(!pageAlive.current)return;
       const updatedId = editing.id;
       setOrders(current => {
@@ -176,7 +176,13 @@ function CollectionsContent() {
       });
       setEditing(null);
       await load('Gelen havale bilgileri güncellendi.');
-    }catch(error){if(pageAlive.current)setMessage(error instanceof Error?error.message:'Gelen havale güncellenemedi.');}
+    }catch(error){
+      if(!pageAlive.current)return;
+      if(error instanceof ApiError && error.status===409){
+        setEditing(null);
+        await load(error.message);
+      }else setMessage(error instanceof Error?error.message:'Gelen havale güncellenemedi.');
+    }
     finally{actionLock.current=false;if(pageAlive.current)setBusy(false);}
   }
 
