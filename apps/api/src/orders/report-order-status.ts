@@ -1,4 +1,11 @@
 // Report status is derived without changing the order or warehouse workflow.
+// Inspected units still await financial settlement. Keep them separate from finalized returns.
+export function pendingRefundQuantity(scope:'order'|'line') {
+  return `(SELECT COALESCE(SUM(pending_item.quantity),0)::int
+    FROM returns pending_return JOIN return_items pending_item ON pending_item.return_id=pending_return.id
+    WHERE pending_return.order_id=o.id AND pending_return.status='INSPECTED'
+    ${scope==='line'?'AND pending_item.order_item_id=oi.id':''})`;
+}
 export const netItemQuantity = `GREATEST(oi.quantity-COALESCE((
   SELECT SUM(ri.quantity) FROM return_items ri JOIN returns r ON r.id=ri.return_id
   WHERE ri.order_item_id=oi.id AND r.order_id=oi.order_id AND r.status='REFUNDED'

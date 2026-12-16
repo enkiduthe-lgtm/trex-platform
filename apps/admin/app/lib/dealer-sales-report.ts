@@ -1,7 +1,7 @@
 import { financeDate } from './finance-report';
 import { currencyTotals } from './report-totals';
 
-export type DealerSale = { item_id:string; dealer_id:string; dealer_code:string; company_name:string; dealer_level_id:string|null; dealer_level_name:string|null; order_id:string; order_number:string; created_at:string; status:string; total_amount:string; currency:string; product_name:string; sku:string; quantity:number; unit_amount:string; line_total:string; net_quantity?:number; net_line_total?:string; payment_status:string };
+export type DealerSale = { item_id:string; dealer_id:string; dealer_code:string; company_name:string; dealer_level_id:string|null; dealer_level_name:string|null; order_id:string; order_number:string; created_at:string; status:string; total_amount:string; currency:string; product_name:string; sku:string; quantity:number; unit_amount:string; line_total:string; pending_refund_quantity?:number; net_quantity?:number; net_line_total?:string; payment_status:string };
 export function groupDealerSales(rows:DealerSale[],mode:'dealer'|'product'|'day') {
   const groups=new Map<string,{label:string;level:string;currency:string;status:string;orders:Set<string>;quantity:number;amounts:{currency:string;amount:string}[];netQuantity:number;netAmounts:{currency:string;amount:string}[]}>();
   for(const row of rows){

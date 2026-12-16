@@ -16,6 +16,11 @@ describe('DealersService', () => {
     expect(sql).toContain("NULLIF(trim(metadata->>'dealerLevelName'),'') AS level_name");
     expect(sql).toContain('COALESCE(a.level_name,l.name) AS dealer_level_name');
     expect(sql).toContain('LEFT JOIN dealer_levels l ON l.id=a.level_id');
+    expect(sql).toContain("pending_return.status='INSPECTED'");
+    expect(sql).toContain('pending_return.order_id=o.id');
+    expect(sql).toContain('pending_item.order_item_id=oi.id');
+    expect(sql).toContain('AS pending_refund_quantity');
+    expect(sql).toContain("r.status='REFUNDED'");
     expect(sql).not.toContain('l.id=d.dealer_level_id');
   });
 });

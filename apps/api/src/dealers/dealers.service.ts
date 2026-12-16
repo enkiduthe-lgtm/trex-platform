@@ -1,4 +1,4 @@
-import { completedRefundAmount, netItemQuantity, netOrderAmount, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from '../orders/report-order-status';
+import { pendingRefundQuantity, completedRefundAmount, netItemQuantity, netOrderAmount, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from '../orders/report-order-status';
 import { reportPeriod } from '../orders/report-period';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -98,7 +98,7 @@ export class DealersService {
     const search=product?.trim().replace(/[\\%_]/g,'\\$&')||null;
     return (await this.db.query(`${this.dealerOrderSource()} SELECT d.id AS dealer_id,d.code AS dealer_code,d.company_name,a.level_id AS dealer_level_id,COALESCE(a.level_name,l.name) AS dealer_level_name,o.id AS order_id,o.order_number,o.created_at,report.status,o.total_amount,o.currency,
       oi.id AS item_id,oi.product_name,oi.sku,oi.quantity,oi.unit_amount,(oi.quantity*oi.unit_amount)::text AS line_total,
-      units.net_quantity::int,(units.net_quantity*oi.unit_amount)::text AS net_line_total,COALESCE(payment.status::text,'') AS payment_status
+      ${pendingRefundQuantity('line')} AS pending_refund_quantity,units.net_quantity::int,(units.net_quantity*oi.unit_amount)::text AS net_line_total,COALESCE(payment.status::text,'') AS payment_status
       FROM dealer_orders a JOIN orders o ON o.id::text=a.entity_id JOIN dealers d ON d.id=a.dealer_id JOIN order_items oi ON oi.order_id=o.id LEFT JOIN dealer_levels l ON l.id=a.level_id
       LEFT JOIN shipments s ON s.order_id=o.id
       CROSS JOIN LATERAL (SELECT ${orderQueueStatusSql} AS status) report

@@ -30,7 +30,7 @@ import { clearPendingOrderIntent, isDefinitiveOrderRejection, restorePendingOrde
 type Summary = { company_name: string; code: string; level_name?:string|null; has_primary_iban?:boolean; dealer_balance: string; order_count: string; delivered_count:string; delivered_try:string; agreement_accepted_at: string | null; agreement?:DealerAgreement|null };
 type Product = PortalProduct;
 type Options = { exchangeRate?:number; products: Product[]; warehouses: { id: string; name: string }[] };
-type Order = DealerOrderHistory & { id: string; can_cancel?: boolean; fulfillment_hold?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
+type Order = DealerOrderHistory & { id: string; can_cancel?: boolean; pending_refund_quantity?:number; fulfillment_hold?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
 type CreatedOrder = Pick<Order,'id'|'order_number'|'status'|'total_amount'|'currency'> & {replayed?:boolean; openPayment?:boolean};
 type OrderDetail = DealerOrderDetail;
 type Ledger = { id: string; direction: string; amount: string; currency: string; description: string; reference_type: string; created_at: string };
@@ -397,8 +397,8 @@ export default function DealerPortal() {
     if (tab === 'Siparişlerim') {
       const totals = currencyTotals(shownOrders.filter(row => !['CANCELLED', 'REFUNDED'].includes(row.status)).map(row => ({ currency: row.currency, amount: row.net_amount ?? row.total_amount })));
       downloadXlsx('bayi-siparislerim.xlsx', 'Siparişlerim', [...period,
-        ['Sipariş No', 'Tarih', 'Sipariş Tutarı', 'İade', 'İade Sonrası Tutar', 'Para Birimi', 'Durum', 'Alıcı', 'Ürünler ve Adetleri', 'Takip Numarası'],
-        ...shownOrders.map(row => [row.order_number, date(row.created_at), Number(row.total_amount), Number(row.refunded_amount ?? 0), Number(row.net_amount ?? row.total_amount), row.currency, statuses[row.status] ?? row.status, row.recipient_name??'', dealerOrderProductsLabel(row), row.tracking_number??'']),
+        ['Sipariş No', 'Tarih', 'Sipariş Tutarı', 'İade', 'İade Sonrası Tutar', 'Para Birimi', 'Durum', 'Alıcı', 'Ürünler ve Adetleri', 'Takip Numarası', 'Finans İadesi Bekleyen Adet'],
+        ...shownOrders.map(row => [row.order_number, date(row.created_at), Number(row.total_amount), Number(row.refunded_amount ?? 0), Number(row.net_amount ?? row.total_amount), row.currency, statuses[row.status] ?? row.status, row.recipient_name??'', dealerOrderProductsLabel(row), row.tracking_number??'',row.pending_refund_quantity??'']),
         [], ['Net Sipariş Toplamı'], ...totals.map(row => ['Toplam', '', '', '', Number(row.amount), row.currency]),
       ]);
     } else if (tab === 'Kargo Takibi') {
@@ -653,7 +653,7 @@ export default function DealerPortal() {
           <td><strong>{row.recipient_name||'Alıcı bilgisi bulunamadı'}</strong>
             {row.items?.length?<ul className={styles.orderProducts}>{dealerOrderProductLines(row).map(item=><li key={item.key}><span>{item.product_name}</span><b>{item.quantity} adet</b></li>)}</ul>:<small>Ürün bilgileri için detayı açın.</small>}
           </td>
-          <td>{money(row.total_amount,row.currency)}{refundSummary(row)}</td>
+          <td>{money(row.total_amount,row.currency)}{refundSummary(row)}{!!row.pending_refund_quantity&&<small>{row.pending_refund_quantity} adet için finans iadesi bekleniyor.</small>}</td>
           <td><span className={styles.statusBadge}>{statuses[row.status]??row.status}</span>{row.fulfillment_hold&&<small>Onaylı iade nedeniyle bekletiliyor</small>}{row.tracking_number&&<small>Takip: {row.tracking_number}</small>}</td>
           <td><div className={styles.orderActions}>
             {['REGISTERED','SHIPPED','DELIVERED','CARRIER_RETURN'].includes(row.status)&&<button type="button" className="secondary" onClick={()=>openTracking(row.id)}>Kargo Hareketleri</button>}
