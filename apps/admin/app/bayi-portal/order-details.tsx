@@ -14,7 +14,7 @@ export type DealerOrderDetail = {
   items:{id:string;product_name:string;sku:string;quantity:number;unit_amount:string;line_total:string}[];
   address:{recipient_name:string;phone:string;city:string;district:string;address_line:string;postal_code:string|null}|null;
   returns?:{id:string;status:string;requested_at:string;completed_at:string|null;quantity:number;refund_amount:string|null;refund_currency:string|null;refunded_to_wallet?:boolean}[];
-  commissions?:{id:string;order_item_id:string|null;amount:string;currency:string;status:string;entry_kind:string;created_at:string;available_at:string|null;note:string|null}[];
+  commissions?:{refund_excess?:string|null;id:string;order_item_id:string|null;amount:string;currency:string;status:string;entry_kind:string;created_at:string;available_at:string|null;note:string|null}[];
   deductions?:{id:string;amount:string;currency:string;note:string;created_at:string}[];
 };
 const money=(amount:string,currency:string)=>Number(amount).toLocaleString('tr-TR',{style:'currency',currency});
@@ -79,7 +79,7 @@ export function OrderDetails({order,onClose,onTrack,onOpenCommissions,onUseDeliv
     <p>Kullanılabilir toplam bakiyenizi Primlerim bölümünden görebilirsiniz.</p>
     <div className={styles.table}><table><thead><tr><th>Prim tarihi</th><th>Ürün</th><th>Prim hareketi</th><th>Durum</th><th>Açıklama</th></tr></thead><tbody>
       {commissions.map(row=><tr key={row.id}><td>{financeDateTime(row.entry_kind==='REVERSAL'?row.created_at:row.available_at??row.created_at)}</td><td>{order.items.find(item=>item.id===row.order_item_id)?.product_name??'Sipariş primi'}</td>
-        <td>{money(row.amount,row.currency)}</td><td>{row.entry_kind==='REVERSAL'?'Prim ters kaydı':commissionStatuses[row.status]??row.status}</td><td>{row.note??'—'}</td></tr>)}
+        <td>{money(row.amount,row.currency)}</td><td>{row.entry_kind==='REVERSAL'?'Prim ters kaydı':commissionStatuses[row.status]??row.status}</td><td>{row.note??'—'}{Number(row.refund_excess)>0&&<strong role="alert">İade sonrası {money(row.refund_excess!,row.currency)} prim farkı için destekle görüşün.</strong>}</td></tr>)}
       {deductions.map(row=><tr key={'fee-'+row.id}><td>{financeDateTime(row.created_at)}</td><td>İade kargosu</td><td>−{money(row.amount,row.currency)}</td><td>Kesinti</td><td>{row.note}</td></tr>)}
       {!commissions.length&&!deductions.length&&<tr><td colSpan={5}>Bu sipariş için henüz prim hareketi kaydedilmemiş.</td></tr>}
     </tbody></table></div>

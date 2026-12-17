@@ -1,0 +1,45 @@
+// Outer e is the earning. Apply the same cumulative cent rounding as reverseForOrder.
+export const refundExcessSql = `CASE WHEN e.entry_kind='EARN'
+ AND e.status IN ('CONFIRMED','AVAILABLE','PAID','PENDING')
+ AND (e.dealer_id IS NOT NULL OR e.calculation_source='STAFF_CHANNEL_POOL_V1')
+ THEN (SELECT GREATEST(0,
+   trunc(e.amount*100*LEAST(oi.quantity,returned.units)/NULLIF(oi.quantity,0))/100
+   + COALESCE((SELECT SUM(adj.amount) FROM commission_entries adj
+       WHERE adj.source_entry_id=e.id AND adj.entry_kind='REVERSAL' AND adj.currency=e.currency),0)
+ )::numeric(18,2)::text
+ FROM order_items oi CROSS JOIN LATERAL (
+   SELECT SUM(ri.quantity) AS units FROM return_items ri JOIN returns r ON r.id=ri.return_id
+   WHERE r.order_id=e.order_id AND ri.order_item_id=oi.id AND r.status='REFUNDED'
+ ) returned
+ WHERE oi.id=e.order_item_id AND oi.order_id=e.order_id AND returned.units>0 AND oi.quantity>0)
+ END`;
+
+// One row per returned line and recipient, even if the order has been archived.
+// Pending returns are shown separately, never charged against an earning.
+export const refundAuditReportSql = `
+WITH affected AS (
+ SELECT r.order_id,ri.order_item_id,
+   COALESCE(SUM(ri.quantity) FILTER (WHERE r.status='REFUNDED'),0)::int AS settled,
+   COALESCE(SUM(ri.quantity) FILTER (WHERE r.status IN ('APPROVED','RECEIVED','INSPECTED')),0)::int AS pending
+ FROM returns r JOIN return_items ri ON ri.return_id=r.id
+ WHERE r.status IN ('APPROVED','RECEIVED','INSPECTED','REFUNDED')
+ GROUP BY r.order_id,ri.order_item_id
+)
+SELECT o.order_number,o.archived_at IS NOT NULL AS archived,oi.sku,a.settled,a.pending,
+ CASE WHEN e.dealer_id IS NOT NULL THEN 'DEALER'
+      WHEN e.calculation_source='STAFF_CHANNEL_POOL_V1' THEN e.staff_role::text
+      WHEN e.id IS NOT NULL THEN 'LEGACY' END AS role,
+ u.email AS recipient,e.currency,e.amount::text AS earned,e.status::text AS status,
+ ${refundExcessSql} AS excess,
+ CASE WHEN e.status='PAID' AND e.calculation_source='STAFF_CHANNEL_POOL_V1'
+      THEN e.staff_paid_amount::text END AS paid,
+ CASE WHEN e.status='PAID' AND e.calculation_source='STAFF_CHANNEL_POOL_V1'
+        AND e.staff_paid_amount IS NOT NULL AND a.settled BETWEEN 1 AND oi.quantity
+      THEN GREATEST(0,e.staff_paid_amount-e.amount+
+        trunc(e.amount*100*a.settled/NULLIF(oi.quantity,0))/100)::numeric(18,2)::text
+ END AS paid_excess
+FROM affected a JOIN orders o ON o.id=a.order_id
+JOIN order_items oi ON oi.order_id=o.id AND oi.id=a.order_item_id
+LEFT JOIN commission_entries e ON e.order_id=o.id AND e.order_item_id=oi.id AND e.entry_kind='EARN'
+LEFT JOIN users u ON u.id=e.recipient_user_id
+ORDER BY o.order_number DESC,oi.id,e.id`;

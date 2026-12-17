@@ -10,6 +10,12 @@ export const walletSql = `WITH earned AS (
  + CASE WHEN $2='TRY' THEN COALESCE((SELECT SUM(amount) FROM dealer_commission_spends WHERE dealer_id=$1),0)-COALESCE((SELECT SUM(amount) FROM dealer_prim_refunds WHERE dealer_id=$1),0) ELSE 0 END AS amount
 )
 SELECT (earned.total-debit.amount)::text AS available,(earned.eligible-debit.amount)::text AS eligible FROM earned,debit`;
+// Use only fixed SQL identifiers here. Exclude the current request just as decide/pay do.
+export const payoutReviewWalletSql = walletSql
+  .replace(/\$1\b/g,'r.dealer_id')
+  .replace(/\$2\b/g,'r.currency')
+  .replace(/\$3\b/g,'r.id');
+
 export async function dealerWallet(db: WalletClient, dealerId: string, currency='TRY', excludeRequest?: string) {
   return (await db.query<{available:string;eligible:string}>(walletSql,[dealerId,currency,excludeRequest??null])).rows[0];
 }

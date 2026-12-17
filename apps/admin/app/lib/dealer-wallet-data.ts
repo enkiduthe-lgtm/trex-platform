@@ -1,7 +1,11 @@
 type Earning={id:string;amount:string;currency:string;status:string;entry_kind:string;created_at:string;period_at?:string;available_at:string|null;note:string|null;order_id?:string;order_number:string;product_name:string;sku:string;quantity:number;unit_amount:string};
-type Payout={id:string;request_key?:string;amount:string;currency:string;status:string;due_date:string;scheduled_date?:string;created_at:string;paid_at:string|null;reference_number:string|null;note:string|null};
+type Payout={balance_sufficient?:boolean|null;id:string;request_key?:string;amount:string;currency:string;status:string;due_date:string;scheduled_date?:string;created_at:string;paid_at:string|null;reference_number:string|null;note:string|null};
 type Fee={id:string;amount:string;currency:string;note:string;created_at:string;order_id?:string;order_number:string};
 type Spend={id:string;amount:string;currency:string;created_at:string;order_id?:string;order_number:string;kind:string};
+export function cashRequestLimit(balance:{available:string;eligible:string}) {
+  const limit=Math.min(Number(balance.available),Number(balance.eligible));
+  return Number.isFinite(limit)?Math.max(0,limit):0;
+}
 export type DealerWalletData={balance:{available:string;eligible:string};requests:Payout[];deductions:Fee[];earnings:Earning[];sales:{month:string;currency:string;order_count:number;amount:string}[];spends:Spend[]};
 
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
@@ -19,6 +23,7 @@ export function validateDealerWallet(value:unknown):DealerWalletData {
   for(const key of ['requests','deductions','earnings','sales','spends'])if(!Array.isArray(value[key]))return fail();
   const rows=value as Record<string,unknown[]>;
   for(const row of rows.requests){
+    if(!object(row)||row.balance_sufficient!=null&&typeof row.balance_sufficient!=='boolean')return fail();
     if(!base(row)||!['REQUESTED','APPROVED','PAID','REJECTED','CANCELLED'].includes(String(row.status))||!date(row.due_date)||row.scheduled_date!=null&&!date(row.scheduled_date)||row.paid_at!==null&&!date(row.paid_at)||!['request_key','reference_number','note'].every(key=>optionalString(row,key)))return fail();
   }
   for(const row of rows.earnings){

@@ -14,6 +14,8 @@ type UserRequest = Request & { user: RequestUser };
 @Controller('admin/commissions') @UseGuards(JwtAuthGuard, RolesGuard) @RequireRoles(Roles.SUPER_ADMIN, Roles.ADMIN, Roles.FINANCE)
 export class CommissionsController {
   constructor(private readonly commissions: CommissionsService,private readonly staffChannels:StaffChannelService) {}
+  @Get('refund-audit') @RequireRoles(Roles.SUPER_ADMIN)
+  refundAudit(@Req() req:UserRequest) { return this.staffChannels.refundAudit(req.user); }
   @Get('channel-pools') channelPools(@Req() req:UserRequest,@Query('month') month?:string){return this.staffChannels.view(req.user,month);}
   @Post('channel-pools/settings') @RequireRoles(Roles.SUPER_ADMIN) settings(@Body() dto:StaffSettingsDto,@Req() req:UserRequest){return this.staffChannels.settings(dto,req.user);}
   @Post('channel-pools/rates') @RequireRoles(Roles.SUPER_ADMIN) rate(@Body() dto:StaffRateDto,@Req() req:UserRequest){return this.staffChannels.rate(dto,req.user);}

@@ -11,6 +11,7 @@ import { currencyTotals, multiplyMoney } from '../lib/report-totals';
 import { dealerPackSummary } from '../lib/dealer-pack-summary';
 import { downloadXlsx } from '../lib/xlsx';
 import styles from './portal.module.css';
+import { verifiedCommissionBalances } from '../lib/commission-balances';
 import { WalletPanel, createWalletView } from './wallet-panel';
 import { TrackingPanel } from './tracking-panel';
 import { ProductCatalog, type PortalProduct } from './product-catalog';
@@ -132,6 +133,8 @@ export default function DealerPortal() {
   const balances = useMemo(() => currencyTotals(ledger.map(row => ({ currency: row.currency, amount: row.direction === 'DEBIT' ? row.amount : `-${row.amount}` }))), [ledger]);
   const [available, setAvailable] = useState<{ currency: string; amount: string }[]>([]);
   const totals = useMemo(() => currencyTotals(items.map(row => ({ currency: row.currency, amount: lineTotal(row) }))), [items]);
+  const [checkingBalance,setCheckingBalance]=useState(false);
+  const balanceUnavailable=form.paymentMethod==='COMMISSION'&&(checkingBalance||accountLoading||!!accountWarning||!available.some(row=>row.currency==='TRY'));
   const commissionBalance=available.find(row=>row.currency==='TRY')?.amount??'0';
   const commissionRemainder=currencyTotals([
     {currency:'TRY',amount:commissionBalance},
@@ -199,14 +202,17 @@ export default function DealerPortal() {
         );
         const [account, products, listed, movements, deliveries, commissionBalances] = await Promise.all([
           api<Summary>('/dealer-portal/summary'), pricing, api<Order[]>('/dealer-portal/orders'),
-          api<Ledger[]>('/dealer-portal/ledger'), api<Shipment[]>('/dealer-portal/shipments'), api<{ currency: string; amount: string }[]>('/dealer-portal/commission-balances'),
+          api<Ledger[]>('/dealer-portal/ledger'), api<Shipment[]>('/dealer-portal/shipments'), api<unknown>('/dealer-portal/commission-balances').then(verifiedCommissionBalances).catch(error=>{
+            if(error instanceof ApiError && [401,403].includes(error.status))throw error;
+            return null;
+          }),
         ]);
         if(!active())return false;
         setEmail(me.user.email);setSummary(account);setOptions(products.value??{products:[],warehouses:[]});setCreationError(products.error);
-        setOrders(listed);setLedger(movements);setShipments(deliveries);setAvailable(commissionBalances);setHistoryError('');setAccountWarning('');
+        setOrders(listed);setLedger(movements);setShipments(deliveries);setAvailable(commissionBalances??[]);setHistoryError('');setAccountWarning(commissionBalances?'':'Prim bakiyesi alınamadı. Primle ödeme için bakiyenizi yenileyin.');
         setForm(current => ({ ...current, contactEmail: current.contactEmail || me.user.email }));portalReady.current=true;setReady(true);
         return true;
-      }catch(error){if(active())throw error;return false;}finally{if(active())setAccountLoading(false);}
+      }catch(error){if(active()){setAccountWarning('Güncel bakiye doğrulanamadı. Bilgileri yenileyin.');throw error;}return false;}finally{if(active()){setAccountLoading(false);setCheckingBalance(false);}}
     })();
     fullLoad.current=currentLoad;
     try{return await currentLoad;}finally{
@@ -226,17 +232,25 @@ export default function DealerPortal() {
       if(portalAlive.current&&epoch===portalEpoch.current)setMessage(confirmation + ' Güncel Bilgiler Yüklenemedi. Bilgileri Yenile Düğmesini Kullanın.');
     }
   }
+  useEffect(()=>{
+    if(!ready||tab!=='Yeni Sipariş'||form.paymentMethod!=='COMMISSION')return;
+    const renew=()=>{if(document.visibilityState==='visible')void refreshAccountSummary();};
+    renew();
+    document.addEventListener('visibilitychange',renew);
+    return ()=>document.removeEventListener('visibilitychange',renew);
+  },[ready,tab,form.paymentMethod]);
   async function refreshAccountSummary() {
     if(!portalAlive.current)return;
     if(actionLock.current||fullLoad.current){accountRefreshQueued.current=true;return;}
-    const ticket=accountSummaryGate.current.begin();
+    const ticket=accountSummaryGate.current.begin();setCheckingBalance(true);
     try {
       const [account,movements,commissionBalances]=await Promise.all([
         api<Summary>('/dealer-portal/summary'),api<Ledger[]>('/dealer-portal/ledger'),
         api<{currency:string;amount:string}[]>('/dealer-portal/commission-balances'),
       ]);
-      if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket)){setSummary(account);setLedger(movements);setAvailable(commissionBalances);setAccountWarning('');}
+      if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket)){setSummary(account);setLedger(movements);setAvailable(verifiedCommissionBalances(commissionBalances));setAccountWarning('');}
     } catch {if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket))setAccountWarning('Hesap özeti yenilenemedi. Bilgileri Yenile düğmesini kullanın.');}
+    finally{if(portalAlive.current&&accountSummaryGate.current.isCurrent(ticket))setCheckingBalance(false);}
   }
   async function openOrder(id:string) {
     await action(async()=>{
@@ -366,6 +380,8 @@ export default function DealerPortal() {
     const active=()=>portalAlive.current&&epoch===portalEpoch.current;
     actionLock.current = true;
     historyGate.current.invalidate();accountSummaryGate.current.invalidate();
+    if(checkingBalance)accountRefreshQueued.current=true;
+    setCheckingBalance(false);
     setBusy(true); setMessage('');
     try { await work(); } catch (error) { if(active())setMessage(error instanceof Error ? error.message : 'İşlem Tamamlanamadı.'); } finally {
       actionLock.current = false;if(active())setBusy(false);
@@ -509,6 +525,7 @@ export default function DealerPortal() {
     const checkout=dealerCheckoutTotal(totals[0]?.amount??'0',form.paymentMethod,codServiceFee);
     if(!checkout||!checkout.positiveProducts)return setMessage('Ürün toplamı sıfırdan büyük olmalı. Satış fiyatlarını kontrol edin.');
     if(!checkout.withinLimit)return setMessage('Sipariş toplamı kayıt sınırını aşıyor. Ürün adetlerini veya satış fiyatlarını azaltın.');
+    if (balanceUnavailable) return setMessage('Prim bakiyenizi doğruladıktan sonra tekrar deneyin.');
     if (insufficientCommission) return setMessage('Primle ödeme için kullanılabilir priminiz siparişin tamamına yetmeli.');
     if (!items.every(item => item.currency === form.currency)) return setMessage('Sipariş ve ürün fiyatları aynı para biriminde olmalı.');
     const insufficient = items.find(item=>{
@@ -529,7 +546,9 @@ export default function DealerPortal() {
       }
       const intent=pendingOrder.current;
       if(!intent)return setMessage('Sipariş gönderimi hazırlanamadı. Bilgileri yenileyip tekrar deneyin.');
-      const result=await sendOrderRequest(intent);
+      let result;
+      try{result=await sendOrderRequest(intent);}
+      catch(error){if(delivery.paymentMethod==='COMMISSION')accountRefreshQueued.current=true;throw error;}
       if(!result)return;
       await finishCreatedOrder(result,viewTicket,delivery.currency,delivery.paymentMethod);
     });
@@ -596,7 +615,7 @@ export default function DealerPortal() {
   </div>
 </section>}
     <nav id="bayi-bolumleri" className={styles.tabs} aria-label="Bayi Paneli Bölümleri">{tabs.map(value => <button key={value} type="button" aria-pressed={tab === value} onClick={() => {setDeliveryCandidate(null);setCurrencyChange(null);setCancelCandidate(null);setTab(value);setHistoryStatus('ALL');requestAnimationFrame(()=>document.getElementById('bayi-bolumleri')?.scrollIntoView({block:'start'}));}}>{value}</button>)}</nav>
-    {tab==='Yeni Sipariş'&&<AccountSummary ready={ready} loading={accountLoading} orderCount={summary?.order_count} available={available} balances={balances}/>}
+    {tab==='Yeni Sipariş'&&<AccountSummary ready={ready} loading={accountLoading} orderCount={summary?.order_count} available={accountWarning?[]:available} balances={balances}/>}
     {['Siparişlerim', 'Cari Hesabım', 'Kargo Takibi'].includes(tab) && <section className={styles.box} aria-label="Tarih Filtresi"><div className={styles.grid}><label>Başlangıç Tarihi<input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label><label>Bitiş Tarihi<input type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} /></label><button type="button" className="secondary" onClick={() => { setDateFrom(''); setDateTo(''); }}>Tarihleri Temizle</button><button type="button" onClick={exportHistory} disabled={!ready || busy || !validRange || (!!historyError && ['Siparişlerim','Kargo Takibi'].includes(tab)) || (tab === 'Siparişlerim' ? !shownOrders.length : tab==='Kargo Takibi' ? !shownShipments.length : !shownLedger.length)}>Excel&apos;e Aktar</button></div><p>Filtreler tablolara, sipariş grafiklerine ve Excel raporuna uygulanır. Üstteki hesap bakiyeleri tüm dönemleri kapsar.</p>{!validRange && <p role="alert">Başlangıç Tarihi Bitiş Tarihinden Sonra Olamaz.</p>}</section>}
     {['Siparişlerim','Kargo Takibi'].includes(tab)&&<section className={styles.box} aria-label="Sipariş arama ve durum filtresi">
   <div className={styles.grid}>
@@ -638,11 +657,13 @@ export default function DealerPortal() {
       <h3 id="bayi-urun-secimi" tabIndex={-1}>{editingItemId?'Sepetteki Ürünü Düzenle':'Ürün Ekle'}</h3><div className={styles.grid}><label>Ürün<select value={form.productId} onChange={event => { change('productId', event.target.value); setPriceOverride('');setPackSize(1); }}><option value="">Ürün Seçin</option>{options.products.filter(row => row.amount !== null).map(row => <option key={row.id} value={row.id}>{row.name} · {money(row.amount!, row.currency || 'TRY')}</option>)}</select></label><label>Alım Seçeneği<select value={packSize} onChange={event=>{setPackSize(Number(event.target.value));setPriceOverride('');}}><option value="1">Tekli</option>{product?.packs?.map(pack=><option key={pack.size} value={pack.size}>{pack.size}’li · {money(pack.amount,product?.currency || form.currency)} Toplam</option>)}</select></label><label>{packSize===1?'Adet':'Paket Adedi'}<input type="number" min="1" max="100000" value={form.quantity} onChange={event => change('quantity', Number(event.target.value))} /></label><label>{packSize===1?'Satış Birim Fiyatı':'Satış Paket Toplam Fiyatı'}<input type="number" min={selectedBase ?? 0} step="0.01" value={priceOverride} placeholder={selectedBase ?? 'Önce Ürün Seçin'} onChange={event => setPriceOverride(event.target.value)} /></label><div className={styles.actions}>{packSize>1&&Number.isInteger(form.quantity)&&form.quantity>0&&<small>{form.quantity} Paket × {packSize} Adet = {form.quantity*packSize} Adet · Tek Sipariş</small>}<button type="button" disabled={busy} onClick={() => addItem()}>{editingItemId?'Değişikliği Kaydet':'Siparişe Ekle'}</button>{(editingItemId||form.productId||priceOverride||form.quantity!==1||packSize!==1)&&<button type="button" className="secondary" onClick={cancelItemEdit}>{editingItemId?'Düzenlemeden Vazgeç':'Ürün Girişini Temizle'}</button>}{form.productId&&!editingItemId&&<small>Seçili ürün henüz sepete eklenmedi. Siparişe Ekle düğmesini kullanın.</small>}</div></div>
       <div className={styles.table}><table><thead><tr><th>Ürün</th><th>Ürün Adedi</th><th>Satış Fiyatı</th><th>Satır Toplamı</th><th>İşlem</th></tr></thead><tbody>{items.map(row => <tr key={row.productId}><td>{options.products.find(p => p.id === row.productId)?.name}{cartIssues[row.productId]&&<p className={styles.fieldError} role="status">{cartIssues[row.productId].message}</p>}</td><td><input aria-label={`${options.products.find(p => p.id === row.productId)?.name ?? 'Ürün'} Adedi`} type="number" min={row.packSize??1} step={row.packSize??1} max="100000" value={row.quantity} disabled={busy||editingItemId===row.productId} onChange={event => updateQuantity(row.productId, Number(event.target.value))} />{row.packSize&&<small>{row.quantity/row.packSize} Paket × {row.packSize} Adet = {row.quantity} Adet</small>}</td><td>{row.packSize?`${row.packSize}’li Paket: `:''}{money(row.packAmount??row.unitAmount, row.currency)}</td><td>{money(lineTotal(row), row.currency)}</td><td><div className={styles.actions}><button type="button" className="secondary" disabled={busy} onClick={()=>editItem(row)}>Düzenle</button><button type="button" className="secondary" disabled={busy} onClick={() => {setItems(current => current.filter(item => item.productId !== row.productId));if(editingItemId===row.productId)cancelItemEdit();}}>Çıkar</button></div></td></tr>)}{!items.length && <tr><td colSpan={5}>Henüz Ürün Eklenmedi.</td></tr>}</tbody></table></div><div className={styles.actions}>{totals.map(row=>{const checkout=dealerCheckoutTotal(row.amount,form.paymentMethod,codServiceFee);return <strong key={row.currency}>Ürünler: {money(row.amount,row.currency)} · Hizmet: {checkout?money(checkout.fee,row.currency):'Geçerli bedel girin'} · Toplam: {checkout?(checkout.withinLimit?money(checkout.total,row.currency):'Tutar sınırı aşıldı'):'Bedeli kontrol edin'}</strong>;})}{!cartNeedsReview&&estimatedMargin.map(row => <strong key={row.currency}>Tahmini Bayi Primi: {money(row.amount,row.currency)}</strong>)}<small>{cartNeedsReview?'Prim tahmini için işaretli sepet satırlarını gözden geçirin.':'Seviye fiyatının üstündeki farktır. Prim teslimatta kesinleşir.'}</small>
 {form.paymentMethod==='COMMISSION'&&<div className={styles.paymentSummary} role="status">
+  <button type="button" className="secondary" disabled={busy||checkingBalance||accountLoading} onClick={()=>void refreshAccountSummary()}>Prim Bakiyesini Yenile</button>
+  {balanceUnavailable?<p>{checkingBalance||accountLoading?'Prim bakiyesi kontrol ediliyor…':'Bakiye doğrulanamadı. Bakiyeyi yenileyin veya başka bir ödeme yöntemi seçin.'}</p>:<>
   <strong>Kullanılabilir prim {money(commissionBalance)}</strong>
   {insufficientCommission?<p>Bu sipariş için {money(commissionRemainder.slice(1))} prim eksik. Başka bir ödeme yöntemi seçebilirsiniz.</p>:<p>Sipariş sonrası kullanılabilir prim {money(commissionRemainder)}</p>}
-  <small>Kaydetme sırasında güncel bakiye yeniden kontrol edilir.</small>
+  <small>Kaydetme sırasında güncel bakiye yeniden kontrol edilir.</small></>}
 </div>}
-<button type="submit" disabled={busy || cartNeedsReview || !items.length || currencyChange !== null || insufficientCommission || editingItemId !== null}>{busy ? 'İşleniyor…' : form.paymentMethod==='PAYTR' ? 'Siparişi Oluştur ve Öde' : 'Siparişi Oluştur'}</button></div></fieldset>
+<button type="submit" disabled={busy || cartNeedsReview || !items.length || currencyChange !== null || balanceUnavailable || insufficientCommission || editingItemId !== null}>{busy ? 'İşleniyor…' : form.paymentMethod==='PAYTR' ? 'Siparişi Oluştur ve Öde' : 'Siparişi Oluştur'}</button></div></fieldset>
     </form>}</section>}
     {tab === 'Ürünler' && !creationError && <ProductCatalog products={options.products} currency={form.currency} busy={busy||unconfirmedOrder} onSingle={row=>addItem(row)}
       onPack={selectCatalogPack}/>}

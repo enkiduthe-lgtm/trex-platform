@@ -1,8 +1,13 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { netOrderAmount, reportOrderStatus } from '../orders/report-order-status';
 import { DatabaseService } from '../database/database.service';
-import { dealerWallet, moneyCents, WalletClient } from '../commissions/dealer-wallet';
+import { payoutReviewWalletSql, dealerWallet, moneyCents, WalletClient } from '../commissions/dealer-wallet';
 
+const balanceReview = `LEFT JOIN LATERAL (
+      SELECT r.amount<=LEAST(wallet.available::numeric,wallet.eligible::numeric) AS sufficient
+      FROM (${payoutReviewWalletSql}) wallet
+      WHERE r.status IN ('REQUESTED','APPROVED')
+    ) review ON true`;
 const payoutToday = "(now() AT TIME ZONE 'Europe/Istanbul')::date";
 const paymentDay = `extract(day FROM ${payoutToday})=5`;
 const nextCycle = `(date_trunc('month',${payoutToday}::timestamp) +
@@ -22,7 +27,7 @@ export class DealerPayoutsService {
   const [balance,requests,deductions,earnings,sales,spends]=await Promise.all([
    dealerWallet(this.db,id),
    this.db.query(`SELECT r.id,r.request_key,r.amount,r.currency,r.status,r.due_date,r.created_at,r.paid_at,r.reference_number,r.note,
-     ${scheduledDate} AS scheduled_date FROM dealer_prim_requests r WHERE r.dealer_id=$1 ORDER BY r.created_at DESC`,[id]),
+     ${scheduledDate} AS scheduled_date,review.sufficient AS balance_sufficient FROM dealer_prim_requests r ${balanceReview} WHERE r.dealer_id=$1 ORDER BY r.created_at DESC`,[id]),
    this.db.query('SELECT f.id,f.amount,f.currency,f.note,f.created_at,o.id AS order_id,o.order_number FROM dealer_prim_deductions f JOIN returns r ON r.id=f.return_id JOIN orders o ON o.id=r.order_id WHERE f.dealer_id=$1 ORDER BY f.created_at DESC',[id]),
    this.db.query(`SELECT e.id,e.amount,e.currency,e.status,e.entry_kind,e.created_at,e.available_at,e.note,
      CASE WHEN e.entry_kind='REVERSAL' THEN COALESCE(e.reversed_at,e.created_at)
@@ -57,8 +62,11 @@ export class DealerPayoutsService {
  }
  async list() {
   return (await this.db.query(`SELECT r.*,d.company_name,d.code AS dealer_code,${scheduledDate} AS scheduled_date,
-    (r.status='APPROVED' AND r.due_date<=${payoutToday} AND ${paymentDay}) AS payment_allowed
-    FROM dealer_prim_requests r JOIN dealers d ON d.id=r.dealer_id ORDER BY r.due_date,r.created_at`)).rows;
+    review.sufficient AS balance_sufficient,
+    (r.status='APPROVED' AND r.due_date<=${payoutToday} AND ${paymentDay} AND review.sufficient IS TRUE) AS payment_allowed
+    FROM dealer_prim_requests r JOIN dealers d ON d.id=r.dealer_id
+    ${balanceReview}
+    ORDER BY r.due_date,r.created_at`)).rows;
  }
  async paymentAccounts() {
   return (await this.db.query('SELECT id,name,currency FROM finance_accounts WHERE is_active=true ORDER BY name,id')).rows;

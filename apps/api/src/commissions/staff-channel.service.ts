@@ -1,3 +1,4 @@
+import { refundAuditReportSql, refundExcessSql } from './refund-audit';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { RequestUser } from '../auth/auth.types';
@@ -8,6 +9,10 @@ export const staffMoney=(cents:bigint)=>`${cents/100n}.${String(cents%100n).padS
 @Injectable()
 export class StaffChannelService {
  constructor(private readonly db:DatabaseService){}
+ async refundAudit(actor:RequestUser){
+  if(actor.role!=='SUPER_ADMIN')throw new ForbiddenException('İade ve prim denetimini yalnız müdür görüntüleyebilir.');
+  return (await this.db.query(refundAuditReportSql)).rows;
+ }
  async access(actor:RequestUser){
   const participant=await this.db.query<{executive:boolean;director:boolean}>(`SELECT COALESCE(bool_or($1::uuid=ANY(executive_ids)),false) AS executive,COALESCE(bool_or(director_id=$1),false) AS director FROM staff_prim_settings`,[actor.id]);
   const restricted=participant.rows[0].executive||participant.rows[0].director;
@@ -40,7 +45,7 @@ export class StaffChannelService {
  async view(actor:RequestUser,month?:string){
   if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new BadRequestException('Geçerli Ay Seçin');
   const permissions=await this.access(actor);
-  const entries=await this.db.query(`SELECT e.id,e.order_item_id,e.recipient_user_id,e.staff_role,e.staff_channel_group,e.staff_unit_amount,e.staff_share_count,e.staff_paid_amount,
+  const entries=await this.db.query(`SELECT ${refundExcessSql} AS refund_excess,e.id,e.order_item_id,e.recipient_user_id,e.staff_role,e.staff_channel_group,e.staff_unit_amount,e.staff_share_count,e.staff_paid_amount,
    CASE WHEN e.entry_kind='EARN' THEN GREATEST(0,e.amount+COALESCE((SELECT SUM(r.amount) FROM commission_entries r WHERE r.source_entry_id=e.id AND r.entry_kind='REVERSAL'),0))::text ELSE NULL END AS staff_payable_amount,
    e.amount,e.currency,e.status,e.entry_kind,e.created_at,e.finalized_at,e.paid_at,e.note,o.order_number,oi.product_name,oi.sku,oi.quantity,u.email AS recipient_email
    FROM commission_entries e JOIN orders o ON o.id=e.order_id JOIN order_items oi ON oi.id=e.order_item_id JOIN users u ON u.id=e.recipient_user_id
@@ -68,6 +73,9 @@ export class StaffChannelService {
    if(!entry)throw new BadRequestException('Prim Kaydı Bulunamadı');
    if(entry.status==='PAID')return {id,status:'PAID',financeTransactionId:entry.finance_transaction_id};
    if(entry.status!=='CONFIRMED')throw new ConflictException('Yalnız Kesinleşmiş Prim Ödenebilir');
+   const audit=await client.query<{refund_excess:string|null}>(`SELECT ${refundExcessSql} AS refund_excess FROM commission_entries e WHERE e.id=$1`,[id]);
+   if(!audit.rows[0] || moneyCents(audit.rows[0].refund_excess??'0')>0n)
+     throw new ConflictException('İade sonrası prim kesintisini kontrol edin. Ödeme kaydedilmedi.');
    const reversed=(await client.query<{amount:string}>("SELECT COALESCE(SUM(amount),0)::text AS amount FROM commission_entries WHERE source_entry_id=$1 AND entry_kind='REVERSAL'",[id])).rows[0];
    const cents=moneyCents(entry.amount)+moneyCents(reversed.amount);
    if(cents<=0n)throw new ConflictException('Bu Hakedişin Tamamı Kesilmiş');

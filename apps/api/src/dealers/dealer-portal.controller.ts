@@ -1,3 +1,4 @@
+import { refundExcessSql } from '../commissions/refund-audit';
 import { Body, ConflictException, Controller, Get, Headers, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { Equals, IsUUID } from 'class-validator';
@@ -126,7 +127,7 @@ export class DealerPortalController {
         LEFT JOIN dealer_prim_refunds wallet ON wallet.return_id=rr.return_id AND wallet.order_id=r.order_id
         WHERE r.order_id=$1
         ORDER BY r.requested_at DESC,r.id`, [id]),
-      this.db.query(`SELECT e.id,e.order_item_id,e.amount,e.currency,e.status,e.entry_kind,e.created_at,e.available_at,e.note
+      this.db.query(`SELECT ${refundExcessSql} AS refund_excess,e.id,e.order_item_id,e.amount,e.currency,e.status,e.entry_kind,e.created_at,e.available_at,e.note
         FROM commission_entries e JOIN dealer_user_accounts portal ON portal.dealer_id=e.dealer_id
         WHERE portal.user_id=$1 AND e.order_id=$2 AND e.recipient_user_id IS NULL
         ORDER BY e.created_at DESC,e.id`,[req.user.id,id]),
