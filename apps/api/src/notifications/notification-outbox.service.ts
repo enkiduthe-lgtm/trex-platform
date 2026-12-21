@@ -60,10 +60,24 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
           const valid=await this.db.query<{provider:string}>(`SELECT s.provider FROM orders o LEFT JOIN shipments s ON s.order_id=o.id
             CROSS JOIN order_mail_recipients($1) r
             WHERE o.id=$1 AND o.archived_at IS NULL AND (${reportOrderStatus}) NOT IN ('CANCELLED','REFUNDED')
-              AND r.address=$2 AND (NOT $3::boolean OR
+              AND r.address=$2
+              AND (s.order_id IS NULL OR (s.provider<>'mock' AND s.tracking_direction_code IS DISTINCT FROM '3'))
+              AND CASE $5::text
+                WHEN 'TREX_MAIL_RECEIVED' THEN NOT EXISTS (
+                  SELECT 1 FROM picking_sessions pick WHERE pick.order_id=o.id AND pick.status='COMPLETED'
+                ) AND coalesce(s.status::text,'PENDING') IN ('PENDING','CREATED')
+                WHEN 'TREX_MAIL_PREPARED' THEN EXISTS (
+                  SELECT 1 FROM picking_sessions pick WHERE pick.order_id=o.id AND pick.status='COMPLETED'
+                ) AND coalesce(s.status::text,'PENDING') IN ('PENDING','CREATED')
+                WHEN 'TREX_MAIL_SHIPPED' THEN s.status='IN_TRANSIT'
+                WHEN 'TREX_MAIL_DELIVERED' THEN s.status='DELIVERED'
+                ELSE false END
+              AND ($5::text NOT IN ('TREX_MAIL_DELIVERED','TREX_MAIL_SHIPPED')
+                OR s.provider<>'aras' OR s.tracking_direction_code IN ('1','2'))
+              AND (NOT $3::boolean OR
                 (s.status='IN_TRANSIT' AND s.tracking_direction_code IS DISTINCT FROM '3'
                 AND trim(s.tracking_number)=$4 AND trim(s.tracking_number)<>o.order_number
-                AND trim(s.tracking_number) IS DISTINCT FROM s.provider_reference))`,[row.email_order_id,row.recipient,shipping,tracking??null]);
+                AND trim(s.tracking_number) IS DISTINCT FROM s.provider_reference))`,[row.email_order_id,row.recipient,shipping,tracking??null,row.template_code]);
           provider=valid.rows[0]?.provider;
           if(!valid.rows.length)throw new NotificationDeliveryError('Sipariş kapalı, adres değişmiş veya kargo kaydı güncel değil.',false);
         }

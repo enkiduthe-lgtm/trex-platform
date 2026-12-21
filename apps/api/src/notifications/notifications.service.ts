@@ -158,8 +158,9 @@ export class NotificationsService {
       await this.db.query("UPDATE notifications SET status='UNKNOWN',failure_reason='İletim sonucu doğrulanamadı. Tekrar göndermeden önce sağlayıcı kaydını kontrol edin.',next_attempt_at=NULL WHERE status='RETRYING' AND COALESCE(delivery_started_at,last_attempt_at,created_at)<now()-interval '5 minutes'");
       const rows=(await this.db.query<{id:string}>(`SELECT n.id FROM notifications n
         WHERE n.status='PENDING' AND COALESCE(n.next_attempt_at,n.created_at)<=now()
+          AND (n.email_order_id IS NULL OR $2::boolean)
           AND (n.delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($1::boolean AND ${noEarlierWhatsappPending}))
-        ORDER BY n.created_at,n.id LIMIT 20`,[whatsappOrderUpdatesReady()])).rows;
+        ORDER BY n.created_at,n.id LIMIT 20`,[whatsappOrderUpdatesReady(),process.env.NOTIFICATION_PROVIDER==='brevo' && Boolean(process.env.BREVO_API_KEY && process.env.BREVO_FROM_EMAIL)])).rows;
       for(let index=0;index<rows.length;index+=5)await Promise.all(rows.slice(index,index+5).map(row=>this.enqueue(row.id)));
       return {checked:rows.length};
     }finally{this.pumping=false;}
