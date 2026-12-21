@@ -30,3 +30,4 @@
 .dock .launcher,.dock .whatsappLauncher{position:static;margin:0;display:inline-flex;min-height:38px;box-sizing:border-box;padding:7px 12px;pointer-events:auto;font-size:13px}
 .panel{bottom:calc(max(8px,env(safe-area-inset-bottom)) + 48px);height:min(600px,calc(100dvh - 72px))}
 @media print{.dock,.panel{display:none}}
+@media(max-width:460px){.dock{gap:4px}.dock .launcher,.dock .whatsappLauncher{padding:6px 8px;font-size:12px}.dock .whatsappLauncher span{display:none}}

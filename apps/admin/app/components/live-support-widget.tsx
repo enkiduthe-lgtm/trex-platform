@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { TrexAI } from './trex-ai';
 import { usePathname, useSearchParams } from 'next/navigation';
 import styles from './live-support-widget.module.css';
 
@@ -138,6 +139,7 @@ function SupportDock(){
  const statusText=conversation?statusLabels[conversation.status]??conversation.status:'Bağlanıyor…';
  return <>
   <aside className={styles.dock} aria-label="Destek kanalları">
+  <TrexAI busy={open}/>
   <a className={styles.whatsappLauncher} href="https://wa.me/905380402084?text=Merhaba%2C%20Trex%20Tea%20hakk%C4%B1nda%20destek%20almak%20istiyorum." target="_blank" rel="noopener noreferrer" aria-label="WhatsApp üzerinden Trex Tea müşteri hizmetlerine yaz">
    <svg className={styles.whatsappIcon} viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.5 3.5A11.8 11.8 0 0 0 12.1 0C5.5 0 .2 5.3.2 11.9c0 2.1.6 4.2 1.6 6L0 24l6.2-1.6a12 12 0 0 0 5.9 1.5h.1c6.5 0 11.8-5.3 11.8-11.9 0-3.2-1.2-6.2-3.5-8.5ZM12.1 21.9a9.9 9.9 0 0 1-5-1.3l-.4-.2-3.7 1 1-3.6-.3-.4a9.8 9.8 0 0 1-1.5-5.3c0-5.5 4.4-9.9 9.9-9.9 2.6 0 5.1 1 7 2.9a9.8 9.8 0 0 1 2.9 7c0 5.4-4.5 9.8-9.9 9.8Zm5.4-7.4c-.3-.1-1.6-.8-1.9-.9-.3-.1-.5-.1-.7.2-.2.3-.7.9-.9 1.1-.2.2-.3.2-.6.1-.3-.1-1.2-.5-2.3-1.4-.8-.7-1.4-1.6-1.6-1.8-.2-.3 0-.4.1-.6l.4-.5.3-.5c.1-.2 0-.4 0-.5s-.7-1.6-1-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.4s1 2.8 1.2 3c.1.2 2 3.1 4.9 4.3.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.6-.7 1.8-1.3.2-.7.2-1.2.2-1.3-.1-.2-.3-.3-.6-.4Z"/></svg>
    <span>WhatsApp Destek</span>
