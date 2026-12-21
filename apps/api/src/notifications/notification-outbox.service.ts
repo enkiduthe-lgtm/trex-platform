@@ -1,3 +1,4 @@
+import { orderMailHtml } from './order-mail-html';
 import { reportOrderStatus } from '../orders/report-order-status';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -59,7 +60,7 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
               AND r.address=$2`,[row.email_order_id,row.recipient]);
           if(!valid.rows.length)throw new NotificationDeliveryError('Sipariş kapalı veya e-posta adresi değişmiş.',false);
         }
-        const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:row.body,idempotencyKey:token});
+        const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:row.body,htmlContent:row.email_order_id?orderMailHtml(row.template_code,row.body):undefined,idempotencyKey:token});
         if(!delivery?.providerReference)throw new NotificationDeliveryError('Sağlayıcı iletim numarası doğrulanamadı.',true);
         reference=delivery.providerReference;
       }else if(row.channel==='WHATSAPP'&&row.delivery_mode==='WHATSAPP_CLOUD'&&row.whatsapp_order_id&&row.template_code){
