@@ -450,6 +450,21 @@ export class OrdersService {
       if (reservations.some(reservation => reservation.status === 'CONSUMED')) {
         throw new ConflictException('Bu sipariş için fiziksel stok çıkışı yapılmış. İptal yerine iade işlemini kullanın.');
       }
+      let spend:{dealer_id:string;amount:string}|undefined;
+      if(isCommission){
+        spend=(await client.query<{dealer_id:string;amount:string}>(`
+          SELECT s.dealer_id,s.amount FROM dealer_commission_spends s
+          JOIN orders o ON o.id=s.order_id
+          JOIN payments p ON p.checkout_id=o.checkout_id AND p.id=$2
+          WHERE s.order_id=$1 AND s.amount>0 AND s.amount=p.amount AND s.amount=o.total_amount
+            AND o.currency='TRY' AND p.currency='TRY' FOR UPDATE OF s`,[id,payment.id])).rows[0];
+        if(!spend)throw new ConflictException('Prim kullanımı, ödeme ve sipariş tutarı doğrulanamadı. İptal uygulanmadı.');
+        await client.query('SELECT id FROM dealers WHERE id=$1 FOR UPDATE',[spend.dealer_id]);
+        const priorRefund=await client.query(`
+          SELECT 1 FROM dealer_prim_refunds WHERE order_id=$1
+          UNION ALL SELECT 1 FROM return_refunds WHERE payment_id=$2 LIMIT 1`,[id,payment.id]);
+        if(priorRefund.rowCount)throw new ConflictException('Bu sipariş için iade kaydı var. İptal yerine iade hareketlerini kontrol edin.');
+      }
       let releasedQuantity=0;
       for(const reservation of reservations) {
         const stock=await client.query('UPDATE inventory SET reserved_quantity=reserved_quantity-$1,updated_at=now() WHERE product_id=$2 AND warehouse_id=$3 AND reserved_quantity>=$1 RETURNING product_id',[reservation.quantity,reservation.product_id,reservation.warehouse_id]);
@@ -459,10 +474,7 @@ export class OrdersService {
         releasedQuantity+=reservation.quantity;
       }
       await client.query("UPDATE picking_sessions SET status='CANCELLED' WHERE order_id=$1 AND status IN ('OPEN','IN_PROGRESS','COMPLETED')",[id]);
-      if(isCommission){
-        const spend=(await client.query<{dealer_id:string;amount:string}>('SELECT dealer_id,amount FROM dealer_commission_spends WHERE order_id=$1',[id])).rows[0];
-        if(!spend)throw new ConflictException('Prim Kullanımı Doğrulanamadı');
-        await client.query('SELECT id FROM dealers WHERE id=$1 FOR UPDATE',[spend.dealer_id]);
+      if(spend){
         await client.query('INSERT INTO dealer_prim_refunds(dealer_id,order_id,amount,created_by) VALUES($1,$2,$3,$4)',[spend.dealer_id,id,spend.amount,actor.id]);
       }
       if (!failedPaytr) {
