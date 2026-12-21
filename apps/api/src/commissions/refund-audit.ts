@@ -53,3 +53,26 @@ LEFT JOIN LATERAL (
 ) delta ON TRUE
 LEFT JOIN users u ON u.id=e.recipient_user_id
 ORDER BY o.order_number DESC,oi.id,e.id`;
+
+// Validate and calculate the payable amount from the same snapshot.
+// A pending return cannot be treated as a settled deduction.
+export const staffPaymentAuditSql = `SELECT (e.amount + adj.total)::text AS payable,
+       (e.currency='TRY' AND oi.quantity>0 AND NOT adj.mixed
+        AND returned.pending=0 AND returned.units BETWEEN 0 AND oi.quantity
+        AND trunc(e.amount*100*returned.units/NULLIF(oi.quantity,0)) + adj.total*100=0
+       ) AS balanced
+FROM commission_entries e
+JOIN order_items oi ON oi.id=e.order_item_id AND oi.order_id=e.order_id
+CROSS JOIN LATERAL (
+  SELECT COALESCE(SUM(ri.quantity) FILTER (WHERE r.status='REFUNDED'),0) AS units,
+         COUNT(*) FILTER (WHERE r.status IN ('APPROVED','RECEIVED','INSPECTED')) AS pending
+  FROM return_items ri JOIN returns r ON r.id=ri.return_id
+  WHERE r.order_id=e.order_id AND ri.order_item_id=oi.id
+) returned
+CROSS JOIN LATERAL (
+  SELECT COALESCE(SUM(a.amount),0) AS total,
+         COUNT(*) FILTER (WHERE a.currency IS DISTINCT FROM e.currency)>0 AS mixed
+  FROM commission_entries a WHERE a.source_entry_id=e.id AND a.entry_kind='REVERSAL'
+) adj
+WHERE e.id=$1 AND e.entry_kind='EARN' AND e.status='CONFIRMED'
+  AND e.calculation_source='STAFF_CHANNEL_POOL_V1'`;

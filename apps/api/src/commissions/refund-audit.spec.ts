@@ -2,10 +2,10 @@ import { StaffChannelService } from './staff-channel.service';
 import { ConflictException } from '@nestjs/common';
 
 describe('Refund audit before recording pooled staff payments',()=>{
-  it.each(['0.01','12.00'])('blocks an unreconciled %s difference before writing',async difference=>{
+  it.each([false,null,undefined])('blocks unbalanced or missing audit (%s) before writing',async balanced=>{
     const query=jest.fn()
       .mockResolvedValueOnce({rows:[{id:'earn',status:'CONFIRMED',amount:'30.00'}]})
-      .mockResolvedValueOnce({rows:[{refund_excess:difference}]});
+      .mockResolvedValueOnce({rows:balanced===undefined?[]:[{balanced,payable:"25.00"}]});
     const service=new StaffChannelService({
       query:jest.fn().mockResolvedValue({rowCount:1}),
       transaction:(fn:Function)=>fn({query}),
@@ -15,6 +15,22 @@ describe('Refund audit before recording pooled staff payments',()=>{
     expect(query).toHaveBeenCalledTimes(2);
     expect(query.mock.calls[1][0]).toContain("r.status='REFUNDED'");
     expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
+  });
+  it('records only the audited net amount',async()=>{
+    const query=jest.fn()
+      .mockResolvedValueOnce({rows:[{id:'earn',status:'CONFIRMED',amount:'30.00'}]})
+      .mockResolvedValueOnce({rows:[{balanced:true,payable:'18.00'}]})
+      .mockResolvedValueOnce({rowCount:1})
+      .mockResolvedValueOnce({rows:[{id:'tx'}]})
+      .mockResolvedValueOnce({rowCount:1});
+    const service=new StaffChannelService({
+      query:jest.fn().mockResolvedValue({rowCount:1}),
+      transaction:(fn:Function)=>fn({query}),
+    } as never);
+    jest.spyOn(service,'authorizeEntry').mockResolvedValue(undefined);
+    await service.payIfPooled('earn',{accountId:'account'},{} as never);
+    expect(query.mock.calls[3][1][2]).toBe('18.00');
+    expect(query.mock.calls[4][1][2]).toBe('18.00');
   });
 });
 

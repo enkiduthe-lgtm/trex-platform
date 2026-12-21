@@ -1,4 +1,4 @@
-import { refundAuditReportSql, refundExcessSql } from './refund-audit';
+import { refundAuditReportSql, refundExcessSql, staffPaymentAuditSql } from './refund-audit';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { RequestUser } from '../auth/auth.types';
@@ -73,11 +73,10 @@ export class StaffChannelService {
    if(!entry)throw new BadRequestException('Prim Kaydı Bulunamadı');
    if(entry.status==='PAID')return {id,status:'PAID',financeTransactionId:entry.finance_transaction_id};
    if(entry.status!=='CONFIRMED')throw new ConflictException('Yalnız Kesinleşmiş Prim Ödenebilir');
-   const audit=await client.query<{refund_excess:string|null}>(`SELECT ${refundExcessSql} AS refund_excess FROM commission_entries e WHERE e.id=$1`,[id]);
-   if(!audit.rows[0] || moneyCents(audit.rows[0].refund_excess??'0')>0n)
-     throw new ConflictException('İade sonrası prim kesintisini kontrol edin. Ödeme kaydedilmedi.');
-   const reversed=(await client.query<{amount:string}>("SELECT COALESCE(SUM(amount),0)::text AS amount FROM commission_entries WHERE source_entry_id=$1 AND entry_kind='REVERSAL'",[id])).rows[0];
-   const cents=moneyCents(entry.amount)+moneyCents(reversed.amount);
+   const audit=(await client.query<{balanced:boolean;payable:string}>(staffPaymentAuditSql,[id])).rows[0];
+   if(audit?.balanced!==true)
+     throw new ConflictException('İade durumunu, prim kesintisini ve para birimini kontrol edin. Ödeme kaydedilmedi.');
+   const cents=moneyCents(audit.payable);
    if(cents<=0n)throw new ConflictException('Bu Hakedişin Tamamı Kesilmiş');
    const account=await client.query("SELECT id FROM finance_accounts WHERE id=$1 AND currency='TRY' AND is_active=true FOR UPDATE",[dto.accountId]);
    if(!account.rowCount)throw new BadRequestException('Aktif TL Ödeme Hesabı Seçin');
