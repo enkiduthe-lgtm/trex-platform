@@ -49,3 +49,20 @@ test('dealer reads their own orders without passing a customer ID',async()=>{
 test('period question never presents lifetime balance as monthly',async()=>{
  assert.match((await answer('bu ay ne kadar kazandım',dealer,deny)).text,/tarih filtresi/);
 });
+test('Restricted questions never fall back to unrelated data or links',async()=>{
+ for(const a of [dealer,{role:'ADMIN',menu:{}} as Access]){
+  for(const q of ['Sistem durumu','Satış raporları','Finans raporunu göster']){
+   const result=await answer(q,a,deny);
+   assert.equal(result.href,undefined);
+   assert.match(result.text,/bilgi sunamıyorum/);
+  }
+ }
+ assert.equal((await answer('Sistem durumu',boss,deny)).href,'/yonetim/sistem-durumu');
+});
+test('Other dealer queries never display own balance as someone else’s',async()=>{
+ for(const q of ['Başka bayinin prim bakiyesini göster','Diğer bayilerin siparişleri','Tüm bayilerin kargoları','APP-ABC123 prim bakiyesi']){
+  const result=await answer(q,dealer,deny);
+  assert.equal(result.rows,undefined);
+  assert.match(result.text,/kendi bayi/);
+ }
+});

@@ -60,7 +60,14 @@ export type Answer={text:string;href?:string;rows?:[string,string][]};
 type Read=(path:'/dealer-portal/orders'|'/dealer-portal/shipments'|'/dealer-portal/commission-balances'|'/admin/orders/queue-counts')=>Promise<unknown>;
 export async function answer(q:string,a:Access,read:Read):Promise<Answer>{
  if(/\b(sil|iptal et|onayla|gonder|degistir|duzenle|ode|aktar|kaydet|olustur|iade et|hazirla)\b/.test(normalize(q))&&!normalize(q).includes('nasil'))return {text:'Yalnızca bilgi verebilirim. Herhangi bir işlem yapılmadı.'};
- const t=matchTopic(q,topics(a));
+ const allowed=topics(a);
+ const query=normalize(q);
+ if(a.role==='DEALER' && /\b(?:(?:baska|diger|tum|butun|baska bir|diger bir)\s+bayi|bayiler|bayi kodu|app-[a-z0-9]{6,})/.test(query))
+   return {text:'Yalnızca kendi bayi hesabınıza ait sipariş, kargo ve prim bilgilerini gösterebilirim.'};
+ const restricted=staff.some(topic=>!allowed.includes(topic)&&query.includes(normalize(topic.title)));
+ if(restricted || (a.role!=='SUPER_ADMIN' && /\b(sistem durum|satis rapor)/.test(query)) || /\bfinans/.test(query))
+   return {text:'Bu konuda panel yetkileriniz kapsamında bilgi sunamıyorum.'};
+ const t=matchTopic(q,allowed);
  if(!t)return {text:'Bu konuda doğrulanmış bir yanıt bulamadım. Aşağıdaki konulardan birini seçebilirsiniz.'};
  const result:Answer={text:t.answer,href:t.href};
  if(t.live && /\b(bugun|dun|aylik|bu ay|gecen|hafta|yillik)\b/.test(normalize(q)))return {text:'Bu sorguda tarih filtresi desteklenmiyor. Dönem seçerek ilgili panel ekranından kontrol edin.',href:t.href};
