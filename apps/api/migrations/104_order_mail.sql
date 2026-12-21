@@ -34,7 +34,12 @@ BEGIN
    'PENDING','BREVO',now(),o.id
  FROM orders o CROSS JOIN order_mail_recipients(oid) r
  WHERE o.id=oid AND o.archived_at IS NULL AND o.status<>'CANCELLED'
- ON CONFLICT DO NOTHING;
+ -- Keep the original queue ID and never reopen claimed or delivered messages.
+ ON CONFLICT (email_order_id,template_code,lower(recipient)) WHERE email_order_id IS NOT NULL
+ DO UPDATE SET body=EXCLUDED.body
+ WHERE notifications.status='PENDING' AND notifications.channel='EMAIL'
+   AND notifications.delivery_mode='BREVO' AND notifications.template_code='TREX_MAIL_SHIPPED'
+   AND notifications.body IS DISTINCT FROM EXCLUDED.body;
 END;
 $$;
 CREATE FUNCTION order_mail_event() RETURNS trigger LANGUAGE plpgsql AS $$

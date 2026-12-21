@@ -17,6 +17,21 @@ BEGIN
  UPDATE picking_sessions SET status='COMPLETED' WHERE order_id=oid;
  INSERT INTO shipments(order_id,status,provider,tracking_number,tracking_direction_code) VALUES(oid,'IN_TRANSIT','aras','1234567890123','1');
  UPDATE shipments SET status='IN_TRANSIT' WHERE order_id=oid;
+ UPDATE notifications SET status='SENT',sent_at=now()
+ WHERE email_order_id=oid AND template_code='TREX_MAIL_SHIPPED' AND recipient='dealer@demo.trextea.tr';
+ UPDATE shipments SET tracking_number='9876543210123' WHERE order_id=oid;
+ IF (SELECT count(*) FROM notifications WHERE email_order_id=oid AND template_code='TREX_MAIL_SHIPPED')<>2
+    OR NOT EXISTS(SELECT FROM notifications WHERE email_order_id=oid AND template_code='TREX_MAIL_SHIPPED'
+       AND status='PENDING' AND recipient='customer@demo.trextea.tr'
+       AND body LIKE '%9876543210123%' AND body NOT LIKE '%1234567890123%')
+    OR NOT EXISTS(SELECT FROM notifications WHERE email_order_id=oid AND template_code='TREX_MAIL_SHIPPED'
+       AND status='SENT' AND recipient='dealer@demo.trextea.tr' AND body LIKE '%1234567890123%')
+ THEN RAISE EXCEPTION 'tracking correction changed delivered mail or missed pending mail'; END IF;
+ UPDATE notifications SET status='RETRYING' WHERE email_order_id=oid AND template_code='TREX_MAIL_SHIPPED' AND status='PENDING';
+ UPDATE shipments SET tracking_number='1112223334445' WHERE order_id=oid;
+ IF NOT EXISTS(SELECT FROM notifications WHERE email_order_id=oid AND template_code='TREX_MAIL_SHIPPED'
+       AND status='RETRYING' AND body LIKE '%9876543210123%')
+ THEN RAISE EXCEPTION 'tracking correction modified claimed mail'; END IF;
  UPDATE shipments SET status='DELIVERED' WHERE order_id=oid;
  IF (SELECT count(*) FROM notifications WHERE email_order_id=oid)<>8 OR
     (SELECT count(DISTINCT template_code) FROM notifications WHERE email_order_id=oid)<>4 THEN RAISE EXCEPTION 'event count'; END IF;
