@@ -66,3 +66,27 @@ test('Other dealer queries never display own balance as someone else’s',async(
   assert.match(result.text,/kendi bayi/);
  }
 });
+const cash={income:'1234.56',expense:'1234.60',net:'-0.04',pending_collection:'45.00'};
+test('Director reads only daily TRY totals and all-time collections',async()=>{
+ const r=await answer('Finans raporunu göster',boss,async path=>{assert.equal(path,'/admin/finance/dashboard');return {...cash,secret:'hidden'}});
+ assert.equal(r.href,'/finans');
+ assert.deepEqual(r.rows?.map(row=>row[1]),['1.234,56 TL','1.234,60 TL','-0,04 TL','45,00 TL']);
+ assert.match(r.rows![3][0],/Tüm dönemler/);
+ assert.ok(!JSON.stringify(r).includes('hidden'));
+});
+test('Manager and dealer never request finance or director links',async()=>{
+ for(const a of [dealer,{role:'ADMIN',menu:{}},{role:'ADMIN',grants:['FINANCE.VIEW','ORDERS.VIEW']}] as Access[]){
+  for(const q of ['Finans raporunu göster','Bugün net nakit','Bekleyen tahsilat','Satış raporları','Sistem durumu']){
+   const r=await answer(q,a,deny);assert.equal(r.href,undefined);assert.equal(r.rows,undefined);
+  }
+ }
+});
+test('No incorrect period, currency or write via finance',async()=>{
+ for(const q of ['Dünkü finans raporu','Finans raporu USD','Finans 2025','Finans kaydını sil','Geçen ay nakit']){
+  assert.equal((await answer(q,boss,deny)).rows,undefined);
+ }
+});
+test('Missing or inconsistent figures never appear as zero',async()=>{
+ for(const data of [null,{}, {...cash,income:null},{...cash,net:'0'}, {...cash,pending_collection:'NaN'}])
+  assert.equal((await answer('Finans raporu',boss,async()=>data)).rows,undefined);
+});

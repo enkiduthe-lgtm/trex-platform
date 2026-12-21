@@ -2,7 +2,7 @@ import { managerNavEntryAllowed } from './navigation-access';
 import { verifiedCommissionBalances } from './commission-balances';
 
 export type Access={role:'DEALER'|'ADMIN'|'SUPER_ADMIN'; grants?:string[]; menu?:Record<string,boolean>};
-type Topic={title:string; tags:string; answer:string; href?:string; resource?:string; live?:'orders'|'balance'|'shipping'|'queue'; owner?:boolean};
+type Topic={title:string; tags:string; answer:string; href?:string; resource?:string; live?:'orders'|'balance'|'shipping'|'queue'|'finance'; owner?:boolean};
 const dealer:Topic[]=[
  {title:'Son siparişlerim',tags:'siparişim durum liste geçmişi siparişlerimi göster',live:'orders',answer:'En güncel üç kaydı gösteriyorum. Ayrıntılar için Siparişlerim sekmesini açın.'},
  {title:'Nasıl sipariş veririm?',tags:'yeni sipariş oluştur gir ürün ekle paket',answer:'Ürünler sekmesinde ürünü seçin. Yeni Sipariş bölümünde paket boyunu, adedi ve teslimat bilgilerini kontrol edin. Ödeme yöntemini seçip toplamı inceleyin.'},
@@ -19,6 +19,7 @@ const staff:Topic[]=[
  {title:'Stok kontrolü',tags:'depo rezervasyon stoklar',resource:'STOCK',href:'/stok',answer:'Ürün kodunu ve depoyu kontrol edin. Paketli siparişlerde paket adedi ile paket içeriğini çarparak gereken ana ürün miktarını bulun.'},
  {title:'WhatsApp bildirimleri',tags:'mesaj gönderim bildirimler',resource:'TOOLS',href:'/bildirimler',answer:'Bildirim Merkezi’nde WhatsApp kanalını seçin. Hazırlama, kargo ve teslimat bildirimleri için geçerli telefon ve alıcı onayı gerekir. Sonucu belirsiz mesajı tekrar göndermeden önce teslim kaydını kontrol edin.'},
  {title:'Prim raporu',tags:'hakediş primler bayi prim iade',resource:'COMMISSIONS',href:'/primler',answer:'Primler bölümünde dönemi ve hak sahibini kontrol edin. İadeleri ve daha önce yapılan ödemeleri ayrı değerlendirin.'},
+ {title:'Finans raporu',tags:'finans',owner:true,href:'/finans',live:'finance',answer:'Günlük nakit özeti'},
  {title:'Satış raporları',tags:'ciro gelir satış raporu',owner:true,href:'/raporlar/satis',answer:'Satış raporunda dönem ve kanalı seçin. Karşılaştırma yaparken aynı tarih aralığını ve para birimini kullanın.'},
  {title:'Sistem durumu',tags:'sağlık veritabanı bağlantı api',owner:true,href:'/yonetim/sistem-durumu',answer:'Sistem Durumu ekranında servis bağlantılarını kontrol edin. Bir servis yanıt vermiyorsa aynı işlemi tekrarlamadan önce kayıtlarını inceleyin.'}
 ];
@@ -57,19 +58,43 @@ export function matchTopic(q:string,allowed:Topic[]){
 }
 export const stages:Record<string,string>={PENDING_PAYMENT:'Onay bekleyen',PAID:'Onaylanan',PROCESSING:'Hazırlanan',REGISTERED:'Kargo kaydı hazır',SHIPPED:'Kargolanan',DELIVERED:'Teslim edilen',CARRIER_RETURN:'Kargo iadesi',REFUNDED:'İade edilen',CANCELLED:'İptal edilen'};
 export type Answer={text:string;href?:string;rows?:[string,string][]};
-type Read=(path:'/dealer-portal/orders'|'/dealer-portal/shipments'|'/dealer-portal/commission-balances'|'/admin/orders/queue-counts')=>Promise<unknown>;
+type Read=(path:'/admin/finance/dashboard'|'/dealer-portal/orders'|'/dealer-portal/shipments'|'/dealer-portal/commission-balances'|'/admin/orders/queue-counts')=>Promise<unknown>;
 export async function answer(q:string,a:Access,read:Read):Promise<Answer>{
  if(/\b(sil|iptal et|onayla|gonder|degistir|duzenle|ode|aktar|kaydet|olustur|iade et|hazirla)\b/.test(normalize(q))&&!normalize(q).includes('nasil'))return {text:'Yalnızca bilgi verebilirim. Herhangi bir işlem yapılmadı.'};
  const allowed=topics(a);
  const query=normalize(q);
  if(a.role==='DEALER' && /\b(?:(?:baska|diger|tum|butun|baska bir|diger bir)\s+bayi|bayiler|bayi kodu|app-[a-z0-9]{6,})/.test(query))
    return {text:'Yalnızca kendi bayi hesabınıza ait sipariş, kargo ve prim bilgilerini gösterebilirim.'};
+ const finance=/\b(finans|nakit|gelir gider|bekleyen tahsilat)/.test(query);
  const restricted=staff.some(topic=>!allowed.includes(topic)&&query.includes(normalize(topic.title)));
- if(restricted || (a.role!=='SUPER_ADMIN' && /\b(sistem durum|satis rapor)/.test(query)) || /\bfinans/.test(query))
+ if(restricted || (a.role!=='SUPER_ADMIN' && /\b(sistem durum|satis rapor)/.test(query)) || (finance && a.role!=='SUPER_ADMIN'))
    return {text:'Bu konuda panel yetkileriniz kapsamında bilgi sunamıyorum.'};
- const t=matchTopic(q,allowed);
+ const t=finance ? allowed.find(item=>item.live==='finance') : matchTopic(q,allowed);
  if(!t)return {text:'Bu konuda doğrulanmış bir yanıt bulamadım. Aşağıdaki konulardan birini seçebilirsiniz.'};
  const result:Answer={text:t.answer,href:t.href};
+ if(t.live==='finance'){
+  if(a.role!=='SUPER_ADMIN')return {text:'Bu rapor yalnızca müdüre açıktır.'};
+  if(/\d|\b(dun|yarin|ay\b|ayi|aylik|gecen|onceki|hafta|yil|donem|tarih|euro|eur\b|usd|dolar|ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)/.test(query))
+   return {...result,text:'Burada yalnızca bugünün TL nakit özeti ve tüm dönemlerin bekleyen TL tahsilatı gösterilebilir. Ayrıntılar için Finans ekranını açın.'};
+  const data=await read('/admin/finance/dashboard');
+  const invalid={...result,text:'Finans tutarları doğrulanamadı. Finans ekranını kontrol edin.'};
+  if(!data || typeof data!=='object' || Array.isArray(data))return invalid;
+  const values:bigint[]=[];
+  for(const key of ['income','expense','net','pending_collection']){
+   const raw=(data as Record<string,unknown>)[key];
+   if(typeof raw!=='string'||! /^-?\d{1,20}(?:\.\d{1,2}0*)?$/.test(raw))return invalid;
+   const [whole,fraction='']=raw.replace('-','').split('.');
+   values.push(BigInt(whole+fraction.padEnd(2,'0').slice(0,2))*(raw.startsWith('-')?-1n:1n));
+  }
+  if(values[0]-values[1]!==values[2])return invalid;
+  const labels=['Bugün giriş','Bugün çıkış','Bugün net nakit','Bekleyen tahsilat · Tüm dönemler'];
+  result.text='Finans · TL · Türkiye saati';
+  result.rows=values.map((v,i)=>{
+   const n=v<0n?-v:v;
+   return [labels[i],(v<0n?'-':'')+(n/100n).toLocaleString('tr-TR')+','+String(n%100n).padStart(2,'0')+' TL'];
+  });
+  return result;
+ }
  if(t.live && /\b(bugun|dun|aylik|bu ay|gecen|hafta|yillik)\b/.test(normalize(q)))return {text:'Bu sorguda tarih filtresi desteklenmiyor. Dönem seçerek ilgili panel ekranından kontrol edin.',href:t.href};
  if(t.live==='orders'){
   const data=await read('/dealer-portal/orders');
