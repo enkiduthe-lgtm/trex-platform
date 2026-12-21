@@ -1,4 +1,4 @@
-import { orderMailHtml } from './order-mail-html';
+import { arasMailLink, mailTracking, orderMailHtml } from './order-mail-html';
 import { reportOrderStatus } from '../orders/report-order-status';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -53,14 +53,22 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
         if(process.env.NODE_ENV==='production')throw new NotificationDeliveryError('Test bildirimi canlı iletim olarak gönderilemez.',false);
         reference='mock_notification_'+randomUUID();
       }else if(row.channel==='EMAIL'&&row.delivery_mode==='BREVO'&&process.env.NOTIFICATION_PROVIDER==='brevo'){
+        let provider:string|undefined;
+        const shipping=row.template_code==='TREX_MAIL_SHIPPED';
+        const tracking=shipping?mailTracking(row.body):undefined;
         if(row.email_order_id){
-          const valid=await this.db.query(`SELECT 1 FROM orders o
+          const valid=await this.db.query<{provider:string}>(`SELECT s.provider FROM orders o LEFT JOIN shipments s ON s.order_id=o.id
             CROSS JOIN order_mail_recipients($1) r
             WHERE o.id=$1 AND o.archived_at IS NULL AND (${reportOrderStatus}) NOT IN ('CANCELLED','REFUNDED')
-              AND r.address=$2`,[row.email_order_id,row.recipient]);
-          if(!valid.rows.length)throw new NotificationDeliveryError('Sipariş kapalı veya e-posta adresi değişmiş.',false);
+              AND r.address=$2 AND (NOT $3::boolean OR
+                (s.status='IN_TRANSIT' AND s.tracking_direction_code IS DISTINCT FROM '3'
+                AND trim(s.tracking_number)=$4 AND trim(s.tracking_number)<>o.order_number
+                AND trim(s.tracking_number) IS DISTINCT FROM s.provider_reference))`,[row.email_order_id,row.recipient,shipping,tracking??null]);
+          provider=valid.rows[0]?.provider;
+          if(!valid.rows.length)throw new NotificationDeliveryError('Sipariş kapalı, adres değişmiş veya kargo kaydı güncel değil.',false);
         }
-        const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:row.body,htmlContent:row.email_order_id?orderMailHtml(row.template_code,row.body):undefined,idempotencyKey:token});
+        const link=arasMailLink(provider,tracking);
+        const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:link?row.body+'\n\nKargomu takip et: '+link:row.body,htmlContent:row.email_order_id?orderMailHtml(row.template_code,row.body,provider):undefined,idempotencyKey:token});
         if(!delivery?.providerReference)throw new NotificationDeliveryError('Sağlayıcı iletim numarası doğrulanamadı.',true);
         reference=delivery.providerReference;
       }else if(row.channel==='WHATSAPP'&&row.delivery_mode==='WHATSAPP_CLOUD'&&row.whatsapp_order_id&&row.template_code){

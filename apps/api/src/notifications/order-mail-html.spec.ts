@@ -13,3 +13,11 @@ describe('TREX Tea order email',()=>{
   expect(orderMailHtml(null,'test')).toBeUndefined();
  });
 });
+
+test('tracking button requires Aras and a numeric tracking code',()=>{
+ const body='Sipariş numarası: 20261221-000001\nTakip numarası: 0000000000000';
+ expect(orderMailHtml('TREX_MAIL_SHIPPED',body,'aras')).toContain('mainpage.aspx?code=0000000000000');
+ for(const provider of ['other',undefined])expect(orderMailHtml('TREX_MAIL_SHIPPED',body,provider)).not.toContain('mainpage.aspx');
+ expect(orderMailHtml('TREX_MAIL_DELIVERED',body,'aras')).not.toContain('mainpage.aspx');
+ expect(orderMailHtml('TREX_MAIL_SHIPPED',body.replace('0000000000000','TRX-PKG-123'),'aras')).not.toContain('mainpage.aspx');
+});
