@@ -90,3 +90,21 @@ test('Missing or inconsistent figures never appear as zero',async()=>{
  for(const data of [null,{}, {...cash,income:null},{...cash,net:'0'}, {...cash,pending_collection:'NaN'}])
   assert.equal((await answer('Finans raporu',boss,async()=>data)).rows,undefined);
 });
+
+test('Dealer sees registered orders and carrier returns in both histories',async()=>{
+ for(const [question,status,label] of [
+  ['Son siparişlerim','REGISTERED','Kargo kaydı açıldı'],
+  ['Son siparişlerim','CARRIER_RETURN','Kargo iadesi'],
+  ['Kargom nerede?','CARRIER_RETURN','Kargo iadesi'],
+  ['Kargom nerede?','FAILED','İşlem başarısız'],
+  ['Kargom nerede?','CANCELLED','İptal edildi']
+ ]){
+  const r=await answer(question,dealer,async()=>[{order_number:'20261212-000019',status}]);
+  assert.equal(r.rows?.[0][1],label);
+ }
+});
+test('Invalid queue totals cannot appear as a partial summary',async()=>{
+ const valid={stage:'PAID',count:1};
+ for(const extra of [valid,{stage:'UNKNOWN',count:1},{stage:'SHIPPED',count:-1}])
+  await assert.rejects(answer('Sipariş özeti',boss,async()=>[valid,extra]));
+});

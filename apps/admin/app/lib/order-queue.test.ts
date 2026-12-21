@@ -79,3 +79,15 @@ test('an unpacked cancelled pick can restart only once the partial return hold i
   assert.equal(nextPreparationAction({...order,sales_status:'REFUNDED'}),null);
   assert.equal(nextPreparationAction({...order,status:'CANCELLED'}),null);
 });
+
+test('Processing orders must still pass payment checks before packing or shipping',()=>{
+ for(const stage of [{preparation_status:'COMPLETED'},{packed_at:'now',package_barcode:'PKG'}]){
+  for(const payment_status of ['FAILED','REFUNDED','PENDING',null]){
+   assert.equal(nextPreparationAction({status:'PROCESSING',payment_method:'bank_transfer',payment_status,...stage}),null);
+  }
+  for(const payment_method of ['cash_on_delivery_cash','cash_on_delivery_card']){
+   assert.equal(nextPreparationAction({status:'PROCESSING',payment_method,payment_status:'PENDING',...stage}),stage.packed_at?'ship':'pack');
+  }
+  assert.equal(nextPreparationAction({status:'PROCESSING',payment_status:'SUCCEEDED',...stage}),stage.packed_at?'ship':'pack');
+ }
+});

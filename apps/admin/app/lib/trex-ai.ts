@@ -104,7 +104,7 @@ export async function answer(q:string,a:Access,read:Read):Promise<Answer>{
   const items=data.filter(s=>!id||s.order_number===id).sort((x,y)=>Date.parse(y.created_at)-Date.parse(x.created_at));
   if(!items.length)return {text:'Hesabınızda bu sorguya uygun sipariş bulunamadı.'};
   result.text='Siparişlerim · '+(id?'Sipariş durumu':'Son kayıtlar');
-  result.rows=items.slice(0,3).map(s=>[s.order_number,({PENDING_PAYMENT:'Ödeme bekliyor',PAID:'Onaylandı',PROCESSING:'Hazırlanıyor',SHIPPED:'Kargoda',DELIVERED:'Teslim edildi',REFUNDED:'İade edildi',CANCELLED:'İptal edildi'} as Record<string,string>)[s.status]??'Sipariş detayına bakın']);
+  result.rows=items.slice(0,3).map(s=>[s.order_number,({PENDING_PAYMENT:'Ödeme bekliyor',PAID:'Onaylandı',PROCESSING:'Hazırlanıyor',REGISTERED:'Kargo kaydı açıldı',CARRIER_RETURN:'Kargo iadesi',SHIPPED:'Kargoda',DELIVERED:'Teslim edildi',REFUNDED:'İade edildi',CANCELLED:'İptal edildi'} as Record<string,string>)[s.status]??'Sipariş detayına bakın']);
  }
  if(t.live==='balance'){
   const balances=verifiedCommissionBalances(await read('/dealer-portal/commission-balances'));
@@ -117,12 +117,12 @@ export async function answer(q:string,a:Access,read:Read):Promise<Answer>{
   if(!id&&/\d/.test(q))return {text:'Sipariş numarasını YYYYMMDD-000001 biçiminde yazın.'};
   const items=data.filter(s=>!id||s.order_number===id).sort((x,y)=>Date.parse(y.created_at)-Date.parse(x.created_at));
   if(!items.length)return {text:'Hesabınızda bu sorguya uygun gönderi bulunamadı.'};
-  result.rows=items.slice(0,3).map(s=>[s.order_number,[({IN_TRANSIT:'Yolda',DELIVERED:'Teslim edildi',CREATED:'Kayıt açıldı'} as Record<string,string>)[s.status]??'Durumu kontrol edin',s.tracking_number].filter(Boolean).join(' · ')]);
+  result.rows=items.slice(0,3).map(s=>[s.order_number,[({IN_TRANSIT:'Yolda',DELIVERED:'Teslim edildi',CREATED:'Kayıt açıldı',CARRIER_RETURN:'Kargo iadesi',FAILED:'İşlem başarısız',CANCELLED:'İptal edildi'} as Record<string,string>)[s.status]??'Durumu kontrol edin',s.tracking_number].filter(Boolean).join(' · ')]);
  }
  if(t.live==='queue'){
   const data=await read('/admin/orders/queue-counts');
-  if(!Array.isArray(data)||data.some(r=>!Number.isSafeInteger(r.count)||r.count<0))throw Error();
-  result.rows=data.filter(r=>Object.hasOwn(stages,r.stage)).map(r=>[stages[r.stage],String(r.count)]);
+  if(!Array.isArray(data)||data.some(r=>!r||!Object.hasOwn(stages,r.stage)||!Number.isSafeInteger(r.count)||r.count<0)||new Set(data.map(r=>r.stage)).size!==data.length)throw Error();
+  result.rows=data.map(r=>[stages[r.stage],String(r.count)]);
   result.text=result.rows.length?'Siparişler · Tüm dönemler':'Gösterilecek sipariş aşaması bulunamadı.';
  }
  return result;
