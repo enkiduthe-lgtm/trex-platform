@@ -14,6 +14,11 @@ describe('Exclusive notification delivery claims',()=>{
     const service=new NotificationOutboxService({query} as never,{} as never,brevo as never);
     return {service,query,brevo};
   }
+  it('does not send order emails to outdated addresses',async()=>{
+    const s=setup({channel:'EMAIL',delivery_mode:'BREVO',recipient:'old@example.test',email_order_id:id});
+    await expect(s.service.dispatch(id)).resolves.toMatchObject({status:'FAILED'});
+    expect(s.brevo.send).not.toHaveBeenCalled();
+  });
   it('claims only pending records and binds the acknowledgement to its token',async()=>{
     const s=setup();await expect(s.service.dispatch(id)).resolves.toMatchObject({claimed:true,status:'SENT'});
     expect(s.query.mock.calls[0][0]).toContain("WHERE id=$1 AND status='PENDING'");

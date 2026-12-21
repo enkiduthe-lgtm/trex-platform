@@ -1,3 +1,4 @@
+import { reportOrderStatus } from '../orders/report-order-status';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +11,7 @@ import { noEarlierWhatsappPending, NotificationsService } from './notifications.
 import { NotificationDeliveryError } from './notification-delivery-error';
 import { sendWhatsappOrderUpdate, whatsappOrderUpdatesReady } from './whatsapp-order.provider';
 
-type DispatchRecord={channel:string;recipient:string;subject:string|null;body:string;delivery_mode:string|null;template_code:string|null;whatsapp_order_id:string|null;whatsapp_tracking_code:string|null};
+type DispatchRecord={email_order_id?:string|null;channel:string;recipient:string;subject:string|null;body:string;delivery_mode:string|null;template_code:string|null;whatsapp_order_id:string|null;whatsapp_tracking_code:string|null};
 
 @Injectable()
 export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
@@ -41,7 +42,7 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
     try{
       row=(await this.db.query<DispatchRecord>(`UPDATE notifications n SET status='RETRYING',attempt_count=attempt_count+1,last_attempt_at=now(),delivery_started_at=now(),delivery_token=$2,failure_reason=NULL
         WHERE id=$1 AND status='PENDING' AND (delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($3::boolean AND ${noEarlierWhatsappPending}))
-        RETURNING channel,recipient,subject,body,delivery_mode,template_code,whatsapp_order_id,whatsapp_tracking_code`,[id,token,whatsappOrderUpdatesReady()])).rows[0];
+        RETURNING email_order_id,channel,recipient,subject,body,delivery_mode,template_code,whatsapp_order_id,whatsapp_tracking_code`,[id,token,whatsappOrderUpdatesReady()])).rows[0];
     }catch{throw new Error('Bildirim kaydı işleme alınamadı');}
     if(!row)return {claimed:false};
     try{
@@ -51,6 +52,13 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
         if(process.env.NODE_ENV==='production')throw new NotificationDeliveryError('Test bildirimi canlı iletim olarak gönderilemez.',false);
         reference='mock_notification_'+randomUUID();
       }else if(row.channel==='EMAIL'&&row.delivery_mode==='BREVO'&&process.env.NOTIFICATION_PROVIDER==='brevo'){
+        if(row.email_order_id){
+          const valid=await this.db.query(`SELECT 1 FROM orders o
+            CROSS JOIN order_mail_recipients($1) r
+            WHERE o.id=$1 AND o.archived_at IS NULL AND (${reportOrderStatus}) NOT IN ('CANCELLED','REFUNDED')
+              AND r.address=$2`,[row.email_order_id,row.recipient]);
+          if(!valid.rows.length)throw new NotificationDeliveryError('Sipariş kapalı veya e-posta adresi değişmiş.',false);
+        }
         const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:row.body,idempotencyKey:token});
         if(!delivery?.providerReference)throw new NotificationDeliveryError('Sağlayıcı iletim numarası doğrulanamadı.',true);
         reference=delivery.providerReference;
