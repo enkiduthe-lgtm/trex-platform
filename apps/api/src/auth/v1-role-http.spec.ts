@@ -33,7 +33,7 @@ describe('V1 HTTP role boundaries', () => {
   const products = { listAdmin: jest.fn().mockResolvedValue([]), listCosts: jest.fn().mockResolvedValue([]), listPublic: jest.fn().mockResolvedValue([]) };
   const inventory = { adjust: jest.fn().mockResolvedValue({ physical_quantity: 1 }), reserve: jest.fn().mockResolvedValue({ id: 'reservation' }) };
   const orders = { list: jest.fn().mockResolvedValue([]), updateStatus: jest.fn().mockResolvedValue({}), cancel: jest.fn().mockResolvedValue({}) };
-  const adminOrders = { options: jest.fn().mockResolvedValue({}), update: jest.fn().mockResolvedValue({}) };
+  const adminOrders = { staffOptions: jest.fn().mockResolvedValue({}), update: jest.fn().mockResolvedValue({}) };
   const warehouse = { listStock: jest.fn().mockResolvedValue([]), deleteLocation: jest.fn().mockResolvedValue({}), receiveStock: jest.fn().mockResolvedValue({}) };
   const finance={createTransfer:jest.fn().mockResolvedValue({id:'transfer'}),updatePaytrRate:jest.fn().mockResolvedValue({commissionRate:4,changed:true})};
   const campaigns={activate:jest.fn().mockResolvedValue({}),pause:jest.fn().mockResolvedValue({})};
@@ -87,7 +87,7 @@ describe('V1 HTTP role boundaries', () => {
     { path: '/v1/inventory/adjustments', method: 'post', call: inventory.adjust, allowed: ['SUPER_ADMIN', 'ADMIN', 'WAREHOUSE'] },
     { path: '/v1/inventory/reservations', method: 'post', call: inventory.reserve, allowed: ['SUPER_ADMIN', 'ADMIN'] },
     { path: '/v1/admin/orders', method: 'get', call: orders.list, allowed: ['SUPER_ADMIN', 'ADMIN', 'FINANCE', 'WAREHOUSE'] },
-    { path: '/v1/admin/orders/creation-options', method: 'get', call: adminOrders.options, allowed: ['SUPER_ADMIN', 'ADMIN'] },
+    { path: '/v1/admin/orders/creation-options', method: 'get', call: adminOrders.staffOptions, allowed: ['SUPER_ADMIN', 'ADMIN'] },
     { path: '/v1/admin/orders/00000000-0000-4000-8000-000000000001', method: 'patch', call: adminOrders.update, allowed: ['SUPER_ADMIN', 'ADMIN'] },
     { path: '/v1/admin/orders/00000000-0000-4000-8000-000000000001/cancel', method: 'post', call: orders.cancel, allowed: ['SUPER_ADMIN', 'ADMIN'] },
     { path: '/v1/admin/orders/00000000-0000-4000-8000-000000000001/status', method: 'patch', call: orders.updateStatus, allowed: ['SUPER_ADMIN', 'ADMIN', 'WAREHOUSE'] },
