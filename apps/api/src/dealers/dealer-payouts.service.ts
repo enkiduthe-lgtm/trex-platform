@@ -1,3 +1,4 @@
+import { checkPaymentReference } from '../commissions/payment-reference';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { netOrderAmount, reportOrderStatus } from '../orders/report-order-status';
 import { DatabaseService } from '../database/database.service';
@@ -119,13 +120,7 @@ export class DealerPayoutsService {
    if(moneyCents(row.amount)>moneyCents(balance.available)||moneyCents(row.amount)>moneyCents(balance.eligible))throw new ConflictException('İade Veya Kesinti Sonrası Prim Yetersiz. Talebi Reddedip Uygun Tutarla Yeniden Oluşturun.');
    const account=await client.query('SELECT id FROM finance_accounts WHERE id=$1 AND currency=$2 AND is_active=true FOR UPDATE',[accountId,row.currency]);if(!account.rowCount)throw new ConflictException('Aynı Para Biriminde Aktif Ödeme Hesabı Seçin');
    // The account lock also serializes this check across different dealer requests.
-   const duplicate=await client.query(`
-     SELECT 1 FROM dealer_prim_requests r
-     JOIN finance_transactions t ON t.id=r.finance_transaction_id
-     WHERE r.id<>$1 AND r.status='PAID' AND t.account_id=$2
-       AND btrim(t.reference_number)=$3 LIMIT 1
-   `,[id,accountId,normalizedReference]);
-   if(duplicate.rowCount)throw new ConflictException('Bu havale referansı aynı hesaptan yapılan başka bir bayi prim ödemesinde kayıtlı.');
+   await checkPaymentReference(client,accountId,normalizedReference);
    const transaction=(await client.query<{id:string}>("INSERT INTO finance_transactions(account_id,kind,amount,payment_status,counterparty_name,reference_number,description,created_by) VALUES($1,'PRIME_EXPENSE',$2,'PAID',$3,$4,$5,$6) RETURNING id",[accountId,row.amount,row.account_holder,normalizedReference,'Bayi Aylık Prim Ödemesi '+id,actorId])).rows[0];
    await client.query("UPDATE dealer_prim_requests SET status='PAID',paid_by=$1,paid_at=now(),finance_transaction_id=$2,reference_number=$3 WHERE id=$4",[actorId,transaction.id,normalizedReference,id]);
    await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5)',

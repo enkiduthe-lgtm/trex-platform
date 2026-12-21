@@ -48,3 +48,21 @@ describe('Historical refund audit permissions',()=>{
     expect(query.mock.calls[0][0]).not.toContain('archived_at IS NULL');
   });
 });
+
+it('prevents reuse of a dealer or staff bank receipt before recording a staff payment',async()=>{
+  const query=jest.fn()
+    .mockResolvedValueOnce({rows:[{id:'earn',status:'CONFIRMED'}]})
+    .mockResolvedValueOnce({rows:[{balanced:true,payable:'18.00'}]})
+    .mockResolvedValueOnce({rowCount:1})
+    .mockResolvedValueOnce({rowCount:1});
+  const service=new StaffChannelService({
+    query:jest.fn().mockResolvedValue({rowCount:1}),
+    transaction:(fn:Function)=>fn({query}),
+  } as never);
+  jest.spyOn(service,'authorizeEntry').mockResolvedValue(undefined);
+  await expect(service.payIfPooled('earn',{accountId:'bank',referenceNumber:'  ref-1 '},{} as never)).rejects.toThrow('başka bir prim');
+  expect(query.mock.calls[2][0]).toContain('FOR UPDATE');
+  expect(query.mock.calls[3][0]).toContain("t.kind='PRIME_EXPENSE'");
+  expect(query.mock.calls[3][1]).toEqual(['bank','ref-1']);
+  expect(query).toHaveBeenCalledTimes(4);
+});

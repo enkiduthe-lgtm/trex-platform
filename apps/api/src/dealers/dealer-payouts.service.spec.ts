@@ -83,10 +83,10 @@ describe('Dealer payout bank reference',()=>{
     const service=new DealerPayoutsService({transaction:(work:Function)=>work({query})} as never);
 
     const result=service.pay('request','bank',' DEKONT-1 ','manager');
-    if(duplicate)await expect(result).rejects.toThrow('başka bir bayi prim ödemesinde kayıtlı');
+    if(duplicate)await expect(result).rejects.toThrow('başka bir prim ödemesinde kayıtlı');
     else await expect(result).resolves.toEqual({id:'request',financeTransactionId:'transaction'});
     expect(query).toHaveBeenNthCalledWith(5,expect.stringContaining('FOR UPDATE'),['bank','TRY']);
-    expect(query).toHaveBeenNthCalledWith(6,expect.stringContaining('btrim(t.reference_number)=$3'),['request','bank','DEKONT-1']);
+    expect(query).toHaveBeenNthCalledWith(6,expect.stringContaining('btrim(t.reference_number)=$2'),['bank','DEKONT-1']);
     expect(query).toHaveBeenCalledTimes(duplicate?6:9);
   });
 });

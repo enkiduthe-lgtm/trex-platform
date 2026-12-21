@@ -1,3 +1,4 @@
+import { checkPaymentReference } from './payment-reference';
 import { refundAuditReportSql, refundExcessSql, staffPaymentAuditSql } from './refund-audit';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -80,7 +81,8 @@ export class StaffChannelService {
    if(cents<=0n)throw new ConflictException('Bu Hakedişin Tamamı Kesilmiş');
    const account=await client.query("SELECT id FROM finance_accounts WHERE id=$1 AND currency='TRY' AND is_active=true FOR UPDATE",[dto.accountId]);
    if(!account.rowCount)throw new BadRequestException('Aktif TL Ödeme Hesabı Seçin');
-   const amount=staffMoney(cents),transaction=await client.query<{id:string}>("INSERT INTO finance_transactions(account_id,order_id,kind,amount,payment_status,counterparty_name,reference_number,description,created_by) VALUES($1,$2,'PRIME_EXPENSE',$3,'PAID',$4,$5,'Yönetim Prim Ödemesi',$6) RETURNING id",[dto.accountId,entry.order_id,amount,entry.recipient_email,dto.referenceNumber?.trim()||null,actor.id]);
+   const reference=await checkPaymentReference(client,dto.accountId,dto.referenceNumber);
+   const amount=staffMoney(cents),transaction=await client.query<{id:string}>("INSERT INTO finance_transactions(account_id,order_id,kind,amount,payment_status,counterparty_name,reference_number,description,created_by) VALUES($1,$2,'PRIME_EXPENSE',$3,'PAID',$4,$5,'Yönetim Prim Ödemesi',$6) RETURNING id",[dto.accountId,entry.order_id,amount,entry.recipient_email,reference,actor.id]);
    await client.query("UPDATE commission_entries SET status='PAID',paid_at=now(),paid_by=$1,finance_transaction_id=$2,staff_paid_amount=$3 WHERE id=$4",[actor.id,transaction.rows[0].id,amount,id]);
    return {id,status:'PAID',financeTransactionId:transaction.rows[0].id};
   });
