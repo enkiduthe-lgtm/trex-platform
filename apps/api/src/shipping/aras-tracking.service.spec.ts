@@ -98,4 +98,30 @@ describe('Aras tracking orchestration',()=>{
       await jest.advanceTimersByTimeAsync(300_000);expect(s.db.query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO background_job_leases'))).toHaveLength(2);s.service.onModuleDestroy();const before=s.db.query.mock.calls.length;await jest.advanceTimersByTimeAsync(600_000);expect(s.db.query).toHaveBeenCalledTimes(before);
     }finally{if(prior===undefined)delete process.env.ARAS_TRACKING_ENABLED;else process.env.ARAS_TRACKING_ENABLED=prior;jest.useRealTimers();}
   });
+  it('polls again after no movement and applies a delivery only on the matching scheduled cycle',async()=>{
+    const prior=process.env.ARAS_TRACKING_ENABLED;
+    process.env.ARAS_TRACKING_ENABLED='true';
+    jest.useFakeTimers();
+    const s=setup();
+    s.query.query.mockResolvedValueOnce(null);
+    try{
+      s.service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(299_999);
+      expect(s.query.query).toHaveBeenCalledTimes(1);
+      expect(s.shipping.updateStatus).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(s.query.query).toHaveBeenNthCalledWith(2,'REF');
+      expect(s.shipping.updateStatus).toHaveBeenCalledTimes(1);
+      expect(s.shipping.updateStatus).toHaveBeenCalledWith('order',expect.objectContaining({status:'DELIVERED'}),null,
+        expect.objectContaining({trackingNumber:'123',reference:'REF'}));
+      s.service.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(600_000);
+      expect(s.query.query).toHaveBeenCalledTimes(2);
+    }finally{
+      s.service.onModuleDestroy();
+      jest.useRealTimers();
+      if(prior===undefined)delete process.env.ARAS_TRACKING_ENABLED;
+      else process.env.ARAS_TRACKING_ENABLED=prior;
+    }
+  });
 });
