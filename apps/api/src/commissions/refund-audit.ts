@@ -30,7 +30,9 @@ SELECT o.order_number,o.archived_at IS NOT NULL AS archived,oi.sku,a.settled,a.p
       WHEN e.calculation_source='STAFF_CHANNEL_POOL_V1' THEN e.staff_role::text
       WHEN e.id IS NOT NULL THEN 'LEGACY' END AS role,
  u.email AS recipient,e.currency,e.amount::text AS earned,e.status::text AS status,
- ${refundExcessSql} AS excess,
+ CASE WHEN delta.cents IS NOT NULL THEN (GREATEST(0,delta.cents)/100)::numeric(18,2)::text END AS excess,
+ CASE WHEN delta.cents IS NOT NULL THEN (GREATEST(0,-delta.cents)/100)::numeric(18,2)::text END AS over_deducted,
+ (a.settled+a.pending>oi.quantity) AS invalid_quantity,
  CASE WHEN e.status='PAID' AND e.calculation_source='STAFF_CHANNEL_POOL_V1'
       THEN e.staff_paid_amount::text END AS paid,
  CASE WHEN e.status='PAID' AND e.calculation_source='STAFF_CHANNEL_POOL_V1'
@@ -41,5 +43,13 @@ SELECT o.order_number,o.archived_at IS NOT NULL AS archived,oi.sku,a.settled,a.p
 FROM affected a JOIN orders o ON o.id=a.order_id
 JOIN order_items oi ON oi.order_id=o.id AND oi.id=a.order_item_id
 LEFT JOIN commission_entries e ON e.order_id=o.id AND e.order_item_id=oi.id AND e.entry_kind='EARN'
+LEFT JOIN LATERAL (
+ SELECT trunc(e.amount*100*a.settled/NULLIF(oi.quantity,0))
+   + 100*COALESCE((SELECT SUM(adj.amount) FROM commission_entries adj
+       WHERE adj.source_entry_id=e.id AND adj.entry_kind='REVERSAL' AND adj.currency=e.currency),0) AS cents
+ WHERE a.settled BETWEEN 1 AND oi.quantity
+   AND e.status IN ('CONFIRMED','AVAILABLE','PAID','PENDING')
+   AND (e.dealer_id IS NOT NULL OR e.calculation_source='STAFF_CHANNEL_POOL_V1')
+) delta ON TRUE
 LEFT JOIN users u ON u.id=e.recipient_user_id
 ORDER BY o.order_number DESC,oi.id,e.id`;
