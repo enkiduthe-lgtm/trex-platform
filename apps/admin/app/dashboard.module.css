@@ -55,3 +55,11 @@
   .workspace .chart > section,.workspace .status > section { min-height:0; }
   .workspace :global(.period-toolbar) :global(.chart-controls) { margin-left:0; }
 }
+
+.directorChecks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px;margin:16px 0}
+.directorChecks h2,.directorChecks small{grid-column:1/-1;margin:0;color:#285449}
+.directorChecks h2{font-size:1.1rem}
+.directorChecks a{display:grid;align-content:space-between;gap:8px;border:1px solid #b7d8ca;border-radius:12px;padding:14px;background:#f2faf6;color:#184938;font-size:14px;text-decoration:none}
+.directorChecks a[data-warn=true]{background:#fff6e6;color:#854113;border-color:#e5b370}
+.directorChecks strong{font-size:1.15rem}
+.directorChecks a:hover,.directorChecks a:focus-visible{outline:2px solid #218462}

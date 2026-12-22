@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { ForbiddenException, Body, Controller, Get, Headers, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequireRoles } from '../auth/roles.decorator';
@@ -14,6 +14,11 @@ export class NotificationsController {
   constructor(private readonly notifications:NotificationsService){}
   @Get() list(){return this.notifications.list();}
   @Get('configuration') configuration(){return this.notifications.configuration();}
+  @Get('whatsapp-summary') @RequireRoles(Roles.SUPER_ADMIN)
+  whatsappSummary(@Req() req:UserRequest){
+    if(req.user?.role!==Roles.SUPER_ADMIN)throw new ForbiddenException();
+    return this.notifications.whatsappSummary();
+  }
   @Get('history') history(@Query() query:NotificationHistoryQueryDto){return this.notifications.history(query);}
   @Post() send(@Body() dto:CreateNotificationDto,@Req() req:UserRequest){return this.notifications.send(dto,undefined,{actorId:req.user.id});}
   @Post('idempotent') sendIdempotent(@Body() dto:CreateNotificationDto,@Req() req:UserRequest,@Headers('idempotency-key') key?:string){return this.notifications.send(dto,undefined,{actorId:req.user.id,key:key??''});}

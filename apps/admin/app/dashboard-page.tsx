@@ -18,6 +18,7 @@ export default function Admin(){
  const router=useRouter();
  const [chartCurrency,setChartCurrency]=useState('TRY');
  const [authenticated,setAuthenticated]=useState(false);
+ const [queue,setQueue]=useState<{pending:number;failed:number;unknown:number}|null>(null);
  const [role,setRole]=useState('');
  const [access,setAccess]=useState(()=>dashboardAccess(''));
  const loadingLock=useRef(false);
@@ -38,6 +39,12 @@ export default function Admin(){
    if(id!==requestId.current)return;
    const allowed=dashboardAccess(currentRole,profile);
    setAccess(allowed);
+   if(currentRole==='SUPER_ADMIN'){
+    setQueue(null);
+    void api<{pending:number;failed:number;unknown:number}>('/admin/notifications/whatsapp-summary').then(q=>{
+     if(id===requestId.current&&[q.pending,q.failed,q.unknown].every(n=>Number.isSafeInteger(n)&&n>=0))setQueue(q);
+    }).catch(()=>{if(id===requestId.current)setQueue(null)});
+   }
    const [dashboardResult,stockResult,supportResult,summaryResult]=await Promise.allSettled([
     allowed.stock?api<unknown>('/admin/warehouse/dashboard').then(validateDashboardOperations):Promise.resolve(null),
     allowed.stock?api<unknown>('/admin/warehouse/critical-stock').then(validateDashboardStock):Promise.resolve([]),
@@ -90,7 +97,18 @@ export default function Admin(){
  const shippingSummary=summary?.carriers??[];
 
  if(!authenticated)return <main aria-busy="true"><p role="status">Giriş Kontrol Ediliyor…</p></main>;
- return <main><AdminNav/><section className={`quka-dashboard ${styles.workspace}`}><div className="dashboard-heading"><h1>Ana Sayfa</h1><p>Satış, Sipariş Ve Stok Özeti</p></div><div className="period-toolbar">{access.orders&&<div>{(Object.keys(labels) as Period[]).map(value=><button key={value} className={period===value?'selected':''} onClick={()=>setPeriod(value)}>{labels[value]}</button>)}</div>}{updatedAt&&<small>Son kontrol: {new Date(updatedAt).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}</small>}{access.orders&&<div className="chart-controls"><label>Para Birimi<select value={chartCurrency} onChange={e=>setChartCurrency(e.target.value)}>{[...new Set(['TRY',...(summary?.periods ?? []).map(o=>o.currency)])].map(c=><option key={c} value={c}>{c}</option>)}</select></label></div>}<button type="button" disabled={loading} onClick={()=>void load()}>{loading?'Yükleniyor…':'Yenile'}</button></div>{message&&<p role="alert" className="error">{message}</p>}{access.orders&&<p className="dashboard-scope">Dönem seçimi satış özetini ve son siparişleri etkiler. Grafiklerin tarih aralıkları kendi başlıklarının altında gösterilir. Durum grafiği tüm kayıtları kapsar. Özetler ekran açıkken her dakika yenilenir. {access.reports&&<Link href="/raporlar/satis">Satış Raporunu Aç</Link>}</p>}{!loading&&!message&&!access.orders&&!access.stock&&!access.support&&<p className="notice">Ana sayfa özetleri için görüntüleme yetkisi tanımlanmamış. Yetkili olduğunuz bölümleri üst menüden açabilirsiniz.</p>}<div className={`${styles.grid} ${access.orders&&access.stock&&access.support&&access.shipping?'':styles.scopedGrid}`}>
+ return <main><AdminNav/><section className={`quka-dashboard ${styles.workspace}`}><div className="dashboard-heading"><h1>Ana Sayfa</h1><p>Satış, Sipariş Ve Stok Özeti</p></div>{role==='SUPER_ADMIN'&&<section className={styles.directorChecks} aria-label="Müdür kontrol merkezi">
+ <h2>Müdür kontrol merkezi</h2>
+ {([
+ ['Kritik stok',data?.critical_stock,'/stok'],
+ ['Bekleyen iade',data?.returns_pending,'/iadeler'],
+ ['Geciken talepler',support?.overdue_count,'/destek'],
+ ['WhatsApp · Bekleyen',queue?.pending,'/bildirimler'],
+ ['WhatsApp · Başarısız',queue?.failed,'/bildirimler'],
+ ['WhatsApp · Sonucu belirsiz',queue?.unknown,'/bildirimler']
+ ] as const).map(([label,count,href])=><Link key={label} href={href} data-warn={Number(count)>0}>{label}<strong>{count??(loading?'…':'Veri alınamadı')}</strong></Link>)}
+ <small>Güncel durum · Tarih filtresinden bağımsızdır. Teslimatı sağlayıcıdan doğrulayın. Sonucu belirsiz mesajları kontrol etmeden tekrar göndermeyin.</small>
+ </section>}<div className="period-toolbar">{access.orders&&<div>{(Object.keys(labels) as Period[]).map(value=><button key={value} className={period===value?'selected':''} onClick={()=>setPeriod(value)}>{labels[value]}</button>)}</div>}{updatedAt&&<small>Son kontrol: {new Date(updatedAt).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}</small>}{access.orders&&<div className="chart-controls"><label>Para Birimi<select value={chartCurrency} onChange={e=>setChartCurrency(e.target.value)}>{[...new Set(['TRY',...(summary?.periods ?? []).map(o=>o.currency)])].map(c=><option key={c} value={c}>{c}</option>)}</select></label></div>}<button type="button" disabled={loading} onClick={()=>void load()}>{loading?'Yükleniyor…':'Yenile'}</button></div>{message&&<p role="alert" className="error">{message}</p>}{access.orders&&<p className="dashboard-scope">Dönem seçimi satış özetini ve son siparişleri etkiler. Grafiklerin tarih aralıkları kendi başlıklarının altında gösterilir. Durum grafiği tüm kayıtları kapsar. Özetler ekran açıkken her dakika yenilenir. {access.reports&&<Link href="/raporlar/satis">Satış Raporunu Aç</Link>}</p>}{!loading&&!message&&!access.orders&&!access.stock&&!access.support&&<p className="notice">Ana sayfa özetleri için görüntüleme yetkisi tanımlanmamış. Yetkili olduğunuz bölümleri üst menüden açabilirsiniz.</p>}<div className={`${styles.grid} ${access.orders&&access.stock&&access.support&&access.shipping?'':styles.scopedGrid}`}>
  {access.stock && access.orders&&<article className={`report-card order-card ${styles.orders}`}><header><span>SİPARİŞLER</span><Link href="/siparisler">Tüm siparişler →</Link></header><div className="order-numbers"><Link href="/siparisler?durum=PAID"><strong>{data?.waiting??'—'}<small>ONAYLANDI</small></strong></Link><Link href="/siparisler?durum=PROCESSING"><strong>{data?.picking??'—'}<small>TOPLANIYOR</small></strong></Link><Link href="/siparisler?durum=PROCESSING"><strong>{data?.packing??'—'}<small>PAKETLEME</small></strong></Link></div><p>Ödeme onayı tamamlanan siparişler, depoya göre hazırlama sırasına alınır.</p></article>}
  {access.orders&&<article className={`report-card performance-card ${styles.performance}`}><header><span>SATIŞ PERFORMANSI</span>{access.reports&&<Link href="/karlilik">Raporlar →</Link>}</header><strong>{summary?money(revenue,chartCurrency):'—'}</strong><p>{labels[period]} Net Sipariş Tutarı · {chartCurrency}</p>{summary&&<small>Veri zamanı: {new Date(summary.generatedAt).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}</small>}<div className="performance-stats"><span><b>{summary?salesCount:'—'}</b>Sipariş · {chartCurrency}</span><span><b>{summary?money(salesCount?revenue/salesCount:0,chartCurrency):'—'}</b>Ortalama Sepet</span></div></article>}
  {access.stock && access.orders&&<article className={`report-card funnel-card ${styles.operations}`}><header><span>OPERASYON ÖZETİ</span><Link href="/stok">Stok →</Link></header><div className="funnel"><Link href="/siparisler"><b>{summary?totalOrders:'—'}</b><span>Siparişler</span></Link><Link href="/siparisler?durum=PAID"><b>{data?.waiting??'—'}</b><span>Hazırlanacak</span></Link><Link href="/siparisler?durum=PROCESSING"><b>{data?.picking??'—'}</b><span>Toplanıyor</span></Link><Link href="/siparisler?durum=PROCESSING"><b>{data?.packing??'—'}</b><span>Paketleme</span></Link></div></article>}

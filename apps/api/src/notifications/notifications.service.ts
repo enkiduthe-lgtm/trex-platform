@@ -27,6 +27,13 @@ export const noEarlierWhatsappPending=`NOT EXISTS (
 @Injectable()
 export class NotificationsService {
   private pumping=false;
+  async whatsappSummary(){
+    const result=await this.db.transaction(client=>client.query(
+      "SELECT count(*) FILTER (WHERE status IN ('PENDING','RETRYING'))::int AS pending, count(*) FILTER (WHERE status='FAILED')::int AS failed, count(*) FILTER (WHERE status='UNKNOWN')::int AS unknown FROM notifications WHERE delivery_mode='WHATSAPP_CLOUD'"
+    ));
+    const {pending,failed,unknown}=result.rows[0];
+    return {pending,failed,unknown};
+  }
   constructor(private readonly db: DatabaseService, private readonly jobs?: JobsService) {}
   configuration(){
     const provider=process.env.NOTIFICATION_PROVIDER??'mock';
