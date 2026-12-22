@@ -12,7 +12,7 @@ import { CreateCarrierSettlementDto } from './dto/create-carrier-settlement.dto'
 import { UpdatePendingCollectionDto } from './dto/update-pending-collection.dto';
 import { StaffChannelService } from '../commissions/staff-channel.service';
 import { companyExpense, companyIncome, editableFinanceMovement, pendingCollection, realizedCash, visibleFinanceMovement } from './finance-cash-sql';
-import { manualPaymentProviders, reportOrderStatus } from '../orders/report-order-status';
+import { manualPaymentProviders, reportOrderStatus, netOrderAmount, netItemQuantity } from '../orders/report-order-status';
 import { cents, formatCents } from '../orders/order-pricing';
 const collectionVersion = `md5(jsonb_build_array(t.account_id,a.currency,t.amount,t.counterparty_name,t.reference_number,t.description)::text)`;
 
@@ -208,6 +208,40 @@ export class FinanceService {
         [actor.id,'finance.pending_collection.updated','finance_transaction',id,JSON.stringify({previousAccountId:previous.account_id,accountId:dto.accountId,previousAmount:previous.amount,amount:formatCents(amount)})]);
       return {id,updated:true};
     });
+  }
+  async salesMargin(actor:RequestUser){
+    if(actor?.role!=='SUPER_ADMIN')throw new ForbiddenException();
+    const result=await this.db.query(`WITH sales AS (
+      SELECT o.id,${netOrderAmount} AS revenue,o.commission_amount+o.shipping_cost_amount AS charges,
+        costs.product_cost,coalesce(earn.commissions,0) AS commissions,
+        costs.incomplete OR coalesce(earn.mixed,false) AS incomplete
+      FROM orders o
+      CROSS JOIN LATERAL (
+        SELECT sum(q.units*pc.amount) AS product_cost,
+          count(*)=0 OR bool_or(q.units>0 AND (pc.amount IS NULL OR pc.amount<=0 OR pc.currency<>o.currency)) AS incomplete
+        FROM order_items oi
+        CROSS JOIN LATERAL (SELECT ${netItemQuantity} AS units) q
+        LEFT JOIN LATERAL (
+          SELECT c.amount,c.currency FROM product_costs c
+          WHERE c.product_id=oi.product_id AND c.starts_at<=o.created_at
+            AND (c.ends_at IS NULL OR c.ends_at>o.created_at)
+          ORDER BY c.starts_at DESC,c.created_at DESC,c.id DESC LIMIT 1
+        ) pc ON true WHERE oi.order_id=o.id
+      ) costs
+      CROSS JOIN LATERAL (
+        SELECT sum(e.amount) AS commissions,bool_or(e.currency<>o.currency) AS mixed
+        FROM commission_entries e WHERE e.order_id=o.id AND e.entry_kind IN ('EARN','REVERSAL')
+      ) earn
+      WHERE o.archived_at IS NULL AND o.status='DELIVERED' AND o.currency='TRY'
+        AND (${reportOrderStatus})='DELIVERED'
+        AND o.created_at>=date_trunc('month',now() AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'Europe/Istanbul'
+        AND o.created_at<=now()
+    ) SELECT count(*)::int AS orders,count(*) FILTER(WHERE incomplete)::int AS incomplete,
+      coalesce(sum(revenue),0)::text AS revenue,
+      CASE WHEN NOT bool_or(incomplete) THEN sum(product_cost)::text END AS costs,
+      CASE WHEN NOT bool_or(incomplete) THEN sum(revenue-product_cost-charges-commissions)::text END AS margin
+    FROM sales`);
+    return result.rows[0];
   }
   async dayClose(actor:RequestUser){
     if(actor?.role!=='SUPER_ADMIN')throw new ForbiddenException();

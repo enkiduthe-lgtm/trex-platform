@@ -1209,3 +1209,11 @@ body main h1:focus-visible{outline:2px solid #4d8865;outline-offset:4px;}
   outline: 2px solid #397850;
   outline-offset: 2px;
 }
+
+@media(max-width:420px){
+ main.login-page{box-sizing:border-box;width:100%;min-width:0;padding:8px;grid-template-columns:minmax(0,1fr)}
+ main.login-page>section{box-sizing:border-box;width:100%;min-width:0;max-width:100%;padding:16px 8px}
+ main.login-page>section form.form-card,main.login-page>section form{min-width:0;max-width:100%;padding-inline:0;grid-template-columns:minmax(0,1fr)}
+ main.login-page :is(label,input,button,div){min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+ main.login-page .login-role-switch{grid-template-columns:minmax(0,1fr)}
+}

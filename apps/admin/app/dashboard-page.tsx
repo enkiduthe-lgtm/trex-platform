@@ -19,6 +19,8 @@ export default function Admin(){
  const [chartCurrency,setChartCurrency]=useState('TRY');
  const [authenticated,setAuthenticated]=useState(false);
  type Close={income:string;expenses:string;commissions:string;net:string};
+ type Margin={orders:number;incomplete:number;revenue:string;costs:string|null;margin:string|null};
+ const [margin,setMargin]=useState<Margin|null>();
  const [close,setClose]=useState<Close|null>(null);
  type Watch={id:string;order_number:string;kind:'preparation'|'transit';hours:number;total:number};
  type Leader={id:string;company_name:string;code:string;orders:number;amount:string;place:number};
@@ -54,6 +56,9 @@ export default function Admin(){
      if(id===requestId.current)setLeaders(Array.isArray(rows)&&rows.every(r=>r.id&&Number.isSafeInteger(r.place)&&Number.isSafeInteger(r.orders)&&/^\d+(\.\d+)?$/.test(r.amount))?rows:null);
     }).catch(()=>{if(id===requestId.current)setLeaders(null)});
     setClose(null);
+    void api<Margin>('/admin/finance/sales-margin').then(r=>{
+     if(id===requestId.current)setMargin(Number.isSafeInteger(r.orders)&&Number.isSafeInteger(r.incomplete)?r:null);
+    }).catch(()=>{if(id===requestId.current)setMargin(null)});
     void api<Close>('/admin/finance/day-close').then(c=>{
      if(id===requestId.current&&[c.income,c.expenses,c.commissions,c.net].every(v=>typeof v==='string'&&/^-?\d+(\.\d+)?$/.test(v)&&Number.isFinite(Number(v))))setClose(c);
     }).catch(()=>{if(id===requestId.current)setClose(null)});
@@ -135,6 +140,12 @@ export default function Admin(){
  <section><h3>Bu ayın bayi sıralaması</h3><p>Bu ay açılıp teslim edilen TL siparişleri · İadeler sonrası ilk 10</p>
  {!leaders?<p role="status">{leaders===undefined?'Hesaplanıyor…':'Sıralama alınamadı'}</p>:!leaders.length?<p>Uygun satış yok.</p>:leaders.map(r=><Link key={r.id} href={'/bayiler/'+r.id}><span>{r.place}. {r.company_name||r.code}<small>{r.orders} sipariş</small></span><b>{money(Number(r.amount))}</b></Link>)}
  </section></div>
+ <h2>Bu ayın teslim edilen satışları · TL</h2>
+ {!margin?<small>{margin===undefined?'Hesaplanıyor…':'Maliyet bilgileri alınamadı.'}</small>:!margin.orders?<small>Teslim edilmiş satış yok.</small>:<>
+ <Link href="/raporlar/satis">İade sonrası ciro<strong>{money(Number(margin.revenue))}</strong></Link>
+ <Link href="/karlilik" data-warn={margin.incomplete>0}>Ürün maliyeti<strong>{margin.costs==null?margin.incomplete+' sipariş kontrol bekliyor':money(Number(margin.costs))}</strong></Link>
+ <Link href="/karlilik" data-warn={Number(margin.margin)<0}>Satıştan kalan<strong>{margin.margin==null?'Hesaplanamadı':money(Number(margin.margin))}</strong></Link>
+ <small>Bu ay açılıp teslim edilen {margin.orders} sipariş. Sipariş tarihinde geçerli ürün maliyeti, kayıtlı kargo gideri, kanal komisyonu ve primler düşülür. Genel gider ve vergiler hariçtir.</small></>}
  <h2>Bugünün özeti · İstanbul · TL</h2>
  {([
  ['Satış cirosu',summary?summary.periods.find(r=>r.period==='today'&&r.currency==='TRY')?.amount??'0':undefined,'/raporlar/satis'],
