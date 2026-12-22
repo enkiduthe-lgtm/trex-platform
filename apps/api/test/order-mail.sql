@@ -10,8 +10,8 @@ BEGIN
  INSERT INTO dealers(code,company_name,status) VALUES('TEST-MAIL','Mail','ACTIVE') RETURNING id INTO did;
  INSERT INTO dealer_user_accounts(user_id,dealer_id) VALUES(uid,did);
  INSERT INTO audit_logs(actor_user_id,entity_type,entity_id,action,metadata) VALUES(uid,'order',oid::text,'order.dealer.created',jsonb_build_object('dealerId',did));
- SET CONSTRAINTS order_mail_received IMMEDIATE;
- IF (SELECT count(*) FROM notifications WHERE email_order_id=oid)<>2 THEN RAISE EXCEPTION 'recipient count'; END IF;
+
+ IF (SELECT count(*) FROM notifications WHERE email_order_id=oid)<>0 THEN RAISE EXCEPTION 'unexpected order receipt'; END IF;
  INSERT INTO warehouses(name,code) VALUES('test','MAILTEST') RETURNING id INTO wh;
  INSERT INTO picking_sessions(order_id,warehouse_id) VALUES(oid,wh);
  UPDATE picking_sessions SET status='COMPLETED' WHERE order_id=oid;
@@ -33,8 +33,8 @@ BEGIN
        AND status='RETRYING' AND body LIKE '%9876543210123%')
  THEN RAISE EXCEPTION 'tracking correction modified claimed mail'; END IF;
  UPDATE shipments SET status='DELIVERED' WHERE order_id=oid;
- IF (SELECT count(*) FROM notifications WHERE email_order_id=oid)<>8 OR
-    (SELECT count(DISTINCT template_code) FROM notifications WHERE email_order_id=oid)<>4 THEN RAISE EXCEPTION 'event count'; END IF;
+ IF (SELECT count(*) FROM notifications WHERE email_order_id=oid)<>6 OR
+    (SELECT count(DISTINCT template_code) FROM notifications WHERE email_order_id=oid)<>3 THEN RAISE EXCEPTION 'event count'; END IF;
  UPDATE checkout_sessions SET contact_email='DEALER@demo.trextea.tr' WHERE id=cs;
  IF (SELECT count(*) FROM order_mail_recipients(oid))<>1 THEN RAISE EXCEPTION 'dedupe'; END IF;
  UPDATE users SET is_active=false WHERE id=uid;

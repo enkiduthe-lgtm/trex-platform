@@ -23,6 +23,7 @@ CREATE FUNCTION queue_order_mail(oid uuid, event text, track text DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql AS $$
 DECLARE title text;
 BEGIN
+ IF event NOT IN ('PREPARED','SHIPPED','DELIVERED') THEN RETURN; END IF;
  title:=CASE event WHEN 'RECEIVED' THEN 'Siparişiniz alındı' WHEN 'PREPARED' THEN 'Siparişiniz hazırlandı'
    WHEN 'SHIPPED' THEN 'Siparişiniz kargoya verildi' WHEN 'DELIVERED' THEN 'Siparişiniz teslim edildi' END;
  INSERT INTO notifications(channel,recipient,template_code,subject,body,status,delivery_mode,next_attempt_at,email_order_id)
@@ -44,9 +45,7 @@ END;
 $$;
 CREATE FUNCTION order_mail_event() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF TG_TABLE_NAME='orders' THEN
-   PERFORM queue_order_mail(NEW.id,'RECEIVED');
- ELSIF TG_TABLE_NAME='picking_sessions' THEN
+ IF TG_TABLE_NAME='picking_sessions' THEN
    IF NEW.status='COMPLETED' AND OLD.status IS DISTINCT FROM NEW.status THEN
      PERFORM queue_order_mail(NEW.order_id,'PREPARED');
    END IF;
@@ -63,8 +62,6 @@ BEGIN
  RETURN NEW;
 END;
 $$;
-CREATE CONSTRAINT TRIGGER order_mail_received AFTER INSERT ON orders DEFERRABLE INITIALLY DEFERRED
- FOR EACH ROW EXECUTE FUNCTION order_mail_event();
 CREATE TRIGGER order_mail_prepared AFTER UPDATE OF status ON picking_sessions FOR EACH ROW EXECUTE FUNCTION order_mail_event();
 CREATE TRIGGER order_mail_shipping AFTER INSERT OR UPDATE OF status,tracking_number,tracking_direction_code ON shipments
  FOR EACH ROW EXECUTE FUNCTION order_mail_event();
