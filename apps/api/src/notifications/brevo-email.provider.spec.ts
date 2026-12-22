@@ -10,7 +10,8 @@ describe('Brevo acknowledgements',()=>{
   it('uses the persisted attempt key and requires a provider message ID',async()=>{
     const fetch=jest.fn().mockResolvedValue({ok:true,status:201,json:async()=>({messageId:'provider-reference'})});global.fetch=fetch;
     await expect(new BrevoEmailProvider().send(input)).resolves.toEqual({providerReference:'provider-reference'});
-    const [url,options]=fetch.mock.calls[0];expect(url).toBe('https://api.brevo.com/v3/smtp/email');expect(options.redirect).toBe('error');expect(options.signal).toBeDefined();expect(JSON.parse(options.body).headers.idempotencyKey).toBe(input.idempotencyKey);
+    const [url,options]=fetch.mock.calls[0];expect(url).toBe('https://api.brevo.com/v3/smtp/email');expect(options.redirect).toBe('error');expect(options.signal).toBeDefined();expect(JSON.parse(options.body).sender).toEqual({email:'sender@example.test',name:'TREX Tea | Müşteri Hizmetleri'});
+    expect(JSON.parse(options.body).headers.idempotencyKey).toBe(input.idempotencyKey);
   });
   it.each([{status:400,body:{code:'invalid_parameter',message:'private-provider-content'},uncertain:false},{status:401,body:null,uncertain:false},{status:400,body:{code:'duplicate_parameter'},uncertain:true},{status:503,body:{},uncertain:true}])('classifies HTTP $status without leaking response content',async sample=>{
     global.fetch=jest.fn().mockResolvedValue({ok:false,status:sample.status,json:async()=>{if(sample.body===null)throw Error('parse');return sample.body;}});

@@ -1,3 +1,5 @@
+import { arasMailLink, mailTracking, orderMailHtml } from './order-mail-html';
+import { reportOrderStatus } from '../orders/report-order-status';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +12,7 @@ import { noEarlierWhatsappPending, NotificationsService } from './notifications.
 import { NotificationDeliveryError } from './notification-delivery-error';
 import { sendWhatsappOrderUpdate, whatsappOrderUpdatesReady } from './whatsapp-order.provider';
 
-type DispatchRecord={channel:string;recipient:string;subject:string|null;body:string;delivery_mode:string|null;template_code:string|null;whatsapp_order_id:string|null;whatsapp_tracking_code:string|null};
+type DispatchRecord={email_order_id?:string|null;channel:string;recipient:string;subject:string|null;body:string;delivery_mode:string|null;template_code:string|null;whatsapp_order_id:string|null;whatsapp_tracking_code:string|null};
 
 @Injectable()
 export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
@@ -41,7 +43,7 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
     try{
       row=(await this.db.query<DispatchRecord>(`UPDATE notifications n SET status='RETRYING',attempt_count=attempt_count+1,last_attempt_at=now(),delivery_started_at=now(),delivery_token=$2,failure_reason=NULL
         WHERE id=$1 AND status='PENDING' AND (delivery_mode IS DISTINCT FROM 'WHATSAPP_CLOUD' OR ($3::boolean AND ${noEarlierWhatsappPending}))
-        RETURNING channel,recipient,subject,body,delivery_mode,template_code,whatsapp_order_id,whatsapp_tracking_code`,[id,token,whatsappOrderUpdatesReady()])).rows[0];
+        RETURNING email_order_id,channel,recipient,subject,body,delivery_mode,template_code,whatsapp_order_id,whatsapp_tracking_code`,[id,token,whatsappOrderUpdatesReady()])).rows[0];
     }catch{throw new Error('Bildirim kaydı işleme alınamadı');}
     if(!row)return {claimed:false};
     try{
@@ -51,7 +53,36 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
         if(process.env.NODE_ENV==='production')throw new NotificationDeliveryError('Test bildirimi canlı iletim olarak gönderilemez.',false);
         reference='mock_notification_'+randomUUID();
       }else if(row.channel==='EMAIL'&&row.delivery_mode==='BREVO'&&process.env.NOTIFICATION_PROVIDER==='brevo'){
-        const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:row.body,idempotencyKey:token});
+        let provider:string|undefined;
+        const shipping=row.template_code==='TREX_MAIL_SHIPPED';
+        const tracking=shipping?mailTracking(row.body):undefined;
+        if(row.email_order_id){
+          const valid=await this.db.query<{provider:string}>(`SELECT s.provider FROM orders o LEFT JOIN shipments s ON s.order_id=o.id
+            CROSS JOIN order_mail_recipients($1) r
+            WHERE o.id=$1 AND o.archived_at IS NULL AND (${reportOrderStatus}) NOT IN ('CANCELLED','REFUNDED')
+              AND r.address=$2
+              AND (s.order_id IS NULL OR (s.provider<>'mock' AND s.tracking_direction_code IS DISTINCT FROM '3'))
+              AND CASE $5::text
+                WHEN 'TREX_MAIL_RECEIVED' THEN NOT EXISTS (
+                  SELECT 1 FROM picking_sessions pick WHERE pick.order_id=o.id AND pick.status='COMPLETED'
+                ) AND coalesce(s.status::text,'PENDING') IN ('PENDING','CREATED')
+                WHEN 'TREX_MAIL_PREPARED' THEN EXISTS (
+                  SELECT 1 FROM picking_sessions pick WHERE pick.order_id=o.id AND pick.status='COMPLETED'
+                ) AND coalesce(s.status::text,'PENDING') IN ('PENDING','CREATED')
+                WHEN 'TREX_MAIL_SHIPPED' THEN s.status='IN_TRANSIT'
+                WHEN 'TREX_MAIL_DELIVERED' THEN s.status='DELIVERED'
+                ELSE false END
+              AND ($5::text NOT IN ('TREX_MAIL_DELIVERED','TREX_MAIL_SHIPPED')
+                OR s.provider<>'aras' OR s.tracking_direction_code IN ('1','2'))
+              AND (NOT $3::boolean OR
+                (s.status='IN_TRANSIT' AND s.tracking_direction_code IS DISTINCT FROM '3'
+                AND trim(s.tracking_number)=$4 AND trim(s.tracking_number)<>o.order_number
+                AND trim(s.tracking_number) IS DISTINCT FROM s.provider_reference))`,[row.email_order_id,row.recipient,shipping,tracking??null,row.template_code]);
+          provider=valid.rows[0]?.provider;
+          if(!valid.rows.length)throw new NotificationDeliveryError('Sipariş kapalı, adres değişmiş veya kargo kaydı güncel değil.',false);
+        }
+        const link=arasMailLink(provider,tracking);
+        const delivery=await this.brevo.send({recipient:row.recipient,subject:row.subject??'TREX bildirimi',body:link?row.body+'\n\nKargomu takip et: '+link:row.body,htmlContent:row.email_order_id?orderMailHtml(row.template_code,row.body,provider):undefined,idempotencyKey:token});
         if(!delivery?.providerReference)throw new NotificationDeliveryError('Sağlayıcı iletim numarası doğrulanamadı.',true);
         reference=delivery.providerReference;
       }else if(row.channel==='WHATSAPP'&&row.delivery_mode==='WHATSAPP_CLOUD'&&row.whatsapp_order_id&&row.template_code){

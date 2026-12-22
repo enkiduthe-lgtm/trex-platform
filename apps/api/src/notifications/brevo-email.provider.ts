@@ -5,7 +5,7 @@ type BrevoResponse={messageId?:unknown;code?:unknown};
 
 @Injectable()
 export class BrevoEmailProvider {
-  async send(input: { recipient: string; subject: string; body: string; idempotencyKey?:string }) {
+  async send(input: { recipient: string; subject: string; body: string; htmlContent?:string; idempotencyKey?:string }) {
     const apiKey = process.env.BREVO_API_KEY;
     const from = process.env.BREVO_FROM_EMAIL;
     if (!apiKey || !from) throw new NotificationDeliveryError('E-posta sağlayıcısı ayarları eksik',false);
@@ -14,7 +14,7 @@ export class BrevoEmailProvider {
       response=await fetch('https://api.brevo.com/v3/smtp/email', {
         method:'POST',redirect:'error',signal:AbortSignal.timeout(20_000),
         headers:{'api-key':apiKey,'content-type':'application/json'},
-        body:JSON.stringify({sender:{email:from},to:[{email:input.recipient}],subject:input.subject,textContent:input.body,headers:{idempotencyKey:input.idempotencyKey??randomUUID()}}),
+        body:JSON.stringify({sender:{email:from,name:'TREX Tea | Müşteri Hizmetleri'},to:[{email:input.recipient}],subject:input.subject,textContent:input.body,htmlContent:input.htmlContent,headers:{idempotencyKey:input.idempotencyKey??randomUUID()}}),
       });
     }catch{throw new NotificationDeliveryError('E-posta sağlayıcısının yanıtı doğrulanamadı. Yeniden göndermeden sağlayıcı kaydını kontrol edin.',true);}
     let result:BrevoResponse|null=null;

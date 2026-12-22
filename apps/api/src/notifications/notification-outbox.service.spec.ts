@@ -14,6 +14,33 @@ describe('Exclusive notification delivery claims',()=>{
     const service=new NotificationOutboxService({query} as never,{} as never,brevo as never);
     return {service,query,brevo};
   }
+  it('does not send order emails to outdated addresses',async()=>{
+    const s=setup({channel:'EMAIL',delivery_mode:'BREVO',recipient:'old@example.test',email_order_id:id});
+    await expect(s.service.dispatch(id)).resolves.toMatchObject({status:'FAILED'});
+    expect(s.brevo.send).not.toHaveBeenCalled();
+  });
+  it.each(['aras','other',null])('rechecks the current shipment before mailing (%s)',async provider=>{
+    const tracking='9876543210123';
+    const recipient='buyer@example.test';
+    const s=setup({channel:'EMAIL',delivery_mode:'BREVO',recipient,email_order_id:id,
+      template_code:'TREX_MAIL_SHIPPED',body:'Sipariş numarası: 123\nTakip numarası: '+tracking});
+    s.query.mockResolvedValueOnce({rows:provider?[{provider}]:[]});
+    const result=await s.service.dispatch(id);
+    expect(s.query.mock.calls[1][1]).toEqual([id,recipient,true,tracking,'TREX_MAIL_SHIPPED']);
+    if(!provider){
+      expect(result).toMatchObject({status:'FAILED'});
+      expect(s.brevo.send).not.toHaveBeenCalled();
+      return;
+    }
+    expect(result).toMatchObject({status:'SENT'});
+    expect(s.brevo.send).toHaveBeenCalledTimes(1);
+    const mail=s.brevo.send.mock.calls[0][0];
+    expect(mail.recipient).toBe(recipient);
+    for(const content of [mail.body,mail.htmlContent]){
+      expect(content).toContain(tracking);
+      expect(content.includes('https://kargotakip.araskargo.com.tr/mainpage.aspx?code='+tracking)).toBe(provider==='aras');
+    }
+  });
   it('claims only pending records and binds the acknowledgement to its token',async()=>{
     const s=setup();await expect(s.service.dispatch(id)).resolves.toMatchObject({claimed:true,status:'SENT'});
     expect(s.query.mock.calls[0][0]).toContain("WHERE id=$1 AND status='PENDING'");
