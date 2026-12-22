@@ -12,7 +12,7 @@ import styles from './notifications.module.css';
 
 type Channel='IN_APP'|'EMAIL'|'SMS'|'PUSH'|'WHATSAPP';
 type Filters={q:string;channel:string;status:string};
-type Item={id:string;channel:Channel;recipient:string;subject:string|null;body:string;status:string;created_at:string;sent_at:string|null;attempt_count:number;last_attempt_at:string|null;next_attempt_at:string|null;failure_reason:string|null;delivery_mode:'IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD'|null;is_simulated:boolean;can_retry:boolean;needs_review:boolean};
+type Item={receipt?:'read'|'delivered'|'sent'|'failed'|null;id:string;channel:Channel;recipient:string;subject:string|null;body:string;status:string;created_at:string;sent_at:string|null;attempt_count:number;last_attempt_at:string|null;next_attempt_at:string|null;failure_reason:string|null;delivery_mode:'IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD'|null;is_simulated:boolean;can_retry:boolean;needs_review:boolean};
 type Configuration={provider:string;simulated:boolean;queueConfigured:boolean;whatsappOrderUpdates?:boolean;channels:{channel:Channel;available:boolean;reason:string}[]};
 type Counts={total:number;sent:number;pending:number;failed:number;unknown:number};
 type WhatsappQueue={pending:number;failed:number;unknown:number;oldestPendingAt:string|null};
@@ -26,7 +26,9 @@ const whatsappStages=[
 const channelNames:Record<string,string>={IN_APP:'Uygulama İçi',EMAIL:'E-posta',SMS:'SMS',PUSH:'Push',WHATSAPP:'WhatsApp'};
 const statusNames:Record<string,string>={PENDING:'İletim Bekliyor',RETRYING:'İşleniyor',SENT:'Kayıt Tamamlandı',FAILED:'İletim Başarısız',UNKNOWN:'Sonuç Doğrulanamadı'};
 const sameFilters=(a:Filters,b:Filters)=>a.q.trim()===b.q.trim()&&a.channel===b.channel&&a.status===b.status;
-function stateLabel(item:Item){return item.status==='SENT'?(item.is_simulated?'Test Kaydı Tamamlandı':item.channel==='IN_APP'?'Uygulama İçinde Kaydedildi':['BREVO','WHATSAPP_CLOUD'].includes(item.delivery_mode??'')?'Sağlayıcıya İletildi':'İletim Kaydı Kontrol Edilmeli'):statusNames[item.status]??'Kontrol Bekliyor';}
+function stateLabel(item:Item){
+ if(item.delivery_mode==='WHATSAPP_CLOUD'&&item.receipt)return ({sent:'WhatsApp’a iletildi',delivered:'Alıcıya teslim edildi',read:'Okundu',failed:'Teslim edilemedi'})[item.receipt];
+ return item.status==='SENT'?(item.is_simulated?'Test Kaydı Tamamlandı':item.channel==='IN_APP'?'Uygulama İçinde Kaydedildi':['BREVO','WHATSAPP_CLOUD'].includes(item.delivery_mode??'')?'Sağlayıcıya İletildi':'İletim Kaydı Kontrol Edilmeli'):statusNames[item.status]??'Kontrol Bekliyor';}
 function modeLabel(item:Item){return item.is_simulated?'Test Kaydı':item.delivery_mode==='WHATSAPP_CLOUD'?'WhatsApp Business':item.delivery_mode==='BREVO'?'Canlı E-posta':item.channel==='IN_APP'?'Uygulama İçi':'İletim Türü Kontrol Edilmeli';}
 function historyUrl(filters:Filters,before?:string){const query=new URLSearchParams();if(filters.q.trim())query.set('q',filters.q.trim());if(filters.channel)query.set('channel',filters.channel);if(filters.status)query.set('status',filters.status);if(before)query.set('before',before);return '/admin/notifications/history?'+query;}
 function validPage(value:History,snapshot:Filters){return Boolean(value&&Array.isArray(value.rows)&&value.filters&&sameFilters(value.filters,snapshot)&&(value.next===null||typeof value.next==='string')&&Number.isInteger(value.matchedCount)&&value.matchedCount>=value.rows.length&&value.counts&&['total','sent','pending','failed','unknown'].every(key=>Number.isInteger(value.counts[key as keyof Counts])&&value.counts[key as keyof Counts]>=0));}
@@ -120,7 +122,7 @@ export default function NotificationsWorkspace(){
       </div>
       <p className={styles.note}>WhatsApp sipariş bildirimi için siparişte alıcı onayı ve geçerli telefon numarası gerekir.</p>
       <div className={styles.footer}>
-        <p className={styles.note}>Otomatik gönderim ayarı {configuration?.whatsappOrderUpdates?'etkin':'kapalı'}. {configuration?.whatsappOrderUpdates?'Alıcıya teslim durumu WhatsApp sağlayıcısından kontrol edilir.':'Gönderimi açmadan önce bekleyen kayıtları kontrol edin.'}</p>
+        <p className={styles.note}>Otomatik gönderim ayarı {configuration?.whatsappOrderUpdates?'etkin':'kapalı'}. {configuration?.whatsappOrderUpdates?'Teslim ve okunma bilgisi sağlayıcı bildirdiğinde görünür. Sağlayıcıya iletilen mesajın teslimi henüz doğrulanmamış olabilir.':'Gönderimi açmadan önce bekleyen kayıtları kontrol edin.'}</p>
         <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('PENDING')}>Bekleyenler</button>
         <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('FAILED')}>Başarısızlar</button>
         <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('UNKNOWN')}>Sonucu Belirsiz Olanlar</button>

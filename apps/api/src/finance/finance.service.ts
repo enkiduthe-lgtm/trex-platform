@@ -209,6 +209,19 @@ export class FinanceService {
       return {id,updated:true};
     });
   }
+  async dayClose(actor:RequestUser){
+    if(actor?.role!=='SUPER_ADMIN')throw new ForbiddenException();
+    const result=await this.db.query<{income:string;expenses:string;commissions:string;net:string}>(`
+      WITH totals AS (
+        SELECT coalesce(sum(t.amount) FILTER (WHERE ${companyIncome}),0) AS income,
+          coalesce(sum(t.amount) FILTER (WHERE t.kind IN ('EXPENSE','REFUND')),0) AS expenses,
+          coalesce(sum(t.amount) FILTER (WHERE t.kind IN ('COMMISSION','PRIME_EXPENSE')),0) AS commissions
+        FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id
+        WHERE a.currency='TRY' AND ${realizedCash}
+          AND (t.occurred_at AT TIME ZONE 'Europe/Istanbul')::date=(now() AT TIME ZONE 'Europe/Istanbul')::date
+      ) SELECT income::text,expenses::text,commissions::text,(income-expenses-commissions)::text AS net FROM totals`);
+    return result.rows[0];
+  }
   async dashboard(actor?:RequestUser,period='day') {
     if(!['day','week','month'].includes(period))throw new BadRequestException('Geçersiz finans dönemi');
     const canSeeAll=actor?(await new StaffChannelService(this.db).access(actor)).canSeeAll:true;

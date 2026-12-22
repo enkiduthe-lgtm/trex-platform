@@ -88,9 +88,19 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
       }else if(row.channel==='WHATSAPP'&&row.delivery_mode==='WHATSAPP_CLOUD'&&row.whatsapp_order_id&&row.template_code){
         const order=(await this.db.query<{order_number:string}>(`SELECT o.order_number FROM orders o
           JOIN checkout_sessions cs ON cs.id=o.checkout_id JOIN order_addresses a ON a.order_id=o.id
-          WHERE o.id=$1 AND o.archived_at IS NULL AND o.status<>'CANCELLED'
-            AND cs.whatsapp_updates_phone=$2 AND whatsapp_order_phone(a.phone)=$2`,[row.whatsapp_order_id,row.recipient])).rows[0];
-        if(!order)throw new NotificationDeliveryError('Sipariş kapalı veya WhatsApp onayı güncel telefonla eşleşmiyor.',false);
+          LEFT JOIN shipments s ON s.order_id=o.id
+          WHERE o.id=$1 AND o.archived_at IS NULL AND (${reportOrderStatus}) NOT IN ('CANCELLED','REFUNDED')
+            AND (s.order_id IS NULL OR (s.provider<>'mock' AND s.tracking_direction_code IS DISTINCT FROM '3'))
+            AND CASE $3::text
+              WHEN 'ORDER_PREPARED' THEN coalesce(s.status::text,'PENDING') IN ('PENDING','CREATED')
+                AND EXISTS(SELECT 1 FROM picking_sessions p WHERE p.order_id=o.id AND p.status='COMPLETED')
+              WHEN 'ORDER_SHIPPED' THEN s.status='IN_TRANSIT' AND trim(s.tracking_number)=$4
+                AND trim(s.tracking_number)<>o.order_number AND trim(s.tracking_number) IS DISTINCT FROM s.provider_reference
+              WHEN 'ORDER_DELIVERED' THEN s.status='DELIVERED'
+              ELSE false END
+            AND ($3::text='ORDER_PREPARED' OR s.provider<>'aras' OR s.tracking_direction_code IN ('1','2'))
+            AND cs.whatsapp_updates_phone=$2 AND whatsapp_order_phone(a.phone)=$2`,[row.whatsapp_order_id,row.recipient,row.template_code,row.whatsapp_tracking_code??null])).rows[0];
+        if(!order)throw new NotificationDeliveryError('Sipariş aşaması, kargo takibi veya WhatsApp izni değişti. Mesaj gönderilmedi.',false);
         reference=await sendWhatsappOrderUpdate({recipient:row.recipient,orderNumber:order.order_number,
           template:row.template_code,tracking:row.whatsapp_tracking_code});
       }else throw new NotificationDeliveryError('Kaydın sağlayıcı bağlantısı doğrulanamadı. İletim başlatılmadı.',row.delivery_mode===null);

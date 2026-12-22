@@ -18,6 +18,8 @@ export default function Admin(){
  const router=useRouter();
  const [chartCurrency,setChartCurrency]=useState('TRY');
  const [authenticated,setAuthenticated]=useState(false);
+ type Close={income:string;expenses:string;commissions:string;net:string};
+ const [close,setClose]=useState<Close|null>(null);
  const [queue,setQueue]=useState<{pending:number;failed:number;unknown:number}|null>(null);
  const [role,setRole]=useState('');
  const [access,setAccess]=useState(()=>dashboardAccess(''));
@@ -41,6 +43,10 @@ export default function Admin(){
    setAccess(allowed);
    if(currentRole==='SUPER_ADMIN'){
     setQueue(null);
+    setClose(null);
+    void api<Close>('/admin/finance/day-close').then(c=>{
+     if(id===requestId.current&&[c.income,c.expenses,c.commissions,c.net].every(v=>typeof v==='string'&&/^-?\d+(\.\d+)?$/.test(v)&&Number.isFinite(Number(v))))setClose(c);
+    }).catch(()=>{if(id===requestId.current)setClose(null)});
     void api<{pending:number;failed:number;unknown:number}>('/admin/notifications/whatsapp-summary').then(q=>{
      if(id===requestId.current&&[q.pending,q.failed,q.unknown].every(n=>Number.isSafeInteger(n)&&n>=0))setQueue(q);
     }).catch(()=>{if(id===requestId.current)setQueue(null)});
@@ -107,6 +113,15 @@ export default function Admin(){
  ['WhatsApp · Başarısız',queue?.failed,'/bildirimler'],
  ['WhatsApp · Sonucu belirsiz',queue?.unknown,'/bildirimler']
  ] as const).map(([label,count,href])=><Link key={label} href={href} data-warn={Number(count)>0}>{label}<strong>{count??(loading?'…':'Veri alınamadı')}</strong></Link>)}
+ <h2>Bugünün özeti · İstanbul · TL</h2>
+ {([
+ ['Satış cirosu',summary?summary.periods.find(r=>r.period==='today'&&r.currency==='TRY')?.amount??'0':undefined,'/raporlar/satis'],
+ ['Nakit girişi',close?.income,'/finans'],
+ ['Gider ve iadeler',close?.expenses,'/finans'],
+ ['Ödenen primler',close?.commissions,'/primler'],
+ ['Net nakit akışı',close?.net,'/finans']
+ ] as const).map(([label,value,href])=><Link key={label} href={href} data-warn={Number(value)<0}>{label}<strong>{value==null?(loading?'…':'Veri alınamadı'):money(Number(value))}</strong></Link>)}
+ <small>Net nakit akışı, gün içindeki girişlerden gider, iade ve prim ödemeleri düşülerek hesaplanır. Ürün maliyetine göre kârı göstermez.</small>
  <small>Güncel durum · Tarih filtresinden bağımsızdır. Teslimatı sağlayıcıdan doğrulayın. Sonucu belirsiz mesajları kontrol etmeden tekrar göndermeyin.</small>
  </section>}<div className="period-toolbar">{access.orders&&<div>{(Object.keys(labels) as Period[]).map(value=><button key={value} className={period===value?'selected':''} onClick={()=>setPeriod(value)}>{labels[value]}</button>)}</div>}{updatedAt&&<small>Son kontrol: {new Date(updatedAt).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}</small>}{access.orders&&<div className="chart-controls"><label>Para Birimi<select value={chartCurrency} onChange={e=>setChartCurrency(e.target.value)}>{[...new Set(['TRY',...(summary?.periods ?? []).map(o=>o.currency)])].map(c=><option key={c} value={c}>{c}</option>)}</select></label></div>}<button type="button" disabled={loading} onClick={()=>void load()}>{loading?'Yükleniyor…':'Yenile'}</button></div>{message&&<p role="alert" className="error">{message}</p>}{access.orders&&<p className="dashboard-scope">Dönem seçimi satış özetini ve son siparişleri etkiler. Grafiklerin tarih aralıkları kendi başlıklarının altında gösterilir. Durum grafiği tüm kayıtları kapsar. Özetler ekran açıkken her dakika yenilenir. {access.reports&&<Link href="/raporlar/satis">Satış Raporunu Aç</Link>}</p>}{!loading&&!message&&!access.orders&&!access.stock&&!access.support&&<p className="notice">Ana sayfa özetleri için görüntüleme yetkisi tanımlanmamış. Yetkili olduğunuz bölümleri üst menüden açabilirsiniz.</p>}<div className={`${styles.grid} ${access.orders&&access.stock&&access.support&&access.shipping?'':styles.scopedGrid}`}>
  {access.stock && access.orders&&<article className={`report-card order-card ${styles.orders}`}><header><span>SİPARİŞLER</span><Link href="/siparisler">Tüm siparişler →</Link></header><div className="order-numbers"><Link href="/siparisler?durum=PAID"><strong>{data?.waiting??'—'}<small>ONAYLANDI</small></strong></Link><Link href="/siparisler?durum=PROCESSING"><strong>{data?.picking??'—'}<small>TOPLANIYOR</small></strong></Link><Link href="/siparisler?durum=PROCESSING"><strong>{data?.packing??'—'}<small>PAKETLEME</small></strong></Link></div><p>Ödeme onayı tamamlanan siparişler, depoya göre hazırlama sırasına alınır.</p></article>}

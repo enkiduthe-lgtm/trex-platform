@@ -68,6 +68,10 @@ export default function DealerPortal() {
   const [chartCurrency,setChartCurrency]=useState('TRY');
   const [email, setEmail] = useState('');
   const [summary, setSummary] = useState<Summary | null>(null);
+  const silver=summary&&Number(summary.delivered_count)>=10&&Number(summary.delivered_try)>=20000;
+  const goalOrders=silver?50:10,goalSales=silver?100000:20000;
+  const remainingOrders=Math.max(0,goalOrders-Number(summary?.delivered_count));
+  const remainingSales=Math.max(0,goalSales-Number(summary?.delivered_try));
   const [options, setOptions] = useState<Options>({ products: [], warehouses: [] });
   const [creationError,setCreationError]=useState('');
   const [accountLoading,setAccountLoading]=useState(true);
@@ -576,6 +580,8 @@ export default function DealerPortal() {
         <div><dt>Bayilik seviyesi</dt><dd>{summary?.level_name ? <span className={styles.levelBadge}>{summary.level_name}</span> : '—'}</dd></div>
         <div><dt>Satış rozeti</dt><dd>{summary ? Number(summary.delivered_count)>=50&&Number(summary.delivered_try)>=100000 ? 'Altın' : Number(summary.delivered_count)>=10&&Number(summary.delivered_try)>=20000 ? 'Gümüş' : 'Bronz' : '—'}</dd></div>
         <div><dt>Teslim edilen sipariş</dt><dd>{summary?.delivered_count ?? '—'}</dd></div>
+        {summary&&Number.isFinite(remainingSales+remainingOrders)&&<div><dt>Rozet hedefi</dt><dd>{remainingOrders||remainingSales?<>{silver?'Altın':'Gümüş'} için kalan {remainingOrders} teslimat ve {money(remainingSales.toFixed(2))} net ciro
+          <progress style={{display:'block',width:'100%',accentColor:'#247554'}} aria-label="Rozet ilerlemesi" value={Math.max(0,1-Math.max(remainingOrders/goalOrders,remainingSales/goalSales))} max={1}/></>:'En yüksek satış rozetine ulaştınız.'}</dd></div>}
         <div><dt>Net ciro</dt><dd>{summary ? money(summary.delivered_try) : '—'}</dd></div>
         <div><dt>Bayi kodu</dt><dd>{summary?.code ?? '—'}</dd></div>
         <div><dt>E-posta</dt><dd>{email || '—'}</dd></div>

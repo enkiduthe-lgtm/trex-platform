@@ -8,7 +8,7 @@ import { assertMockIntegrationAllowed } from '../config/mock-integration-policy'
 import { JobsService } from '../jobs/jobs.service';
 import { whatsappOrderUpdatesReady } from './whatsapp-order.provider';
 type DeliveryMode='IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD';
-type NotificationRow={id:string;channel:NotificationChannel;status:string;delivery_mode:DeliveryMode|null;provider_reference?:string|null;is_simulated?:boolean;is_sensitive?:boolean;attempt_count?:number};
+type NotificationRow={receipt?:string|null;id:string;channel:NotificationChannel;status:string;delivery_mode:DeliveryMode|null;provider_reference?:string|null;is_simulated?:boolean;is_sensitive?:boolean;attempt_count?:number};
 type RequestInfo={actorId:string;key?:string};
 type HistoryCounts={
   total:number;sent:number;pending:number;failed:number;unknown:number;
@@ -17,7 +17,8 @@ type HistoryCounts={
 const sensitiveRecord="COALESCE(template_code='PASSWORD_RESET' OR concat_ws(' ',subject,body) ILIKE '%/sifre-sifirla?token=%',false)";
 const publicSubject=`CASE WHEN ${sensitiveRecord} THEN 'Hesap güvenliği bildirimi' ELSE subject END`;
 const publicBody=`CASE WHEN ${sensitiveRecord} THEN 'Hesap güvenliği bildiriminin içeriği gizlidir.' ELSE body END`;
-const columns=`id,channel,recipient,${publicSubject} AS subject,${publicBody} AS body,status,sent_at,created_at,attempt_count,last_attempt_at,next_attempt_at,CASE WHEN ${sensitiveRecord} THEN NULL ELSE failure_reason END AS failure_reason,delivery_mode,${sensitiveRecord} AS is_sensitive,COALESCE(delivery_mode='MOCK' OR starts_with(provider_reference,'mock_notification_'),false) AS is_simulated`;
+const deliveryStatus=`CASE WHEN delivery_mode='WHATSAPP_CLOUD' AND status='SENT' AND EXISTS(SELECT 1 FROM whatsapp_receipts WHERE wamid=notifications.provider_reference AND delivery_state='failed') THEN 'FAILED'::notification_status ELSE status END`;
+const columns=`id,channel,CASE WHEN delivery_mode='WHATSAPP_CLOUD' THEN (SELECT delivery_state FROM whatsapp_receipts WHERE wamid=notifications.provider_reference) END AS receipt,recipient,${publicSubject} AS subject,${publicBody} AS body,status,sent_at,created_at,attempt_count,last_attempt_at,next_attempt_at,CASE WHEN ${sensitiveRecord} THEN NULL ELSE failure_reason END AS failure_reason,delivery_mode,${sensitiveRecord} AS is_sensitive,COALESCE(delivery_mode='MOCK' OR starts_with(provider_reference,'mock_notification_'),false) AS is_simulated`;
 export const noEarlierWhatsappPending=`NOT EXISTS (
   SELECT 1 FROM notifications earlier
   WHERE earlier.whatsapp_order_id=n.whatsapp_order_id AND earlier.status IN ('PENDING','RETRYING')
@@ -29,7 +30,7 @@ export class NotificationsService {
   private pumping=false;
   async whatsappSummary(){
     const result=await this.db.transaction(client=>client.query(
-      "SELECT count(*) FILTER (WHERE status IN ('PENDING','RETRYING'))::int AS pending, count(*) FILTER (WHERE status='FAILED')::int AS failed, count(*) FILTER (WHERE status='UNKNOWN')::int AS unknown FROM notifications WHERE delivery_mode='WHATSAPP_CLOUD'"
+      "SELECT count(*) FILTER (WHERE status IN ('PENDING','RETRYING'))::int AS pending, count(*) FILTER (WHERE status='FAILED' OR EXISTS(SELECT 1 FROM whatsapp_receipts WHERE wamid=notifications.provider_reference AND delivery_state='failed'))::int AS failed, count(*) FILTER (WHERE status='UNKNOWN')::int AS unknown FROM notifications WHERE delivery_mode='WHATSAPP_CLOUD'"
     ));
     const {pending,failed,unknown}=result.rows[0];
     return {pending,failed,unknown};
@@ -60,7 +61,7 @@ export class NotificationsService {
       mode==='WHATSAPP_CLOUD'&&row.status==='FAILED'&&whatsappOrderUpdatesReady()||
       mode==='BREVO'&&row.status==='FAILED'&&row.channel===NotificationChannel.EMAIL&&config.provider==='brevo'&&Boolean(config.channels.find(item=>item.channel===NotificationChannel.EMAIL)?.available)
     );
-    return {...row,delivery_mode:mode,is_simulated:mode==='MOCK'||Boolean(row.is_simulated),can_retry:canRetry,needs_review:row.status==='UNKNOWN'||mode===null};
+    return {...row,status:row.receipt==='failed'?'FAILED':row.status,delivery_mode:mode,is_simulated:mode==='MOCK'||Boolean(row.is_simulated),can_retry:canRetry,needs_review:row.receipt==='failed'||row.status==='UNKNOWN'||mode===null};
   }
   private async enqueue(id:string):Promise<boolean>{
     let timer:ReturnType<typeof setTimeout>|undefined;
@@ -127,15 +128,15 @@ export class NotificationsService {
     return this.db.transaction(async client=>{
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       if(query.before&&!(await client.query('SELECT id FROM notifications WHERE id=$1',[query.before])).rowCount)throw new BadRequestException('Bildirim sayfası başlangıcı bulunamadı. Listeyi yenileyin.');
-      const filter=`($1::notification_channel IS NULL OR channel=$1) AND ($2::notification_status IS NULL OR status=$2) AND ($3::text IS NULL OR concat_ws(' ',recipient,${publicSubject},${publicBody}) ILIKE $3)`;
+      const filter=`($1::notification_channel IS NULL OR channel=$1) AND ($2::notification_status IS NULL OR ${deliveryStatus}=$2) AND ($3::text IS NULL OR concat_ws(' ',recipient,${publicSubject},${publicBody}) ILIKE $3)`;
       const {whatsapp_pending,whatsapp_failed,whatsapp_unknown,whatsapp_oldest_pending,...counts}=(await client.query<HistoryCounts>(`
         SELECT count(*)::int AS total,
-          count(*) FILTER (WHERE status='SENT')::int AS sent,
+          count(*) FILTER (WHERE ${deliveryStatus}='SENT')::int AS sent,
           count(*) FILTER (WHERE status IN ('PENDING','RETRYING'))::int AS pending,
-          count(*) FILTER (WHERE status='FAILED')::int AS failed,
+          count(*) FILTER (WHERE ${deliveryStatus}='FAILED')::int AS failed,
           count(*) FILTER (WHERE status='UNKNOWN')::int AS unknown,
           count(*) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='PENDING')::int AS whatsapp_pending,
-          count(*) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='FAILED')::int AS whatsapp_failed,
+          count(*) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND ${deliveryStatus}='FAILED')::int AS whatsapp_failed,
           count(*) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='UNKNOWN')::int AS whatsapp_unknown,
           min(created_at) FILTER (WHERE delivery_mode='WHATSAPP_CLOUD' AND status='PENDING') AS whatsapp_oldest_pending
         FROM notifications`)).rows[0];

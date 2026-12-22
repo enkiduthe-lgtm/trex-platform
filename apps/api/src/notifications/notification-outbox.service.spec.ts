@@ -14,6 +14,11 @@ describe('Exclusive notification delivery claims',()=>{
     const service=new NotificationOutboxService({query} as never,{} as never,brevo as never);
     return {service,query,brevo};
   }
+  it('checks the current shipment and tracking before dispatching an old queued WhatsApp',async()=>{
+    const s=setup({channel:'WHATSAPP',delivery_mode:'WHATSAPP_CLOUD',recipient:'900000000000',whatsapp_order_id:id,template_code:'ORDER_SHIPPED',whatsapp_tracking_code:'OLD'});
+    await expect(s.service.dispatch(id)).resolves.toMatchObject({status:'FAILED'});
+    expect(s.query).toHaveBeenCalledWith(expect.stringContaining("s.status='IN_TRANSIT' AND trim(s.tracking_number)=$4"),[id,'900000000000','ORDER_SHIPPED','OLD']);
+  });
   it('does not send order emails to outdated addresses',async()=>{
     const s=setup({channel:'EMAIL',delivery_mode:'BREVO',recipient:'old@example.test',email_order_id:id});
     await expect(s.service.dispatch(id)).resolves.toMatchObject({status:'FAILED'});
