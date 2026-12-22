@@ -60,7 +60,7 @@ export class ShippingService {
   async detail(orderId: string) { const shipment=await this.db.query(`SELECT s.id,s.order_id,s.provider,s.tracking_number,s.status,s.label_url,s.label_format,s.failure_reason,s.tracking_checked_at,s.tracking_error,s.tracking_status_code,s.tracking_direction_code,s.created_at,s.updated_at,s.dispatched_at,s.delivered_at,o.order_number,o.status AS order_status,pk.package_barcode FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN picking_sessions ps ON ps.order_id=o.id LEFT JOIN packing_sessions pk ON pk.picking_session_id=ps.id WHERE s.order_id=$1`,[orderId]); if(!shipment.rows[0]) return null; const events=await this.db.query('SELECT id,status,provider_event_id,description,occurred_at FROM shipment_events WHERE shipment_id=$1 ORDER BY occurred_at DESC,id DESC',[shipment.rows[0].id]); return {...shipment.rows[0],events:events.rows}; }
   async updateStatus(orderId:string,dto:UpdateShipmentStatusDto,userId:string|null,observation?:{reference:string;eventId:string;code:string;direction:string;trackingNumber?:string|null;leaseToken?:string}){
     const changed=await this.db.transaction(async client=>{
-      const result=await client.query<{id:string;status:string;order_status:string;sales_status?:string;fulfillment_hold?:boolean;contact_email:string|null;order_number:string;provider:string;provider_reference:string|null;tracking_direction_code:string|null}>(`SELECT s.id,s.status,s.provider,s.provider_reference,s.tracking_direction_code,o.status AS order_status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,cs.contact_email,o.order_number FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN checkout_sessions cs ON cs.id=o.checkout_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`,[orderId]);
+      const result=await client.query<{id:string;status:string;order_status:string;sales_status?:string;fulfillment_hold?:boolean;contact_email:string|null;order_number:string;provider:string;provider_reference:string|null;tracking_direction_code:string|null;tracking_status_code:string|null;tracking_number:string|null}>(`SELECT s.id,s.status,s.provider,s.provider_reference,s.tracking_direction_code,s.tracking_status_code,s.tracking_number,o.status AS order_status,${reportOrderStatus} AS sales_status,${hasOpenFulfillmentReturn} AS fulfillment_hold,cs.contact_email,o.order_number FROM shipments s JOIN orders o ON o.id=s.order_id LEFT JOIN checkout_sessions cs ON cs.id=o.checkout_id WHERE s.order_id=$1 AND o.archived_at IS NULL FOR UPDATE OF s,o`,[orderId]);
       const shipment=result.rows[0];if(!shipment)throw new NotFoundException('Gönderi Kaydı Bulunamadı');
       if(shipment.sales_status==='REFUNDED')throw new ConflictException('Tamamen iade edilmiş siparişin kargo akışı ilerletilemez.');
       // Keep lease ownership stable until shipment and order changes commit.
@@ -109,9 +109,13 @@ export class ShippingService {
       }
       const notification = dto.status==='IN_TRANSIT'?'SHIPPED':dto.status==='DELIVERED'?'DELIVERED':dto.status==='FAILED'?'DELIVERY_EXCEPTION':null;
       if(notification && !replayed) await this.notifications?.recordOrderStatus(shipment.contact_email,shipment.order_number,notification,client);
-      return {id:shipment.id,status:dto.status};
+      const trackingChanged=!replayed||Boolean(nextOrder&&shipment.order_status!==nextOrder)||
+        Boolean(observation&&(observation.code!==shipment.tracking_status_code||
+          observation.direction!==shipment.tracking_direction_code||
+          (observation.trackingNumber!=null&&observation.trackingNumber!==shipment.tracking_number)));
+      return {id:shipment.id,status:dto.status,trackingChanged};
     });
-    return {id:changed.id,status:changed.status};
+    return {id:changed.id,status:changed.status,...(observation?.leaseToken?{trackingChanged:'trackingChanged' in changed&&changed.trackingChanged}:{})};
   }
   async verifyArasRegistration(orderId: string) {
     const result = await this.db.query<{

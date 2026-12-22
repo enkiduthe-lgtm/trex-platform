@@ -196,3 +196,12 @@ describe('Verified Aras transitions',()=>{
   expect(s.commissions.awardForDeliveredOrder).not.toHaveBeenCalled();expect(s.query.mock.calls.some(([sql])=>sql.startsWith('UPDATE orders SET'))).toBe(false);
  });
 });
+it.each([['123',false],[null,true]] as const)('counts only changed tracking details for an in-transit order with number %s',async(number,changed)=>{
+ const query=jest.fn().mockResolvedValueOnce({rows:[{id:'shipment',status:'IN_TRANSIT',order_status:'SHIPPED',provider:'aras',provider_reference:'REF',tracking_number:number,tracking_status_code:'2',tracking_direction_code:'1'}]})
+   .mockResolvedValueOnce({rows:[{valid:1}],rowCount:1}).mockResolvedValue({rows:[]});
+ const notifications={recordOrderStatus:jest.fn()};
+ const service=new ShippingService({transaction:async(work:any)=>work({query})} as never,{} as never,{} as never,notifications as never);
+ const result=await service.updateStatus('order',{status:'IN_TRANSIT'},null,{reference:'REF',eventId:'aras:event',code:'2',direction:'1',trackingNumber:'123',leaseToken:'current'});
+ expect(result).toMatchObject({trackingChanged:changed});
+ expect(notifications.recordOrderStatus).not.toHaveBeenCalled();
+});

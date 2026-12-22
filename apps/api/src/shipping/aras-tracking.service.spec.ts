@@ -18,9 +18,14 @@ describe('Aras tracking orchestration',()=>{
       if(sql.startsWith('SELECT s.id'))return {rows,rowCount:rows.length};
       return {rows:[],rowCount:1};
     })};
-    const query={configured:()=>true,query:jest.fn().mockResolvedValue(result)},shipping={updateStatus:jest.fn().mockResolvedValue({})};
+    const query={configured:()=>true,query:jest.fn().mockResolvedValue(result)},shipping={updateStatus:jest.fn().mockResolvedValue({trackingChanged:true})};
     return {rows,db,query,shipping,service:new ArasTrackingService(db as never,query as never,shipping as never),loseLease:()=>{owned=false;}};
   }
+  it('counts repeated carrier observations as checked without reporting a new change',async()=>{
+    const s=setup();
+    s.shipping.updateStatus.mockResolvedValueOnce({trackingChanged:false});
+    expect(await s.service.sync()).toMatchObject({checked:1,updated:0,failed:0});
+  });
   it('releases query connections before carrier I/O and applies the verified observation atomically',async()=>{
     const s=setup();expect(await s.service.sync()).toMatchObject({checked:1,updated:1,failed:0});
     expect(s.db.transaction).not.toHaveBeenCalled();expect(s.query.query).toHaveBeenCalledWith('REF');

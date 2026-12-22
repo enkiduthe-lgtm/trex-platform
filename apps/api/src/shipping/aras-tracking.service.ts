@@ -58,10 +58,10 @@ export class ArasTrackingService implements OnModuleInit,OnModuleDestroy {
           if(!await this.renew(token))return {busy:true,configured:true,checked,updated,failed};
           if(!observation){await this.recordQueryResult(row,'Aras Henüz Gönderi Hareketi Bildirmedi',token);continue;}
           const eventId='aras:'+createHash('sha256').update(JSON.stringify([observation.reference,observation.code,observation.direction])).digest('hex');
-          await this.shipping.updateStatus(row.order_id,{status:observation.status,description:observation.description},actor?.id??null,{
+          const result=await this.shipping.updateStatus(row.order_id,{status:observation.status,description:observation.description},actor?.id??null,{
             reference:observation.reference,eventId,code:observation.code,direction:observation.direction,trackingNumber:observation.trackingNumber,leaseToken:token,
           });
-          updated++;
+          if(result.trackingChanged)updated++;
         }catch{
           if(!await this.renew(token))return {busy:true,configured:true,checked,updated,failed};
           failed++;
