@@ -79,3 +79,27 @@ describe('Dealer package commission and refunds', () => {
     expect(query).toHaveBeenCalledWith(expect.stringContaining("'REVERSAL'"),['dealer','order','line','-4.00','TRY','earned','early-refund','Teslimattan önce tamamlanan iade','DEALER_MARGIN_V1']);
   });
 });
+
+describe('Dealer snapshot matching for shared product and package lines',()=>{
+ const old={productId:'product',originalAmount:'10.00'};
+ const pack={productId:'product',orderItemId:'line',originalAmount:'8.00'};
+ function run(prices:unknown[]){
+  const query=jest.fn().mockResolvedValueOnce({rows:[{metadata:{commissionModel:'DEALER_MARGIN_V1',dealerId:'dealer',prices}}]});
+  const tx=jest.fn().mockResolvedValueOnce({rows:[{unit_amount:'12.00',quantity:3,status:'DELIVERED',currency:'TRY'}]}).mockResolvedValue({rows:[]});
+  const service=new CommissionsService({query,transaction:(work:Function)=>work({query:tx})} as never);
+  return {tx,result:service.confirmForOrderItem({orderId:'order',dealerId:'dealer',orderItemId:'line',productId:'product',quantity:3})};
+ }
+ it('uses the exact package price even if the older single-unit record appears first',async()=>{
+  const {tx,result}=run([old,pack]);await result;
+  expect(tx.mock.calls[1][1][3]).toBe('12.00');
+ });
+ it.each([
+  {prices:[old,{...old,originalAmount:'7.00'}]},
+  {prices:[pack,{...pack,originalAmount:'7.00'}]},
+  {prices:[old,{...pack,productId:'other'}]},
+ ])('stops before writing when snapshot lines conflict',async({prices})=>{
+  const {tx,result}=run(prices);
+  await expect(result).rejects.toThrow('Prim kaydedilmedi');
+  expect(tx).toHaveBeenCalledTimes(1);
+ });
+});

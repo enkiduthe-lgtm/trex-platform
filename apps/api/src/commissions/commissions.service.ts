@@ -50,7 +50,13 @@ export class CommissionsService {
         const item = await client.query<{unit_amount:string;quantity:number;currency:string;status:string}>('SELECT oi.unit_amount,oi.quantity,oi.currency,o.status FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.id=$1 AND oi.order_id=$2 AND oi.product_id=$3 FOR UPDATE OF oi', [input.orderItemId,input.orderId,input.productId]);
         const row = item.rows[0];
         if (!row || row.status !== 'DELIVERED') throw new ConflictException('Prim İçin Teslim Edilmiş Sipariş Gerekli');
-        const base = metadata.prices?.find(price => price.orderItemId ? price.orderItemId===input.orderItemId : price.productId===input.productId)?.originalAmount;
+        // Prefer the recorded order line; legacy snapshots may only identify the product.
+        const prices=metadata.prices??[];
+        const exact=prices.filter(price=>price.orderItemId===input.orderItemId);
+        const candidates=exact.length?exact:prices.filter(price=>!price.orderItemId&&price.productId===input.productId);
+        if(candidates.length>1||candidates.some(price=>price.productId!=null&&price.productId!==input.productId))
+          throw new ConflictException('Bayi alış fiyatı sipariş satırıyla eşleştirilemedi. Prim kaydedilmedi.');
+        const base=candidates[0]?.originalAmount;
         if (base === undefined) throw new ConflictException('Sipariş Anındaki Seviye Fiyatı Bulunamadı');
         const amount = dealerMarginAmount(base,row.unit_amount,Number(row.quantity));
         if (amount === '0.00') return null;

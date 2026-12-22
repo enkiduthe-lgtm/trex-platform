@@ -18,7 +18,18 @@ export class CampaignsService {
       FROM campaigns c ORDER BY c.created_at DESC,c.id DESC`)).rows;
   }
   async listDealerProducts(){
-    return (await this.db.query("SELECT id,name,sku FROM products WHERE status='ACTIVE' ORDER BY name,id")).rows;
+    return (await this.db.query(`WITH warehouse AS (
+      SELECT id FROM warehouses WHERE is_active=true ORDER BY CASE WHEN code='GENEL_STOK' THEN 0 ELSE 1 END,name,id LIMIT 1
+    ), levels AS (SELECT id,name FROM dealer_levels WHERE is_active=true)
+    SELECT p.id,p.name,p.sku,(SELECT count(*)::int FROM levels) AS level_count,
+      ARRAY(SELECT l.name FROM levels l WHERE NOT EXISTS (
+        SELECT 1 FROM product_prices pp WHERE pp.product_id=p.id AND pp.dealer_level_id=l.id
+          AND pp.scope='DEALER_LEVEL' AND pp.currency='TRY' AND pp.pack_size=1
+          AND pp.starts_at<=now() AND (pp.ends_at IS NULL OR pp.ends_at>now())
+      ) ORDER BY l.name,l.id) AS missing_levels,
+      COALESCE(i.physical_quantity-i.reserved_quantity,0)>0 AS in_stock
+    FROM products p LEFT JOIN inventory i ON i.product_id=p.id AND i.warehouse_id=(SELECT id FROM warehouse)
+    WHERE p.status='ACTIVE' ORDER BY p.name,p.id`)).rows;
   }
   async setDealerProduct(campaignId:string,productId:string,enabled:boolean,actorId:string){
     return this.db.transaction(async client=>{

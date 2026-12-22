@@ -10,7 +10,17 @@ import { createActionLock, createRequestGate } from '../lib/async-controls';
 import { financeDateTime } from '../lib/finance-report';
 import styles from './workspace.module.css';
 
-type CampaignProduct={id:string;name:string;sku:string};
+type CampaignProduct={id:string;name:string;sku:string;level_count?:number;missing_levels?:string[];in_stock?:boolean};
+function ProductReadiness({product}:{product?:CampaignProduct}){
+  if(!product||!Array.isArray(product.missing_levels)||typeof product.level_count!=='number'||typeof product.in_stock!=='boolean')
+    return <small>Stok ve fiyat durumu doğrulanamadı.</small>;
+  const missing=product.missing_levels;
+  const ready=product.level_count>0&&!missing.length&&product.in_stock;
+  return <div className={ready?styles.ready:styles.incomplete}>
+    <strong>{product.in_stock?'Stok var':'Satılabilir stok yok'}</strong>
+    <span>{!product.level_count?'Aktif bayi seviyesi yok':missing.length?'Tekli TL fiyatı eksik olan seviyeler · '+missing.join(', '):'Tüm aktif seviyelerde tekli fiyat tanımlı'}</span>
+  </div>;
+}
 type Campaign={id:string;name:string;status:'DRAFT'|'ACTIVE'|'PAUSED'|'ARCHIVED';starts_at:string|null;ends_at:string|null;coupon_count:number;dealer_products?:CampaignProduct[]};
 type Coupon={id:string;campaign_id:string;campaign_name:string;campaign_status:string;code:string;discount_type:'FIXED_TRY'|'PERCENT';discount_value:string;usage_limit:number|null;used_count:number;starts_at:string|null;ends_at:string|null};
 const emptyCampaign=()=>({name:'',startsAt:'',endsAt:''});
@@ -138,12 +148,13 @@ export function CampaignsWorkspace(){
           <option value=''>{dealerProducts?'Ürün seçin':'Ürün listesi bekleniyor'}</option>{dealerProducts?.filter(item=>!attachedProducts.some(attached=>attached.id===item.id)).map(item=><option key={item.id} value={item.id}>{item.name} · {item.sku}</option>)}
         </select></label>}
       </div>
+      {permissions.campaignEdit&&productId&&<div aria-live="polite"><ProductReadiness product={dealerProducts?.find(p=>p.id===productId)}/></div>}
       {productError&&<p className='notice' role='alert'>{productError}</p>}
       {productCampaign&&permissions.campaignEdit&&<div className={styles.actions}>
-        {!dealerProducts&&productError&&<button type='button' className='secondary' onClick={()=>void loadDealerProducts()}>Ürün Listesini Yenile</button>}
+        {(dealerProducts||productError)&&<button type='button' className='secondary' disabled={busy} onClick={()=>void loadDealerProducts()}>Stok ve Fiyatları Yenile</button>}
         <button type='button' disabled={!productId||!mayEditProducts} onClick={()=>void updateDealerProduct(productId,true)}>Kampanyaya Ürün Ekle</button>
       </div>}
-      {productCampaign&&<ul>{attachedProducts.map(item=><li key={item.id}>{item.name} · {item.sku} {permissions.campaignEdit&&<button type='button' className='secondary' disabled={!mayEditProducts} onClick={()=>void updateDealerProduct(item.id,false)}>Kaldır</button>}</li>)}</ul>}
+      {productCampaign&&<ul>{attachedProducts.map(item=><li key={item.id}>{item.name} · {item.sku} {permissions.campaignEdit&&<button type='button' className='secondary' disabled={!mayEditProducts} onClick={()=>void updateDealerProduct(item.id,false)}>Kaldır</button>}{permissions.campaignEdit&&dealerProducts&&<ProductReadiness product={dealerProducts.find(p=>p.id===item.id)}/>}</li>)}</ul>}
     </section>}
     {editor&&permissions.campaignCreate&&<form className='form-card' onSubmit={event=>submit(event,editor)}><h2>{editor==='campaign'?'Yeni Kampanya':'Yeni Hediye Çeki'}</h2><fieldset className={styles.fields} disabled={writeBlocked||accessLoading||!campaignReady||editor==='coupon'&&!couponReady}><div className={styles.formGrid}>
       {editor==='campaign'?<label className={styles.wide}>Kampanya Adı<input required maxLength={160} value={campaign.name} onChange={event=>setCampaign(current=>({...current,name:event.target.value}))}/></label>:<>
