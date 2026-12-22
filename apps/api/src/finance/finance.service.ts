@@ -209,18 +209,21 @@ export class FinanceService {
       return {id,updated:true};
     });
   }
-  async dashboard(actor?:RequestUser) {
+  async dashboard(actor?:RequestUser,period='day') {
+    if(!['day','week','month'].includes(period))throw new BadRequestException('Geçersiz finans dönemi');
     const canSeeAll=actor?(await new StaffChannelService(this.db).access(actor)).canSeeAll:true;
     const result = await this.db.query<{ income: string; expense: string; net: string; pending_collection: string }>(`WITH totals AS (
       SELECT
-        COALESCE(SUM(t.amount) FILTER (WHERE today AND ${realizedCash} AND ${companyIncome}),0) AS income,
-        COALESCE(SUM(t.amount) FILTER (WHERE today AND ${realizedCash} AND ${companyExpense}),0) AS expense,
+        COALESCE(SUM(t.amount) FILTER (WHERE in_period AND ${realizedCash} AND ${companyIncome}),0) AS income,
+        COALESCE(SUM(t.amount) FILTER (WHERE in_period AND ${realizedCash} AND ${companyExpense}),0) AS expense,
         COALESCE(SUM(t.amount) FILTER (WHERE ${pendingCollection}),0) AS pending_collection
       FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id
-      CROSS JOIN LATERAL (SELECT (t.occurred_at AT TIME ZONE 'Europe/Istanbul')::date=(now() AT TIME ZONE 'Europe/Istanbul')::date AS today) day
+      CROSS JOIN LATERAL (SELECT (t.occurred_at AT TIME ZONE 'Europe/Istanbul')::date
+        BETWEEN date_trunc($3::text,now() AT TIME ZONE 'Europe/Istanbul')::date
+        AND (now() AT TIME ZONE 'Europe/Istanbul')::date AS in_period) period_filter
       WHERE a.currency='TRY' AND ${visibleFinanceMovement(1,2)}
-    ) SELECT income::text,expense::text,(income-expense)::text AS net,pending_collection::text FROM totals`,[canSeeAll,actor?.id??null]);
-    return result.rows[0];
+    ) SELECT income::text,expense::text,(income-expense)::text AS net,pending_collection::text FROM totals`,[canSeeAll,actor?.id??null,period]);
+    return {...result.rows[0],period};
   }
   async alerts(actor:RequestUser) {
     const {canSeeAll}=await new StaffChannelService(this.db).access(actor);

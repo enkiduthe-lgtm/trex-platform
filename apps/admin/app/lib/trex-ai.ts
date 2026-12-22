@@ -19,7 +19,7 @@ const staff:Topic[]=[
  {title:'Stok kontrolü',tags:'depo rezervasyon stoklar',resource:'STOCK',href:'/stok',answer:'Ürün kodunu ve depoyu kontrol edin. Paketli siparişlerde paket adedi ile paket içeriğini çarparak gereken ana ürün miktarını bulun.'},
  {title:'WhatsApp bildirimleri',tags:'mesaj gönderim bildirimler',resource:'TOOLS',href:'/bildirimler',answer:'Bildirim Merkezi’nde WhatsApp kanalını seçin. Hazırlama, kargo ve teslimat bildirimleri için geçerli telefon ve alıcı onayı gerekir. Sonucu belirsiz mesajı tekrar göndermeden önce teslim kaydını kontrol edin.'},
  {title:'Prim raporu',tags:'hakediş primler bayi prim iade',resource:'COMMISSIONS',href:'/primler',answer:'Primler bölümünde dönemi ve hak sahibini kontrol edin. İadeleri ve daha önce yapılan ödemeleri ayrı değerlendirin.'},
- {title:'Finans raporu',tags:'finans',owner:true,href:'/finans',live:'finance',answer:'Günlük nakit özeti'},
+ {title:'Finans raporu',tags:'finans',owner:true,href:'/finans',live:'finance',answer:'Bugün, bu hafta veya bu ay için nakit özeti'},
  {title:'Satış raporları',tags:'ciro gelir satış raporu',owner:true,href:'/raporlar/satis',answer:'Satış raporunda dönem ve kanalı seçin. Karşılaştırma yaparken aynı tarih aralığını ve para birimini kullanın.'},
  {title:'Sistem durumu',tags:'sağlık veritabanı bağlantı api',owner:true,href:'/yonetim/sistem-durumu',answer:'Sistem Durumu ekranında servis bağlantılarını kontrol edin. Bir servis yanıt vermiyorsa aynı işlemi tekrarlamadan önce kayıtlarını inceleyin.'}
 ];
@@ -57,8 +57,8 @@ export function matchTopic(q:string,allowed:Topic[]){
  return best;
 }
 export const stages:Record<string,string>={PENDING_PAYMENT:'Onay bekleyen',PAID:'Onaylanan',PROCESSING:'Hazırlanan',REGISTERED:'Kargo kaydı hazır',SHIPPED:'Kargolanan',DELIVERED:'Teslim edilen',CARRIER_RETURN:'Kargo iadesi',REFUNDED:'İade edilen',CANCELLED:'İptal edilen'};
-export type Answer={text:string;href?:string;rows?:[string,string][]};
-type Read=(path:'/admin/finance/dashboard'|'/dealer-portal/orders'|'/dealer-portal/shipments'|'/dealer-portal/commission-balances'|'/admin/orders/queue-counts')=>Promise<unknown>;
+export type Answer={period?:'day'|'week'|'month';text:string;href?:string;rows?:[string,string][]};
+type Read=(path:'/admin/finance/dashboard'|'/admin/finance/dashboard?period=week'|'/admin/finance/dashboard?period=month'|'/dealer-portal/orders'|'/dealer-portal/shipments'|'/dealer-portal/commission-balances'|'/admin/orders/queue-counts')=>Promise<unknown>;
 export async function answer(q:string,a:Access,read:Read):Promise<Answer>{
  if(/\b(sil|iptal et|onayla|gonder|degistir|duzenle|ode|aktar|kaydet|olustur|iade et|hazirla)\b/.test(normalize(q))&&!normalize(q).includes('nasil'))return {text:'Yalnızca bilgi verebilirim. Herhangi bir işlem yapılmadı.'};
  const allowed=topics(a);
@@ -74,11 +74,17 @@ export async function answer(q:string,a:Access,read:Read):Promise<Answer>{
  const result:Answer={text:t.answer,href:t.href};
  if(t.live==='finance'){
   if(a.role!=='SUPER_ADMIN')return {text:'Bu rapor yalnızca müdüre açıktır.'};
-  if(/\d|\b(dun|yarin|ay\b|ayi|aylik|gecen|onceki|hafta|yil|donem|tarih|euro|eur\b|usd|dolar|ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)/.test(query))
-   return {...result,text:'Burada yalnızca bugünün TL nakit özeti ve tüm dönemlerin bekleyen TL tahsilatı gösterilebilir. Ayrıntılar için Finans ekranını açın.'};
-  const data=await read('/admin/finance/dashboard');
+  const week=/\bbu hafta/.test(query),month=/\bbu ay(?:in|ki|da)?\b/.test(query);
+  const period=week?'week':month?'month':'day';
+  const label=week?'Bu hafta':month?'Bu ay':'Bugün';
+  const rest=query.replace(/\bbu (?:hafta(?:nin|ki|da)?|ay(?:in|ki|da)?)\b/g,' ');
+  if((week&&month)||((week||month)&&/\bbugun/.test(rest))||
+     /\d|[$€£]|\b(dun|yarin|ay\b|ayin|aylik|gecen|onceki|hafta|yil|sene|donem|tarih|son\b|euro|eur\b|usd|dolar|gbp|sterlin|chf|frank|ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)/.test(rest))
+   return {...result,text:'Bugün, bu hafta veya bu ay için TL nakit özeti sorabilirsiniz. Diğer dönemler için Finans ekranını açın.'};
+  const data=await read(period==='day'?'/admin/finance/dashboard':period==='week'?'/admin/finance/dashboard?period=week':'/admin/finance/dashboard?period=month');
   const invalid={...result,text:'Finans tutarları doğrulanamadı. Finans ekranını kontrol edin.'};
   if(!data || typeof data!=='object' || Array.isArray(data))return invalid;
+  if((period!=='day'||'period' in data)&&(!('period' in data)||data.period!==period))return invalid;
   const values:bigint[]=[];
   for(const key of ['income','expense','net','pending_collection']){
    const raw=(data as Record<string,unknown>)[key];
@@ -87,8 +93,9 @@ export async function answer(q:string,a:Access,read:Read):Promise<Answer>{
    values.push(BigInt(whole+fraction.padEnd(2,'0').slice(0,2))*(raw.startsWith('-')?-1n:1n));
   }
   if(values[0]-values[1]!==values[2])return invalid;
-  const labels=['Bugün giriş','Bugün çıkış','Bugün net nakit','Bekleyen tahsilat · Tüm dönemler'];
-  result.text='Finans · TL · Türkiye saati';
+  const labels=[label+' giriş',label+' çıkış',label+' net nakit','Bekleyen tahsilat · Tüm dönemler'];
+  result.period=period;
+  result.text='Finans · '+label+' · TL · Türkiye saati';
   result.rows=values.map((v,i)=>{
    const n=v<0n?-v:v;
    return [labels[i],(v<0n?'-':'')+(n/100n).toLocaleString('tr-TR')+','+String(n%100n).padStart(2,'0')+' TL'];

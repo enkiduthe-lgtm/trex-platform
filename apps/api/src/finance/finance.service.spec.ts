@@ -189,3 +189,20 @@ describe('manager collection access',()=>{
     expect(transaction).not.toHaveBeenCalled();
   });
 });
+
+describe('Cash dashboard periods',()=>{
+ it.each(['day','week','month'])('binds %s to Istanbul dates and leaves pending collections unfiltered',async period=>{
+  const query=jest.fn().mockResolvedValue({rows:[{income:'20',expense:'10',net:'10',pending_collection:'3'}]});
+  const report=await new FinanceService({query} as never).dashboard(undefined,period);
+  expect(report.period).toBe(period);
+  expect(query.mock.calls[0][1]).toEqual([true,null,period]);
+  const sql=query.mock.calls[0][0];
+  expect(sql).toContain("date_trunc($3::text,now() AT TIME ZONE 'Europe/Istanbul')");
+  expect(sql.match(/WHERE in_period AND/g)).toHaveLength(2);
+ });
+ it('rejects unsupported periods before accessing the database',async()=>{
+  const query=jest.fn();
+  await expect(new FinanceService({query} as never).dashboard(undefined,'year')).rejects.toThrow(BadRequestException);
+  expect(query).not.toHaveBeenCalled();
+ });
+});

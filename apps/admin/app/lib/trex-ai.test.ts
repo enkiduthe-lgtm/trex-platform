@@ -108,3 +108,21 @@ test('Invalid queue totals cannot appear as a partial summary',async()=>{
  for(const extra of [valid,{stage:'UNKNOWN',count:1},{stage:'SHIPPED',count:-1}])
   await assert.rejects(answer('Sipariş özeti',boss,async()=>[valid,extra]));
 });
+
+test('Weekly and monthly director figures must match the requested window',async()=>{
+ for(const [q,period,label] of [['Bu ayın nakit özeti','month','Bu ay'],['Bu haftanın finans raporu','week','Bu hafta']]){
+  const r=await answer(q,boss,async path=>{
+   assert.equal(path,'/admin/finance/dashboard?period='+period);
+   return {...cash,period};
+  });
+  assert.equal(r.period,period);
+  assert.equal(r.rows?.[2][0],label+' net nakit');
+  assert.match(r.rows![3][0],/Tüm dönemler/);
+  for(const data of [cash,{...cash,period:'day'}])assert.equal((await answer(q,boss,async()=>data)).rows,undefined);
+  for(const role of [dealer,{role:'ADMIN',grants:['FINANCE.VIEW']}] as Access[])assert.equal((await answer(q,role,deny)).rows,undefined);
+ }
+});
+test('Mixed finance windows or currencies do not fall back to today',async()=>{
+ for(const q of ['Bu hafta ve bu ay nakit','Bu ay finans GBP','Bu ay finans €','Bu hafta ve bugün nakit','Geçen haftanın finansı'])
+  assert.equal((await answer(q,boss,deny)).rows,undefined);
+});

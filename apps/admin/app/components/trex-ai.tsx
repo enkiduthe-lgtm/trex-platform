@@ -24,6 +24,8 @@ function Assistant({close}:{close:()=>void}){
  const [error,setError]=useState('');
  const [entry,setEntry]=useState<{q:string;reply:Answer}>();
  const mounted=useRef(false),subject=useRef(getTokenSubject()),lock=useRef(false);
+ const body=useRef<HTMLDivElement>(null);
+ useEffect(()=>{if(body.current)body.current.scrollTop=0},[entry,error]);
  const field=useRef<HTMLInputElement>(null);
  const current=()=>mounted.current&&!!subject.current&&getTokenSubject()===subject.current;
  const read=<T,>(path:string)=>apiInView<T>(current,path,{method:'GET',cache:'no-store'});
@@ -61,11 +63,16 @@ function Assistant({close}:{close:()=>void}){
  }
  return <section className={css.card} role="dialog" aria-label="TREX AI">
   <header><strong>✦ TREX AI</strong><span>{access?{DEALER:'Bayi',ADMIN:'Yönetici',SUPER_ADMIN:'Müdür'}[access.role]:'Panel'} · Salt okunur</span><button type="button" aria-label="Asistanı kapat" onClick={close}>×</button></header>
-  <div className={css.body} aria-live="polite">
+  <div ref={body} className={css.body} aria-live="polite">
    {loading&&<p>Kontrol ediyorum…</p>}
    {error&&<p role="alert">{error}</p>}
    {access&&!entry&&!loading&&!error&&<><strong>Nasıl yardımcı olabilirim?</strong><p>Bir konu seçin veya sorunuzu yazın. Bu asistan kayıtları değiştiremez.</p></>}
    {entry&&<><div className={css.question}>{entry.q}</div><p>{entry.reply.text}</p>
+    {access?.role==='SUPER_ADMIN'&&entry.reply.period&&<div className={css.periods} role="group" aria-label="Nakit özeti dönemi">
+     {([['day','Bugün'],['week','Bu hafta'],['month','Bu ay']] as const).map(([key,label])=>
+      <button type="button" key={key} aria-pressed={entry.reply.period===key}
+       onClick={()=>void ask(label+' nakit özeti')}>{label}</button>)}
+    </div>}
     {entry.reply.rows?.map(([label,value],i)=><div className={css.row} key={i}><span>{label}</span><b>{value}</b></div>)}
     {entry.reply.href&&<a href={entry.reply.href} onClick={close}>İlgili ekranı aç →</a>}
    </>}

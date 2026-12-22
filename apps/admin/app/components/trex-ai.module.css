@@ -21,3 +21,8 @@
 .card form button:disabled{opacity:.55}
 @media(max-width:460px){.launch{font-size:12px;padding:6px 8px}}
 @media print{.launch,.card{display:none}}
+
+.periods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:10px 0}
+.periods button{min-height:38px;padding:6px 3px;border:1px solid #bcdfca}
+.periods button[aria-pressed=true]{color:white;background:#126440;border-color:#126440}
+.periods button:focus-visible{outline:2px solid #126440;outline-offset:2px}
