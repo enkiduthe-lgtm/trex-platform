@@ -20,6 +20,10 @@ export default function Admin(){
  const [authenticated,setAuthenticated]=useState(false);
  type Close={income:string;expenses:string;commissions:string;net:string};
  const [close,setClose]=useState<Close|null>(null);
+ type Watch={id:string;order_number:string;kind:'preparation'|'transit';hours:number;total:number};
+ type Leader={id:string;company_name:string;code:string;orders:number;amount:string;place:number};
+ const [watch,setWatch]=useState<Watch[]|null>();
+ const [leaders,setLeaders]=useState<Leader[]|null>();
  const [queue,setQueue]=useState<{pending:number;failed:number;unknown:number}|null>(null);
  const [role,setRole]=useState('');
  const [access,setAccess]=useState(()=>dashboardAccess(''));
@@ -43,6 +47,12 @@ export default function Admin(){
    setAccess(allowed);
    if(currentRole==='SUPER_ADMIN'){
     setQueue(null);
+    void api<Watch[]>('/admin/orders/watchlist').then(rows=>{
+     if(id===requestId.current)setWatch(Array.isArray(rows)&&rows.every(r=>r.id&&r.order_number&&['preparation','transit'].includes(r.kind)&&Number.isSafeInteger(r.hours)&&Number.isSafeInteger(r.total))?rows:null);
+    }).catch(()=>{if(id===requestId.current)setWatch(null)});
+    void api<Leader[]>('/admin/dealers/ranking').then(rows=>{
+     if(id===requestId.current)setLeaders(Array.isArray(rows)&&rows.every(r=>r.id&&Number.isSafeInteger(r.place)&&Number.isSafeInteger(r.orders)&&/^\d+(\.\d+)?$/.test(r.amount))?rows:null);
+    }).catch(()=>{if(id===requestId.current)setLeaders(null)});
     setClose(null);
     void api<Close>('/admin/finance/day-close').then(c=>{
      if(id===requestId.current&&[c.income,c.expenses,c.commissions,c.net].every(v=>typeof v==='string'&&/^-?\d+(\.\d+)?$/.test(v)&&Number.isFinite(Number(v))))setClose(c);
@@ -113,6 +123,18 @@ export default function Admin(){
  ['WhatsApp · Başarısız',queue?.failed,'/bildirimler'],
  ['WhatsApp · Sonucu belirsiz',queue?.unknown,'/bildirimler']
  ] as const).map(([label,count,href])=><Link key={label} href={href} data-warn={Number(count)>0}>{label}<strong>{count??(loading?'…':'Veri alınamadı')}</strong></Link>)}
+ <div className={styles.watchGrid}>
+ {(['preparation','transit'] as const).map(kind=>{
+   const rows=watch?.filter(r=>r.kind===kind);
+   return <section key={kind}><h3>{kind==='preparation'?'24 saati aşan açık siparişler':'72 saattir yolda'} {rows&&<b>{rows[0]?.total??0}</b>}</h3>
+    <p>{kind==='preparation'?'Sipariş tarihinden itibaren · Onaylı iade süreci hariç':'Kargoya verilişten itibaren · Kontrol önerisi'}</p>
+    {!rows?<p role="status">{watch===undefined?'Kontrol ediliyor…':'Liste alınamadı'}</p>:!rows.length?<p>Bekleyen kayıt yok.</p>:rows.map(r=><Link key={r.id} href={'/siparisler/'+r.id}><span>{r.order_number}</span><b>{r.hours} saat</b></Link>)}
+    {(rows?.[0]?.total??0)>5&&<small>En eski 5 kayıt gösteriliyor.</small>}
+   </section>
+ })}
+ <section><h3>Bu ayın bayi sıralaması</h3><p>Bu ay açılıp teslim edilen TL siparişleri · İadeler sonrası ilk 10</p>
+ {!leaders?<p role="status">{leaders===undefined?'Hesaplanıyor…':'Sıralama alınamadı'}</p>:!leaders.length?<p>Uygun satış yok.</p>:leaders.map(r=><Link key={r.id} href={'/bayiler/'+r.id}><span>{r.place}. {r.company_name||r.code}<small>{r.orders} sipariş</small></span><b>{money(Number(r.amount))}</b></Link>)}
+ </section></div>
  <h2>Bugünün özeti · İstanbul · TL</h2>
  {([
  ['Satış cirosu',summary?summary.periods.find(r=>r.period==='today'&&r.currency==='TRY')?.amount??'0':undefined,'/raporlar/satis'],

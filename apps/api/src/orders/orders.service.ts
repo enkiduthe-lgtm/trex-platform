@@ -73,6 +73,27 @@ export class OrdersService {
       FROM orders o LEFT JOIN shipments s ON s.order_id=o.id
       WHERE o.archived_at IS NULL GROUP BY 1`)).rows;
   }
+  async watchlist(actor:RequestUser){
+    if(actor?.role!=='SUPER_ADMIN')throw new ForbiddenException();
+    const result=await this.db.query(`WITH candidates AS (
+      SELECT o.id,o.order_number,
+        CASE WHEN s.status='IN_TRANSIT' THEN 'transit' ELSE 'preparation' END AS kind,
+        CASE WHEN s.status='IN_TRANSIT' THEN s.dispatched_at ELSE o.created_at END AS since
+      FROM orders o LEFT JOIN shipments s ON s.order_id=o.id
+      WHERE o.archived_at IS NULL AND (${reportOrderStatus})<>'REFUNDED'
+        AND NOT ${hasOpenFulfillmentReturn} AND s.tracking_direction_code IS DISTINCT FROM '3'
+        AND ((o.status IN ('PROCESSING','PAID') AND (s.id IS NULL OR s.status IN ('PENDING','CREATED','FAILED'))
+              AND o.created_at<=now()-interval '24 hours')
+          OR (o.status IN ('PROCESSING','SHIPPED') AND s.status='IN_TRANSIT'
+              AND s.dispatched_at<=now()-interval '72 hours'))
+    ), grouped AS (
+      SELECT id,order_number,kind,floor(extract(epoch FROM now()-since)/3600)::int AS hours,
+             count(*) OVER(PARTITION BY kind)::int AS total,
+             row_number() OVER(PARTITION BY kind ORDER BY since,id) AS position
+      FROM candidates
+    ) SELECT id,order_number,kind,hours,total FROM grouped WHERE position<=5 ORDER BY kind,position`);
+    return result.rows;
+  }
   async dashboardSummary() {
     const periodBounds = `WITH today AS (SELECT (now() AT TIME ZONE 'Europe/Istanbul')::date AS day),
         periods AS (

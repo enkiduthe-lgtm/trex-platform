@@ -1,6 +1,6 @@
 import { pendingRefundQuantity, completedRefundAmount, netItemQuantity, netOrderAmount, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from '../orders/report-order-status';
 import { reportPeriod } from '../orders/report-period';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { RequestUser } from '../auth/auth.types';
 import { CreateDealerDto } from './dto/create-dealer.dto';
@@ -82,6 +82,20 @@ export class DealersService {
       FROM audit_logs WHERE entity_type='order' AND action='order.dealer.created'
       ORDER BY entity_id,created_at,id
     )`;
+  }
+  async ranking(actor:RequestUser){
+    if(actor?.role!=='SUPER_ADMIN')throw new ForbiddenException();
+    const result=await this.db.query(`${this.dealerOrderSource()}, sales AS (
+      SELECT d.id,d.company_name,d.code,count(*)::int AS orders,sum(${netOrderAmount}) AS revenue
+      FROM orders o JOIN dealer_orders a ON a.entity_id=o.id::text JOIN dealers d ON d.id=a.dealer_id
+      WHERE o.archived_at IS NULL AND d.archived_at IS NULL AND d.status='ACTIVE'
+        AND o.status='DELIVERED' AND o.currency='TRY' AND (${reportOrderStatus})='DELIVERED'
+        AND o.created_at>=date_trunc('month',now() AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'Europe/Istanbul'
+        AND o.created_at<=now()
+      GROUP BY d.id,d.company_name,d.code
+    ) SELECT id,company_name,code,orders,revenue::text AS amount,rank() OVER(ORDER BY revenue DESC)::int AS place
+      FROM sales ORDER BY revenue DESC,orders DESC,id LIMIT 10`);
+    return result.rows;
   }
   async salesReport(days=30) {
     const period=reportPeriod(days),args=[period.dateFrom,period.dateTo],where="o.archived_at IS NULL AND o.created_at>=($1::date::timestamp AT TIME ZONE 'Europe/Istanbul') AND o.created_at<(($2::date+1)::timestamp AT TIME ZONE 'Europe/Istanbul')";

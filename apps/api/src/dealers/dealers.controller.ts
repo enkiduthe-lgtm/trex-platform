@@ -20,6 +20,8 @@ export class DealersController {
   @Get() list() { return this.dealers.list(); }
   @Get('levels') levels() { return this.dealers.listLevels(); }
   @Get('price-groups') priceGroups() { return this.dealers.listPriceGroups(); }
+  @Get('ranking') @RequireRoles(Roles.SUPER_ADMIN)
+  ranking(@Req() req:UserRequest){return this.dealers.ranking(req.user);}
   @Get('sales-report') salesReport(@Query('days') days?:string) { return this.dealers.salesReport(Number(days??30)); }
   @Get('sales-report-detail') salesReportDetail(@Query('dateFrom') dateFrom?:string,@Query('dateTo') dateTo?:string,@Query('dealerId') dealerId?:string,@Query('product') product?:string,@Query('status') status?:string) { return this.dealers.salesReportDetail(dateFrom,dateTo,dealerId,product,status); }
   @Post('price-groups') createPriceGroup(@Body() dto: CreateDealerPriceGroupDto, @Req() req: UserRequest) { return this.dealers.createPriceGroup(dto, req.user); }
