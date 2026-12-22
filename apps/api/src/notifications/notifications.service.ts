@@ -40,7 +40,7 @@ export class NotificationsService {
     const provider=process.env.NOTIFICATION_PROVIDER??'mock';
     const simulated=provider==='mock'&&process.env.NODE_ENV!=='production';
     const emailReady=provider==='brevo'&&Boolean(process.env.BREVO_API_KEY&&process.env.BREVO_FROM_EMAIL);
-    return {provider:['mock','brevo'].includes(provider)?provider:'unconfigured',simulated,queueConfigured:Boolean(this.jobs),whatsappOrderUpdates:whatsappOrderUpdatesReady(),channels:[
+    return {provider:['mock','brevo'].includes(provider)?provider:'unconfigured',simulated,queueConfigured:Boolean(this.jobs),whatsappOrderUpdates:whatsappOrderUpdatesReady(),whatsappReceiptsConfigured:Boolean(process.env.YCLOUD_WEBHOOK_SECRET?.trim() && process.env.YCLOUD_WHATSAPP_FROM?.trim()),channels:[
       {channel:NotificationChannel.IN_APP,available:true,reason:'Uygulama içinde kayıt oluşturur.'},
       {channel:NotificationChannel.EMAIL,available:simulated||emailReady,reason:simulated?'Test kaydı; gerçek e-posta gönderilmez.':emailReady?'Canlı e-posta bağlantı bilgileri kayıtlı.':'E-posta bağlantı bilgileri hazır değil.'},
       {channel:NotificationChannel.SMS,available:simulated,reason:simulated?'Test kaydı; gerçek SMS gönderilmez.':'SMS sağlayıcısı bağlı değil.'},

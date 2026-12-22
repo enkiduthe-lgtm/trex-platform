@@ -3,8 +3,19 @@ import { NotificationsService } from './notifications.service';
 import { NotificationChannel } from './dto/create-notification.dto';
 
 describe('Notification records and queue recovery',()=>{
-  const keys=['NODE_ENV','NOTIFICATION_PROVIDER','BREVO_API_KEY','BREVO_FROM_EMAIL'] as const;
+  const keys=['YCLOUD_WEBHOOK_SECRET','YCLOUD_WHATSAPP_FROM','NODE_ENV','NOTIFICATION_PROVIDER','BREVO_API_KEY','BREVO_FROM_EMAIL'] as const;
   const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+  it('separates receipt configuration from sending and never exposes the secret',()=>{
+    const service=new NotificationsService({} as never,{} as never);
+    process.env.YCLOUD_WHATSAPP_FROM='+905000000000';
+    process.env.YCLOUD_WEBHOOK_SECRET=' ';
+    expect(service.configuration().whatsappReceiptsConfigured).toBe(false);
+    process.env.YCLOUD_WEBHOOK_SECRET='fixture-only-secret';
+    expect(service.configuration().whatsappReceiptsConfigured).toBe(true);
+    expect(JSON.stringify(service.configuration())).not.toContain('fixture-only-secret');
+    delete process.env.YCLOUD_WHATSAPP_FROM;
+    expect(service.configuration().whatsappReceiptsConfigured).toBe(false);
+  });
   beforeEach(()=>{process.env.NODE_ENV='test';process.env.NOTIFICATION_PROVIDER='brevo';process.env.BREVO_API_KEY='provider-secret-test';process.env.BREVO_FROM_EMAIL='sender@example.test';});
   afterEach(()=>{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
   function setup(){

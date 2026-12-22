@@ -13,7 +13,7 @@ import styles from './notifications.module.css';
 type Channel='IN_APP'|'EMAIL'|'SMS'|'PUSH'|'WHATSAPP';
 type Filters={q:string;channel:string;status:string};
 type Item={receipt?:'read'|'delivered'|'sent'|'failed'|null;id:string;channel:Channel;recipient:string;subject:string|null;body:string;status:string;created_at:string;sent_at:string|null;attempt_count:number;last_attempt_at:string|null;next_attempt_at:string|null;failure_reason:string|null;delivery_mode:'IN_APP'|'MOCK'|'BREVO'|'WHATSAPP_CLOUD'|null;is_simulated:boolean;can_retry:boolean;needs_review:boolean};
-type Configuration={provider:string;simulated:boolean;queueConfigured:boolean;whatsappOrderUpdates?:boolean;channels:{channel:Channel;available:boolean;reason:string}[]};
+type Configuration={provider:string;simulated:boolean;queueConfigured:boolean;whatsappOrderUpdates?:boolean;whatsappReceiptsConfigured?:boolean;channels:{channel:Channel;available:boolean;reason:string}[]};
 type Counts={total:number;sent:number;pending:number;failed:number;unknown:number};
 type WhatsappQueue={pending:number;failed:number;unknown:number;oldestPendingAt:string|null};
 type History={rows:Item[];next:string|null;counts:Counts;whatsappQueue?:WhatsappQueue;matchedCount:number;filters:Filters};
@@ -122,7 +122,15 @@ export default function NotificationsWorkspace(){
       </div>
       <p className={styles.note}>WhatsApp sipariş bildirimi için siparişte alıcı onayı ve geçerli telefon numarası gerekir.</p>
       <div className={styles.footer}>
-        <p className={styles.note}>Otomatik gönderim ayarı {configuration?.whatsappOrderUpdates?'etkin':'kapalı'}. {configuration?.whatsappOrderUpdates?'Teslim ve okunma bilgisi sağlayıcı bildirdiğinde görünür. Sağlayıcıya iletilen mesajın teslimi henüz doğrulanmamış olabilir.':'Gönderimi açmadan önce bekleyen kayıtları kontrol edin.'}</p>
+        <div className={styles.note}>
+          <strong>Otomatik gönderim</strong> · {configuration?.whatsappOrderUpdates?'Etkin':'Kapalı'}
+          <p role="status"><strong>Teslimat takibi</strong> · {configuration?.whatsappReceiptsConfigured===false
+            ? 'Bağlantı eksik. Yeni teslim, okunma ve teslim edilememe bilgileri alınamıyor.'
+            : configuration?.whatsappReceiptsConfigured
+              ? 'Bağlantı bilgileri kayıtlı. Durum, YCloud bildirim gönderdiğinde güncellenir.'
+              : 'Bağlantı durumu doğrulanamadı.'}</p>
+          <span>“Sağlayıcıya iletildi” aşamasında alıcının mesajı aldığı henüz doğrulanmamıştır.</span>
+        </div>
         <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('PENDING')}>Bekleyenler</button>
         <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('FAILED')}>Başarısızlar</button>
         <button type='button' className='secondary' disabled={blocked||historyLoading} onClick={()=>showWhatsapp('UNKNOWN')}>Sonucu Belirsiz Olanlar</button>
