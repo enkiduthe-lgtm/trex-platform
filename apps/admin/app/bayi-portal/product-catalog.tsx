@@ -1,5 +1,6 @@
 'use client';
 
+import { apiBaseUrl } from '../lib/api';
 import { useState } from 'react';
 import { dealerPackSummary } from '../lib/dealer-pack-summary';
 import styles from './portal.module.css';
@@ -32,7 +33,7 @@ export function ProductCatalog({products,currency,busy,onSingle,onPack}:{
         return <article className={styles.productCard} key={product.id}>
           <div className={styles.productImage}>
             {product.image_url&&failedImages[product.id]!==product.image_url?
-              <img src={product.image_url} alt={product.name} loading="lazy" onError={()=>setFailedImages(current=>({...current,[product.id]:product.image_url!}))}/>:
+              <img src={apiBaseUrl+'/assets/product/'+product.id+'?v='+encodeURIComponent(product.image_url)} alt={product.name} loading="lazy" onError={()=>setFailedImages(current=>({...current,[product.id]:product.image_url!}))}/>:
               <span>{product.image_url?'Görsel yüklenemedi':'Ürün görseli eklenmemiş'}</span>}
           </div>
           <div className={styles.productContent}>
