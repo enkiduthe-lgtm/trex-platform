@@ -563,7 +563,29 @@ export default function DealerPortal() {
     await logout();
     if(portalAlive.current&&epoch===portalEpoch.current)window.location.assign('/giris?rol=bayi');
   }
+  const agreementAccepted=Boolean(summary?.agreement && summary.agreement_accepted_at);
+  const agreementPanel=<>
+    {summary?.agreement&&<DealerAgreementPanel key={summary.agreement.id} agreement={summary.agreement} acceptedAt={summary.agreement_accepted_at} busy={busy} onAccept={()=>{
+      const documentId=summary.agreement?.id;
+      if(documentId)void action(async()=>{
+        await api('/dealer-portal/agreement/accept',{method:'POST',body:JSON.stringify({documentId,accepted:true})});
+        await refreshAfterAction('Bayilik sözleşmesi onaylandı.');
+        requestAnimationFrame(()=>document.getElementById('bayi-form')?.scrollIntoView({block:'start'}));
+      });
+    }}/>}
+    {summary && !summary.agreement && <section className={styles.box} aria-label="Bayilik sözleşmesi bekleniyor">
+      <h2>Bayilik sözleşmesi bekleniyor</h2>
+      <p role="status">TREX ekibi sözleşmeyi yayımladığında bu bölümde inceleyip onaylayabilir ve ardından sipariş verebilirsiniz.</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Sözleşmeyi Yenile</button> <a href="/bayi-portal/destek">Destek Talebi Aç</a>
+    </section>}
+  </>;
   return <main className={styles.page}>
+    {ready && summary && !agreementAccepted && tab==='Yeni Sipariş' &&
+      <section className={styles.box} id="bayi-sozlesme" aria-labelledby="sozlesme-baslik" style={{scrollMarginTop:110,border:'2px solid #408465',background:'#f3fbf6'}}>
+        <h2 id="sozlesme-baslik">Bayilik sözleşmesi onayı</h2>
+        <p role="status"><strong>Sözleşmeyi onayladıktan sonra sipariş verebilirsiniz.</strong></p>
+        {summary.agreement && <p>Metni okuyun, ardından aşağıdaki kutuyu işaretleyip “Sözleşmeyi Kabul Ediyorum” düğmesine basın.</p>}
+        {agreementPanel}
+      </section>}
     <header className={styles.dealerProfile}>
       <div className={styles.profileTop}>
         <div className={styles.profileIdentity}>
@@ -620,7 +642,7 @@ export default function DealerPortal() {
     <button type="button" className="secondary" disabled={busy} onClick={()=>setCancelCandidate(null)}>Vazgeç</button>
   </div>
 </section>}
-    <nav id="bayi-bolumleri" className={styles.tabs} aria-label="Bayi Paneli Bölümleri">{tabs.map(value => <button key={value} type="button" aria-pressed={tab === value} onClick={() => {setDeliveryCandidate(null);setCurrencyChange(null);setCancelCandidate(null);setTab(value);setHistoryStatus('ALL');requestAnimationFrame(()=>document.getElementById(value==='Yeni Sipariş'?'bayi-siparis-adimi':'bayi-bolumleri')?.scrollIntoView({block:'start'}));}}>{value}</button>)}</nav>
+    <nav id="bayi-bolumleri" className={styles.tabs} aria-label="Bayi Paneli Bölümleri">{tabs.map(value => <button key={value} type="button" aria-pressed={tab === value} onClick={() => {setDeliveryCandidate(null);setCurrencyChange(null);setCancelCandidate(null);setTab(value);setHistoryStatus('ALL');requestAnimationFrame(()=>document.getElementById(value==='Yeni Sipariş'&&ready?(agreementAccepted?'bayi-siparis-adimi':'bayi-sozlesme'):'bayi-bolumleri')?.scrollIntoView({block:'start'}));}}>{value}</button>)}</nav>
 
     {['Siparişlerim', 'Cari Hesabım', 'Kargo Takibi'].includes(tab) && <section className={styles.box} aria-label="Tarih Filtresi"><div className={styles.grid}><label>Başlangıç Tarihi<input type="date" value={dateFrom} onChange={event => setDateFrom(event.target.value)} /></label><label>Bitiş Tarihi<input type="date" value={dateTo} onChange={event => setDateTo(event.target.value)} /></label><button type="button" className="secondary" onClick={() => { setDateFrom(''); setDateTo(''); }}>Tarihleri Temizle</button><button type="button" onClick={exportHistory} disabled={!ready || busy || !validRange || (!!historyError && ['Siparişlerim','Kargo Takibi'].includes(tab)) || (tab === 'Siparişlerim' ? !shownOrders.length : tab==='Kargo Takibi' ? !shownShipments.length : !shownLedger.length)}>Excel&apos;e Aktar</button></div><p>Filtreler tablolara, sipariş grafiklerine ve Excel raporuna uygulanır. Üstteki hesap bakiyeleri tüm dönemleri kapsar.</p>{!validRange && <p role="alert">Başlangıç Tarihi Bitiş Tarihinden Sonra Olamaz.</p>}</section>}
     {['Siparişlerim','Kargo Takibi'].includes(tab)&&<section className={styles.box} aria-label="Sipariş arama ve durum filtresi">
@@ -637,7 +659,7 @@ export default function DealerPortal() {
 </section>}
 {ready&&trackingOrder&&['Siparişlerim','Kargo Takibi'].includes(tab)&&<TrackingPanel key={trackingOrder} orderId={trackingOrder} onClose={()=>setTrackingOrder(null)}/>}
 {!ready ? <section className={styles.box}><p role="status">{accountLoading?'Bayi bilgileri yükleniyor…':'Bayi bilgileri alınamadı. Tekrar yüklemeyi deneyin.'}</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Bilgileri Yenile</button></section> : <>
-    {tab==='Yeni Sipariş'&&<section id="bayi-siparis-adimi" style={{scrollMarginTop:120}} className={styles.box}>
+    {tab==='Yeni Sipariş'&&agreementAccepted&&<section id="bayi-siparis-adimi" style={{scrollMarginTop:120}} className={styles.box}>
       <h2>Yeni Sipariş</h2>
       {summary?.agreement && summary.agreement_accepted_at ?
         <><p>Bayilik sözleşmeniz onaylandı.</p>
@@ -646,25 +668,14 @@ export default function DealerPortal() {
     </section>}
     {tab === 'Siparişlerim' && orderDetail && <OrderDetailPanel order={orderDetail} loadedAt={orderDetailLoadedAt} onClose={()=>setOrderDetail(null)} onUseDelivery={useOrderDelivery}
       onTrack={()=>openTracking(orderDetail.id)} onOpenCommissions={()=>{setTab('Primlerim');requestAnimationFrame(()=>document.getElementById('bayi-prim-ekrani')?.focus());}}/>}
-    {tab==='Yeni Sipariş'&&summary?.agreement&&<DealerAgreementPanel key={summary.agreement.id} agreement={summary.agreement} acceptedAt={summary.agreement_accepted_at} busy={busy} onAccept={()=>{
-      const documentId=summary.agreement?.id;
-      if(documentId)void action(async()=>{
-        await api('/dealer-portal/agreement/accept',{method:'POST',body:JSON.stringify({documentId,accepted:true})});
-        await refreshAfterAction('Bayilik sözleşmesi onaylandı.');
-        requestAnimationFrame(()=>document.getElementById('bayi-siparis-adimi')?.scrollIntoView({block:'start'}));
-      });
-    }}/>}
-    {tab === 'Yeni Sipariş' && summary && !summary.agreement && <section className={styles.box} aria-label="Bayilik sözleşmesi bekleniyor">
-      <h2>Bayilik sözleşmesi bekleniyor</h2>
-      <p role="status">TREX ekibi sözleşmeyi yayımladığında bu bölümde inceleyip onaylayabilir ve ardından sipariş verebilirsiniz.</p><button type="button" disabled={busy||accountLoading} onClick={()=>void action(load)}>Sözleşmeyi Yenile</button> <a href="/bayi-portal/destek">Destek Talebi Aç</a>
-    </section>}
+    {tab==='Yeni Sipariş'&&agreementAccepted&&agreementPanel}
     {creationError&&['Yeni Sipariş','Ürünler'].includes(tab)&&<section className={styles.box} aria-label="Ürün fiyatları alınamadı">
       <h2>Fiyat ve stok bilgileri alınamadı</h2><p className="notice" role="alert">{creationError}</p>
       <p>Siparişlerim, Kargo Takibi ve Primlerim bölümlerini kullanabilirsiniz. Yeni sipariş için bayi fiyatlarını ve stok bilgilerini yenileyin.</p>
       <div className={styles.actions}><button type="button" disabled={busy} onClick={()=>void action(refreshCreationOptions)}>Fiyatları ve Stoku Yenile</button>{form.currency!=='TRY'&&<button type="button" className="secondary" disabled={busy} onClick={()=>void changePayment('TRANSFER','TRY')}>TL Fiyatlarına Dön</button>}</div>
     </section>}
     {tab==='Yeni Sipariş'&&<AccountSummary ready={ready} loading={accountLoading} orderCount={summary?.order_count} available={accountWarning?[]:available} balances={balances}/>}
-    {tab === 'Yeni Sipariş' && !creationError && (!summary || summary.agreement) && <section id="bayi-form" style={{scrollMarginTop:120}} className={styles.box}><h2>Yeni Bayi Siparişi</h2>{!ready ? <p role="status">Sipariş Bilgileri Hazır Değil. Bilgileri Yenile Düğmesini Kullanın.</p> : !summary?.agreement_accepted_at ? <p role="status">Sipariş vermek için güncel bayilik sözleşmesini inceleyip onaylayın.</p> : !summary.level_name ? <p role="status">Sipariş vermek için hesabınıza bir bayi fiyat seviyesi atanması gerekiyor. <Link href="/bayi-portal/destek">Bayi desteğine ulaşın</Link>.</p> : !options.warehouses.length ? <p role="status">Siparişleri hazırlayacak depo şu anda kullanılamıyor. <Link href="/bayi-portal/destek">Bayi desteğine ulaşın</Link>.</p> : !options.products.some(item=>item.amount!==null) ? <p role="status">Seviyenize ait satışa açık ürün fiyatı henüz bulunmuyor. <Link href="/bayi-portal/destek">Bayi desteğine ulaşın</Link>.</p> : <form noValidate onSubmit={event => void create(event)}><fieldset disabled={busy||unconfirmedOrder||expiredOrderHold} className={styles.orderFields}>
+    {tab === 'Yeni Sipariş' && !creationError && agreementAccepted && <section id="bayi-form" style={{scrollMarginTop:120}} className={styles.box}><h2>Yeni Bayi Siparişi</h2>{!ready ? <p role="status">Sipariş Bilgileri Hazır Değil. Bilgileri Yenile Düğmesini Kullanın.</p> : !summary?.agreement_accepted_at ? <p role="status">Sipariş vermek için güncel bayilik sözleşmesini inceleyip onaylayın.</p> : !summary.level_name ? <p role="status">Sipariş vermek için hesabınıza bir bayi fiyat seviyesi atanması gerekiyor. <Link href="/bayi-portal/destek">Bayi desteğine ulaşın</Link>.</p> : !options.warehouses.length ? <p role="status">Siparişleri hazırlayacak depo şu anda kullanılamıyor. <Link href="/bayi-portal/destek">Bayi desteğine ulaşın</Link>.</p> : !options.products.some(item=>item.amount!==null) ? <p role="status">Seviyenize ait satışa açık ürün fiyatı henüz bulunmuyor. <Link href="/bayi-portal/destek">Bayi desteğine ulaşın</Link>.</p> : <form noValidate onSubmit={event => void create(event)}><fieldset disabled={busy||unconfirmedOrder||expiredOrderHold} className={styles.orderFields}>
       <div className={styles.grid}>{deliveryFieldNames.filter(key=>key!=='addressLine').map(key=><DeliveryField key={key} name={key} value={form[key]} error={deliveryErrors[key]} onChange={value=>change(key,value)}/>)}<label>Ödeme Yöntemi<select value={form.paymentMethod} disabled={busy} onChange={event => void changePayment(event.target.value,event.target.value==='TRANSFER'?form.currency:'TRY')}><option value="TRANSFER">Havale / EFT</option><option value="PAYTR">Online Öde (PayTR)</option><option value="COMMISSION">Kesinleşmiş Primimle Öde</option><option value="COD_CASH">Kapıda Nakit</option><option value="COD_CARD">Kapıda Kart</option></select></label><label>Para Birimi<select disabled={busy||form.paymentMethod!=='TRANSFER'} value={form.currency} onChange={event=>void changePayment(form.paymentMethod,event.target.value)}><option value="TRY">TL</option><option value="EUR">Euro</option><option value="USD">Dolar</option></select></label>{form.currency!=='TRY'&&<p>Ortak Kur: 1 {form.currency} = {options.exchangeRate} TL · Sipariş Kaydında Güncel Kur Doğrulanır.</p>}{form.paymentMethod.startsWith('COD_')&&<label>Kapıda Ödeme Hizmet Bedeli (TL)<input id="bayi-cod-service-fee" type="number" min="0" max="9999999999.99" step="0.01" required aria-invalid={feeError?true:undefined} aria-describedby={feeError?'bayi-cod-fee-error':undefined} value={codServiceFee} onChange={e=>{setCodServiceFee(e.target.value);setFeeError('');}}/>{feeError&&<small id="bayi-cod-fee-error" className={styles.fieldError}>{feeError}</small>}</label>}{form.paymentMethod.startsWith('COD_')&&<div role="note" style={{gridColumn:'1 / -1',padding:16,border:'1px solid #cbd5e1',borderRadius:8,background:'#f8fafc',color:'#0f172a'}}><strong>Aras Kapıda Ödeme</strong><p>Tahsilat: {form.paymentMethod==='COD_CARD'?'Kredi Kartı':'Nakit'} · Kargo Ücreti: Gönderici Ödemeli</p><p>Ürünler Ve Hizmet Bedeli Müşteriden Birlikte Tahsil Edilir.</p></div>}<div className={styles.full}><DeliveryField name="addressLine" value={form.addressLine} error={deliveryErrors.addressLine} onChange={value=>change('addressLine',value)}/></div></div>
       <label className={styles.whatsappConsent}><input type="checkbox" checked={whatsappOrderUpdates} onChange={event=>setWhatsappOrderUpdates(event.target.checked)}/> Alıcı bu numaraya WhatsApp sipariş bildirimleri gönderilmesini onayladı.</label>
       <label>Sipariş açıklaması (isteğe bağlı)<textarea maxLength={1000} value={orderDescription} onChange={event=>setOrderDescription(event.target.value)}/><small>Bu açıklama sipariş ekibine iletilir.</small></label>
