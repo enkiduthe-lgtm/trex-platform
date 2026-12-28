@@ -36,8 +36,8 @@ export class PricingService {
     );
     return result.rows;
   }
-  async resolve(productId: string, context: { channel: SalesChannel; dealerLevelId?: string; dealerId?: string; dealerPriceGroupId?: string }): Promise<ResolvedPrice | null> {
-    const result = await this.db.query<PriceRow>(`SELECT * FROM product_prices WHERE product_id=$1 AND pack_size=1 AND starts_at <= now() AND (ends_at IS NULL OR ends_at > now()) AND (
+  async resolve(productId: string, context: { channel: SalesChannel; dealerLevelId?: string; dealerId?: string; dealerPriceGroupId?: string },connection:Pick<DatabaseService,"query">=this.db): Promise<ResolvedPrice | null> {
+    const result = await connection.query<PriceRow>(`SELECT * FROM product_prices WHERE product_id=$1 AND pack_size=1 AND starts_at <= now() AND (ends_at IS NULL OR ends_at > now()) AND (
       (scope='DEALER' AND dealer_id=$2) OR (scope='DEALER_PRICE_GROUP' AND dealer_price_group_id=$3) OR (scope='DEALER_LEVEL' AND dealer_level_id=$4) OR (scope='CHANNEL' AND channel=$5) OR scope='GLOBAL'
     ) ORDER BY CASE scope WHEN 'DEALER' THEN 1 WHEN 'DEALER_PRICE_GROUP' THEN 2 WHEN 'DEALER_LEVEL' THEN 3 WHEN 'CHANNEL' THEN 4 ELSE 5 END, starts_at DESC, created_at DESC, id DESC LIMIT 1`, [productId, context.dealerId ?? null, context.dealerPriceGroupId ?? null, context.dealerLevelId ?? null, context.channel]);
     const price = result.rows[0]; return price ? { amount: price.amount, currency: price.currency, source: price.scope, ruleId: price.id, effectiveAt: price.starts_at } : null;

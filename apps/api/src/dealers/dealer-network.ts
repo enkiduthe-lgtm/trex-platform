@@ -27,6 +27,14 @@ export async function ownDealer(client:PoolClient, actor:RequestUser, agreement=
   return rows[0];
 }
 
+export async function requireActiveBranch(client:PoolClient,id:string){
+  const {rows:[path]}=await client.query(`WITH RECURSIVE chain AS (
+    SELECT id,parent_dealer_id,status,archived_at FROM dealers WHERE id=$1
+    UNION SELECT d.id,d.parent_dealer_id,d.status,d.archived_at FROM chain c JOIN dealers d ON d.id=c.parent_dealer_id
+  ) SELECT bool_and(status='ACTIVE' AND archived_at IS NULL) AND bool_or(parent_dealer_id IS NULL) AS valid FROM chain`,[id]);
+  if(!path.valid)throw new ConflictException('Bağlı bayi zinciri aktif olmalıdır.');
+}
+
 export const invitationDigest=(token:string)=>createHash('sha256').update(token.toLowerCase()).digest('hex');
 
 export async function consumeInvitation(client:PoolClient, token:string, applicationId:string) {
@@ -38,6 +46,7 @@ export async function consumeInvitation(client:PoolClient, token:string, applica
       AND d.id=i.parent_id AND d.status='ACTIVE' AND d.archived_at IS NULL
     RETURNING i.id,i.parent_id`,[invitationDigest(token),applicationId]);
   if(!rows[0]) throw new ConflictException('Davet geçersiz, süresi dolmuş veya kullanılmış. Üst bayinizden yeni bir bağlantı isteyin.');
+  await requireActiveBranch(client,rows[0].parent_id);
   await client.query('UPDATE dealers SET parent_dealer_id=$1 WHERE id=$2',[rows[0].parent_id,applicationId]);
   await client.query(`INSERT INTO audit_logs(action,entity_type,entity_id,metadata)
     VALUES('dealer.invitation.redeemed','dealer',$1,$2)`,[applicationId,{invitationId:rows[0].id,parentId:rows[0].parent_id}]);

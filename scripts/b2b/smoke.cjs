@@ -82,4 +82,5 @@ async function start(){
  console.log('transfer proof integration OK');
  await require('./more.cjs')({db,shop,shop2,me,another,manager,director,createOrder,user,dealer,id});
 }
-start().catch(e=>{console.error(e.message,e.detail,e.stack?.slice(0,580));process.exitCode=1}).finally(()=>database.close());
+const watchdog=setTimeout(()=>{console.error("Integration test stalled");process.exit(1)},150000);
+start().catch(e=>{console.error(e.message,e.detail,e.stack?.slice(0,580));process.exitCode=1}).finally(()=>{clearTimeout(watchdog);return database.close()});

@@ -5,6 +5,8 @@ export class CheckoutLegalAcceptanceDto {
   @IsString() @MaxLength(80) version!: string;
 }
 export class CreateCheckoutDto {
+  @IsOptional() @IsUUID('4') storeToken?: string;
+  @IsOptional() @IsString() @MaxLength(22) storeTotal?: string;
   @IsUUID() cartId!: string;
   @IsString() @MaxLength(128) guestKey!: string;
   @IsUUID() warehouseId!: string;

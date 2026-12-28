@@ -9,6 +9,7 @@ import { PaytrPaymentProvider } from './paytr-payment.provider';
 import { nextOrderNumber } from '../orders/order-number';
 import { cents, codFee, formatCents } from '../orders/order-pricing';
 
+import {snapshotShares} from '../dealers/order-shares';
 @Injectable()
 export class PaymentsService {
   constructor(private readonly db: DatabaseService, private readonly provider: MockPaymentProvider, private readonly paytr?: PaytrPaymentProvider) {}
@@ -184,7 +185,7 @@ export class PaymentsService {
   private async completeSuccessfulPayment(client: PoolClient, paymentId: string, knownCheckoutId?: string, options: { orderStatus?: 'PAID' | 'PENDING_PAYMENT' | 'PROCESSING'; createPick?: boolean; markPaymentSucceeded?: boolean; allowExpiredCheckout?: boolean } = {}) {
       const payment = knownCheckoutId ? { checkout_id: knownCheckoutId } : (await client.query<{ checkout_id: string }>('SELECT checkout_id FROM payments WHERE id=$1 FOR UPDATE', [paymentId])).rows[0];
       if (!payment) throw new NotFoundException('Payment not found');
-      const checkout = await client.query<{ total_amount: string; currency: string; cart_id: string; coupon_id:string|null; discount_amount:string }>("SELECT total_amount,currency,cart_id,coupon_id,discount_amount FROM checkout_sessions WHERE id=$1 AND status='OPEN' AND (expires_at > now() OR $2::boolean) FOR UPDATE", [payment.checkout_id, options.allowExpiredCheckout === true]);
+      const checkout = await client.query<{ total_amount: string; currency: string; cart_id: string; coupon_id:string|null; discount_amount:string; referral_dealer_id?:string }>("SELECT total_amount,currency,cart_id,coupon_id,discount_amount,referral_dealer_id FROM checkout_sessions WHERE id=$1 AND status='OPEN' AND (expires_at > now() OR $2::boolean) FOR UPDATE", [payment.checkout_id, options.allowExpiredCheckout === true]);
       if (!checkout.rows[0]) throw new ConflictException('Checkout is no longer payable');
       const items = await client.query<{ product_id: string; product_name: string; sku: string; quantity: number; unit_amount: string; currency: string }>('SELECT product_id,product_name,sku,quantity,unit_amount,currency FROM checkout_items WHERE checkout_id=$1', [payment.checkout_id]);
       if (!items.rows.length || items.rows.some(item=>item.currency!==checkout.rows[0].currency)) throw new ConflictException('Sipariş kalemleri doğrulanamadı');
@@ -210,6 +211,7 @@ export class PaymentsService {
         await client.query('UPDATE coupons SET used_count=used_count+1 WHERE id=$1', [checkout.rows[0].coupon_id]);
       }
       for (const item of items.rows) await client.query('INSERT INTO order_items (order_id,product_id,product_name,sku,quantity,unit_amount,currency) VALUES ($1,$2,$3,$4,$5,$6,$7)', [order.rows[0].id, item.product_id, item.product_name, item.sku, item.quantity, item.unit_amount, item.currency]);
+      if(checkout.rows[0].referral_dealer_id) await snapshotShares(client,order.rows[0].id,checkout.rows[0].referral_dealer_id);
       const address = await client.query<{ recipient_name: string; phone: string; city: string; district: string; address_line: string; postal_code: string | null }>('SELECT recipient_name,phone,city,district,address_line,postal_code FROM checkout_addresses WHERE checkout_id=$1', [payment.checkout_id]);
       if (!address.rows[0]) throw new ConflictException('Checkout address is missing');
       await client.query('INSERT INTO order_addresses (order_id,recipient_name,phone,city,district,address_line,postal_code) VALUES ($1,$2,$3,$4,$5,$6,$7)', [order.rows[0].id, address.rows[0].recipient_name, address.rows[0].phone, address.rows[0].city, address.rows[0].district, address.rows[0].address_line, address.rows[0].postal_code]);

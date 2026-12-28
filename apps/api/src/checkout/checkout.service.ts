@@ -7,6 +7,7 @@ import { SalesChannel } from '../pricing/dto/create-price.dto';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
 import { cents, formatCents } from '../orders/order-pricing';
 
+import {activeStore} from '../dealers/storefront.controller';
 interface CartItem { product_id: string; quantity: number; name: string; sku: string; status: string; }
 @Injectable()
 export class CheckoutService {
@@ -37,7 +38,7 @@ export class CheckoutService {
       const items = (await client.query<CartItem>("SELECT ci.product_id, ci.quantity, p.name, p.sku, p.status FROM cart_items ci JOIN products p ON p.id=ci.product_id WHERE ci.cart_id=$1 ORDER BY ci.product_id FOR SHARE OF p", [dto.cartId])).rows;
       if (!items.length) throw new ConflictException('Cart is empty');
       if (items.some(item => item.status !== 'ACTIVE')) throw new ConflictException('Sepette satışa kapalı ürün var. Sepetinizi güncelleyin.');
-      const priced = await Promise.all(items.map(async (item) => ({ ...item, price: await this.pricing.resolve(item.product_id, { channel: SalesChannel.PUBLIC_WEB }) })));
+      const priced = await Promise.all(items.map(async (item) => ({ ...item, price: await this.pricing.resolve(item.product_id, { channel: SalesChannel.PUBLIC_WEB },client) })));
       if (priced.some((item) => !item.price)) throw new ConflictException('An item has no effective price');
       if (priced.some(item => item.price!.currency !== 'TRY')) throw new ConflictException('Mağaza siparişi için ürün fiyatları TL olmalıdır. Yönetim panelindeki mağaza fiyatını kontrol edin.');
       const subtotal = priced.reduce((sum, item) => sum + cents(item.price!.amount) * BigInt(item.quantity), 0n);
@@ -52,6 +53,13 @@ export class CheckoutService {
         discount = calculated < subtotal ? calculated : subtotal;
       }
       const total = subtotal - discount;
+      const referral=dto.storeToken?await activeStore(client,dto.storeToken,true):null;
+      if(referral){
+        if(dto.storeTotal!==formatCents(total)||dto.couponCode||dto.reservationMinutes!==20)
+          throw new ConflictException('Sepet değişti. Güncel fiyatları kontrol edin.');
+        if((await client.query('SELECT id FROM checkout_sessions WHERE cart_id=$1',[dto.cartId])).rowCount)
+          throw new ConflictException('Bu sepet daha önce işleme alındı.');
+      }
       if (total > 999999999999n || discount > 999999999999n) throw new ConflictException('Sipariş tutarı kayıt sınırını aşıyor.');
       const minimumOrderAmount = Number(settings.minimumOrderAmount ?? 0);
       if (Number.isFinite(minimumOrderAmount) && minimumOrderAmount > 0 && Number(total) / 100 < minimumOrderAmount) throw new ConflictException(`Minimum sipariş tutarı ${minimumOrderAmount.toLocaleString('tr-TR')} TL olmalıdır.`);
@@ -63,6 +71,7 @@ export class CheckoutService {
         await client.query('UPDATE inventory SET reserved_quantity=reserved_quantity+$1, updated_at=now() WHERE product_id=$2 AND warehouse_id=$3', [item.quantity, item.product_id, dto.warehouseId]);
       }
       const checkout = await client.query<{ id: string }>("INSERT INTO checkout_sessions (cart_id,total_amount,coupon_id,discount_amount,contact_email,contact_name,expires_at,whatsapp_updates_phone) VALUES ($1,$2,$3,$4,$5,$6,now() + ($7 * interval '1 minute'),CASE WHEN $8 THEN whatsapp_order_phone($9) END) RETURNING id", [dto.cartId, formatCents(total), couponId, formatCents(discount), dto.contactEmail.trim().toLowerCase(), dto.recipientName.trim(), dto.reservationMinutes,dto.whatsappOrderUpdates===true,dto.phone]);
+      if(referral) await client.query('UPDATE checkout_sessions SET referral_dealer_id=$1 WHERE id=$2',[referral.dealer_id,checkout.rows[0].id]);
       const activeLegal = await client.query<{ id: string; code: string; version: string }>("SELECT id,code,version FROM legal_documents WHERE is_active=true AND published_at IS NOT NULL AND code<>'bayilik-sozlesmesi' ORDER BY code");
       const accepted = new Set((dto.legalAcceptances ?? []).map(item => `${item.code}:${item.version}`));
       if (activeLegal.rows.some(document => !accepted.has(`${document.code}:${document.version}`))) throw new ConflictException('Devam etmek için güncel yasal metinleri onaylayın.');

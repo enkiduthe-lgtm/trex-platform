@@ -43,6 +43,9 @@ class PreviewDto {
 export class DealerNetworkController {
   constructor(private readonly network:DealerNetworkService) {}
   @Get() overview(@Req() req:SignedRequest){ return this.network.overview(req.user); }
+  @Get('statement/:month') statement(@Req() req:SignedRequest,@Param('month') month:string){
+    return this.network.statement(req.user,month);
+  }
   @Post('invitations') invite(@Req() req:SignedRequest){ return this.network.invite(req.user); }
   @Patch('invitations/:id/revoke') revoke(@Req() req:SignedRequest,@Param('id',ParseUUIDPipe) id:string){
     return this.network.revoke(req.user,id);

@@ -4,7 +4,7 @@ import {useMemo,useState} from 'react';
 import QRCode from '../lib/qr';
 import styles from './dealer-team.module.css';
 
-function InvitationCode({url}:{url:string}) {
+export function InvitationCode({url,label}:{url:string;label?:string}) {
   const shape=useMemo(()=>{
     const qr=new QRCode(0,0); // automatic size, medium error correction
     qr.addData(url);
@@ -15,7 +15,7 @@ function InvitationCode({url}:{url:string}) {
       if(qr.isDark(y,x)) path+=`M${x+4} ${y+4}h1v1h-1Z`;
     return {side:side+8,path};
   },[url]);
-  return <svg width="180" height="180" role="img" aria-label="Bayi başvurusu için tek kullanımlık karekod"
+  return <svg width="180" height="180" role="img" aria-label={label||"Bayi başvurusu için tek kullanımlık karekod"}
     viewBox={`0 0 ${shape.side} ${shape.side}`} shapeRendering="crispEdges">
     <rect width="100%" height="100%" fill="white"/><path d={shape.path} fill="#112e25"/>
   </svg>;

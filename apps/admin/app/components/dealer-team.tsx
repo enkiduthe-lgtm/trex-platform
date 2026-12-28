@@ -6,11 +6,13 @@ import {apiInView} from '../lib/api';
 import {TeamInvitation} from './team-invitation';
 import {TeamOffers} from './team-offers';
 import {TeamOrderCheck} from './team-order-check';
+import {TeamStore} from './team-store';
+import {TeamStatement} from './team-statement';
 import {TeamPreview} from './team-preview';
 import {dateTime,stateLabel,type TeamData,type TeamRequest} from './team-model';
 import s from './dealer-team.module.css';
 
-const sections={members:'Bayi ağı',invite:'Davetler',shares:'Ürün payları',preview:'Prim denemesi'};
+const sections={members:'Bayi ağı',invite:'Davetler',shares:'Ürün payları',store:'Mağazam',statement:'Aylık paylarım',preview:'Prim denemesi'};
 type Section=keyof typeof sections;
 
 export function DealerTeam({director=false,manager=false,showShares=true}:{director?:boolean;manager?:boolean;showShares?:boolean}) {
@@ -20,6 +22,7 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
   const [link,setLink]=useState<{id:string;url:string}>();
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
+  const [filter,setFilter]=useState('ALL');
   const [search,setSearch]=useState('');
   const [busy,setBusy]=useState(false);
   const generation=useRef(0),lock=useRef(false);
@@ -62,7 +65,12 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
   const people=data?.members.filter(m=>m.id!==data.ownerId)??[];
   const pending=data?.terms.filter(t=>t.state==='OFFERED'&&(director||t.incoming)).length??0;
   const byId=new Map(data?.members.map(m=>[m.id,m]));
-  const matching=people.filter(m=>(m.company_name+' '+m.code).toLocaleLowerCase('tr-TR').includes(search.trim().toLocaleLowerCase('tr-TR')));
+  const waiting=new Set(['PENDING','RECEIVED','REVIEWING','DOCUMENTS_REQUESTED']);
+  const matching=people.filter(m=>{
+    const selected=filter==='ALL'||filter===m.status||(filter==='DIRECT'&&m.direct)||(filter==='WAITING'&&waiting.has(m.status));
+    const parent=m.parent_id?byId.get(m.parent_id):undefined;
+    return selected&&[m.company_name,m.code,parent?.company_name,parent?.code].join(' ').toLocaleLowerCase('tr-TR').includes(search.trim().toLocaleLowerCase('tr-TR'));
+  });
   async function invite(){
     const result=await run<{token:string;id:string}>('/invitations','POST',{},'Davet oluşturuldu. Bağlantıyı tek kişiyle paylaşın.');
     if(result)setLink({id:result.id,url:window.location.origin+'/giris?rol=bayi#davet='+result.token});
@@ -81,7 +89,7 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
       </div>}
     </div>
     {data&&<div className={s.tabbar} role="group" aria-label="Ekip bölümleri">
-      {(Object.keys(sections) as Section[]).filter(k=>k!==(director?'invite':'preview')&&(!manager||k!=='preview')&&(showShares||k!=='shares')).map(k=>
+      {(Object.keys(sections) as Section[]).filter(k=>(!director||(k!=='statement'&&k!=='store'))&&k!==(director?'invite':'preview')&&(!manager||k!=='preview')&&(showShares||k!=='shares')).map(k=>
         <button type="button" key={k} aria-pressed={section===k} disabled={busy} onClick={()=>{setSection(k);setMessage('');setError('');}}>
           {sections[k]}{k==='shares'&&pending>0?' ('+pending+')':''}
         </button>)}
@@ -95,13 +103,27 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
       {!manager&&!data.canAct&&<p className={s.warning}>Davet oluşturmak veya pay kabul etmek için Yeni Sipariş bölümünden güncel bayilik sözleşmesini onaylayın.</p>}
       {section==='members'&&<section className={s.card}>
         <h3>{director?'Ekip yapısı':'Bana bağlı bayiler'}</h3>
-        {people.length>0&&<input type="search" aria-label="Bayi ara" placeholder="Bayi adı veya kodu" value={search} onChange={event=>setSearch(event.target.value)}/>}
+        {people.length>0&&<>
+          <div className={s.fields}>
+            <label>Bayi veya üst bayi<input type="search" aria-label="Bayi ara" placeholder="Ad veya bayi kodu" value={search} onChange={event=>setSearch(event.target.value)}/></label>
+            <label>Göster<select value={filter} onChange={e=>setFilter(e.target.value)}>
+              <option value="ALL">Tümü ({people.length})</option>
+              <option value="DIRECT">{director?'Ana bayiler':'Doğrudan bağlı'}</option>
+              <option value="ACTIVE">Aktif</option>
+              <option value="WAITING">Bekleyen başvuru ({people.filter(m=>waiting.has(m.status)).length})</option>
+              <option value="SUSPENDED">Askıda ({people.filter(m=>m.status==='SUSPENDED').length})</option>
+              {director&&<option value="REJECTED">Reddedildi</option>}
+            </select></label>
+          </div>
+          <div className={s.row}><small role="status">{matching.length} kayıt gösteriliyor</small>
+          {director&&<Link href="/bayiler?sekme=basvurular">Başvuruları incele</Link>}</div>
+        </>}
         {!matching.length&&<p className={s.muted}>{people.length?'Bu aramaya uygun bayi bulunamadı.':director?'Bayi kaydı bulunmuyor.':'Henüz ekibinizde bayi yok. Davetler bölümünden tek kullanımlık bağlantı oluşturabilirsiniz.'}</p>}
         {matching.map(m=><article key={m.id} className={s.row} style={{marginInlineStart:Math.min(4,Math.max(0,m.depth-(director?0:1)))*12}}>
           <div>
             <b>{director?<Link href={'/bayiler/'+m.id}>{m.company_name}</Link>:m.company_name}</b>
             <small>{m.code} · {m.root?'Ana bayi':m.direct?'Doğrudan bağlı':(m.depth+(director?1:0))+'. kademe'}
-              {m.parent_id&&byId.has(m.parent_id)&&!m.direct?' · Üst bayi '+byId.get(m.parent_id)?.company_name:''}</small>
+              {m.parent_id&&byId.has(m.parent_id)&&!m.direct?' · Üst bayi '+byId.get(m.parent_id)?.company_name+' ('+byId.get(m.parent_id)?.code+')':''}</small>
           </div>
           <span className={m.status==='ACTIVE'?s.pill:s.hold}>{stateLabel[m.status]??m.status}</span>
         </article>)}
@@ -119,6 +141,8 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
         </div>)}
       </section>}
       {section==='shares'&&showShares&&<TeamOffers data={data} busy={busy} run={run}/>}
+      {section==='store'&&!director&&<TeamStore/>}
+      {section==='statement'&&!director&&<TeamStatement/>}
       {section==='preview'&&director&&!manager&&<><TeamOrderCheck/><TeamPreview data={data}/></>}
     </>}
   </section>;

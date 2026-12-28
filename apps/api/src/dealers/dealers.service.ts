@@ -1,5 +1,5 @@
 import { pendingRefundQuantity, completedRefundAmount, netItemQuantity, netOrderAmount, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from '../orders/report-order-status';
-import { changeParent, consumeInvitation, directorOnly, lockNetwork } from './dealer-network';
+import { changeParent, consumeInvitation, directorOnly, lockNetwork, requireActiveBranch } from './dealer-network';
 import { reportPeriod } from '../orders/report-period';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -163,6 +163,7 @@ export class DealersService {
             const {rows:[profile]}=await client.query<{grants:string[]}>('SELECT grants FROM staff_access_profiles WHERE user_id=$1',[actor.id]);
             if(profile&&(!profile.grants.includes('DEALERS.VIEW')||!profile.grants.includes('DEALERS.APPROVE'))) throw new ForbiddenException('Bayi onay yetkisi gerekli.');
           }else directorOnly(actor);
+          await requireActiveBranch(client,dealer.parent_dealer_id);
           if(!dealer.active_parent) throw new ConflictException('Önce bağlı olduğu üst bayiyi kontrol edin.');
         }
         if (dealer.status !== DealerStatus.ACTIVE && dealer.status !== DealerStatus.SUSPENDED && !dealer.has_active_level) {

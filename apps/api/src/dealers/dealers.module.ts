@@ -12,4 +12,5 @@ import { DealerPayoutsController } from './dealer-payouts.controller';
 import { DealerPayoutsService } from './dealer-payouts.service';
 import { DealerProofController, StaffProofController, ProofQueueController } from './transfer-proof.controller';
 import { TransferProofService } from './transfer-proof.service';
-@Module({ imports: [OrdersModule, NotificationsModule], controllers: [BulkPriceController,DealerNetworkController,DirectorNetworkController,DealerProofController,StaffProofController,ProofQueueController,DealersController, DealerApplicationsController, DealerPortalController,DealerPayoutsController], providers: [DealerNetworkService,TransferProofService,DealersService,DealerPayoutsService] }) export class DealersModule {}
+import {ShopController,StorefrontController} from './storefront.controller';
+@Module({ imports: [OrdersModule, NotificationsModule], controllers: [ShopController,StorefrontController,BulkPriceController,DealerNetworkController,DirectorNetworkController,DealerProofController,StaffProofController,ProofQueueController,DealersController, DealerApplicationsController, DealerPortalController,DealerPayoutsController], providers: [DealerNetworkService,TransferProofService,DealersService,DealerPayoutsService] }) export class DealersModule {}

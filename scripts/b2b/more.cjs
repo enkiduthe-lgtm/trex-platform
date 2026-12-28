@@ -57,6 +57,12 @@ module.exports=async function networkTest({db,me,another,manager,director,user,d
  assert.deepEqual((await team(another)).map(m=>m.id),[shop2,leaf]);
  assert.equal((await team(another))[0].parent_id,null);
  assert.equal((await network.overview(director,true)).members.length,4);
+ const invitation=await network.invite(last);
+ await accounts.updateStatus(child,'SUSPENDED',director);
+ await assert.rejects(network.invite(last),/zinciri/);
+ await assert.rejects(accounts.createPublicApplication(applicant(invitation.token)),/zinciri/);
+ await accounts.updateStatus(child,'ACTIVE',director);
+ await network.revoke(last,invitation.id);
  console.log('isolated hierarchy, invitations, agreement, approval, visibility OK');
  const propose=async(actor,dealerId,amount,pid=productId,previousId)=> (await network.propose(actor,actor===director,[{dealerId,productId:pid,amount,previousId}])).ids[0];
  const accept=async(actor,id)=>network.decide(actor,false,id,'ACCEPTED');
@@ -113,4 +119,5 @@ module.exports=async function networkTest({db,me,another,manager,director,user,d
  console.log('direct-only TL terms, budget, pilot distribution and no payout OK');
  await require('./bulk.cjs')({db,child,next,shop,manager,director,productId,query,row,network});
  await require('./pilot.cjs')({db,me,next,another,last,manager,director,network,accounts,query,row,createOrder,productId,shop,shop2,leaf,child,propose,offer,root,accept});
+ await require('./store.cjs')({db,next,child,productId,query,row});
 };

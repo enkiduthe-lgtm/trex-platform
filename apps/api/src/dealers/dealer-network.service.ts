@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { monthlyStatement } from './team-statement';
 import { orderShares } from './order-shares';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { RequestUser } from '../auth/auth.types';
 import { DatabaseService } from '../database/database.service';
-import { directorOnly, invitationDigest, lockNetwork, ownDealer } from './dealer-network';
+import { directorOnly, invitationDigest, lockNetwork, ownDealer, requireActiveBranch } from './dealer-network';
 import { estimateShares, SaleUse, unitCents } from './share-calculator';
 
 type TermInput={dealerId:string; productId:string; amount:string; previousId?:string};
@@ -31,6 +32,8 @@ export const ancestrySql=`WITH RECURSIVE family AS (
 @Injectable()
 export class DealerNetworkService {
   constructor(private readonly db:DatabaseService) {}
+
+  statement(user:RequestUser,month:string){return monthlyStatement(this.db,user,month);}
 
   async overview(user:RequestUser,admin=false) {
     return this.db.transaction(async client=>{
@@ -87,6 +90,7 @@ export class DealerNetworkService {
     return this.db.transaction(async client=>{
       await lockNetwork(client);
       const {id}=await ownDealer(client,user,true);
+      await requireActiveBranch(client,id);
       const token=randomUUID();
       const {rows}=await client.query(`INSERT INTO dealer_team_invitations(parent_id,token_hash,created_by)
         SELECT $1,$2,$3 WHERE (SELECT count(*) FROM dealer_team_invitations WHERE parent_id=$1

@@ -1,0 +1,32 @@
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const src=file=>require('../../apps/api/src/'+file+'.ts');
+module.exports=async({db,next,child,productId,query,row})=>{
+ const {ShopController,StorefrontController}=src('dealers/storefront.controller');
+ const shop=new ShopController(db),store=new StorefrontController(db),req={user:next};
+ await shop.toggle(req,{enabled:true});
+ const {token}=await shop.info(req);
+ await query("INSERT INTO product_prices(product_id,scope,channel,amount) VALUES($1,'CHANNEL','PUBLIC_WEB',450)",[productId]);
+ const catalog=await store.catalog(token);
+ assert.equal(Number(catalog.products.find(p=>p.id===productId).amount),450);
+ await store.visit(token);
+ const pricing=new (src('pricing/pricing.service').PricingService)(db);
+ const cart=new (src('carts/cart.controller').CartController)(new (src('carts/cart.service').CartService)(db,pricing));
+ const {id,guestKey}=await cart.createGuest();
+ await cart.addItem(id,guestKey,{productId,quantity:2});
+ const check=new (src('checkout/checkout.service').CheckoutService)(db,pricing);
+ const dto={cartId:id,guestKey,warehouseId:catalog.warehouse,storeToken:token,storeTotal:'900.00',reservationMinutes:20,recipientName:'Test Test',contactEmail:'test@example.org',city:'Bursa',district:'Test',addressLine:'Test adres satırı',phone:'05550000000',legalAcceptances:catalog.legal.map(({code,version})=>({code,version}))};
+ await assert.rejects(check.create({...dto,storeTotal:'1.00'},randomUUID()),/Sepet değişti/);
+ const key=randomUUID(),{checkoutId}=await check.create(dto,key);
+ assert.equal((await check.create(dto,key)).checkoutId,checkoutId);
+ const pay=new (src('payments/payments.service').PaymentsService)(db,{});
+ const result=await pay.initializeManual(checkoutId,guestKey,'TRANSFER');
+ assert.equal((await pay.initializeManual(checkoutId,guestKey,'TRANSFER')).orderId,result.orderId);
+ assert.equal((await row('SELECT seller_id FROM dealer_share_snapshots WHERE order_id=$1',[result.orderId])).seller_id,child);
+ const data=await shop.info(req);
+ assert.equal(data.orders,1);
+ assert.deepEqual(Object.keys(data.sales[0]).sort(),['created_at','order_number','status']);
+ await shop.toggle(req,{enabled:false});
+ await assert.rejects(store.catalog(token));
+ console.log('Referral checkout, price, replay, privacy and revocation OK');
+}

@@ -73,7 +73,9 @@ export function TeamOffers({data,busy,run}:Props) {
               </div>)}</div>
             <div className={s.actions}>
               {changed.length>50&&<span>En fazla 50 ürün seçin.</span>}
-              {confirm==='send'&&canSend?<><span>{options.find(m=>m.id===child)?.company_name} için {changed.length} ürün seçtiniz.</span>
+              {confirm==='send'&&canSend?<><div><b>{options.find(m=>m.id===child)?.company_name} için {changed.length} ürün seçtiniz.</b>
+                  {changed.map(x=><div key={x.product.id}>{x.product.name} · {x.product.sku} · {tl(x.current)} → {tl(x.amount??0)} / adet</div>)}
+                  <small>Yeni tutarlar karşı taraf kabul ettiğinde geçerli olur. Eski siparişlerdeki paylar korunur.</small></div>
                 <button type="button" disabled={busy} onClick={()=>void send()}>Teklifi gönder</button>
                 <button type="button" className="secondary" disabled={busy} onClick={()=>setConfirm('')}>Vazgeç</button></>:
                 <button type="button" disabled={!canSend||busy} onClick={()=>setConfirm('send')}>Teklifi gözden geçir ({changed.length})</button>}

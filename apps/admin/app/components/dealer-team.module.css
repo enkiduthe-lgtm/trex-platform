@@ -30,6 +30,7 @@
 }
 .team .intro {background:linear-gradient(119deg,#e4f4e9,#fbfffc);border-color:#bfdcc9}
 .team .stats,.team .tabbar {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.team .tabbar {grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr))}
 .team .stats>div {background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .team .stats b {color:var(--leaf);font-size:21px;font-variant-numeric:tabular-nums}
 .team .row {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0;padding:0;background:none;color:var(--ink);box-shadow:none;border:0}

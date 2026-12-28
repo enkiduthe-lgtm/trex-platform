@@ -31,7 +31,7 @@ export function LiveSupportWidget(){
  const pathname=usePathname();
  const params=useSearchParams();
  const isDealerEntry=(pathname==='/giris'||pathname==='/sifre-sifirla')&&params.get('rol')==='bayi';
- return isDealerEntry?null:<SupportDock />;
+ return isDealerEntry||pathname?.startsWith("/magaza/")?null:<SupportDock />;
 }
 
 function SupportDock(){
