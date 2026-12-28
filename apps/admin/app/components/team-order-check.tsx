@@ -4,7 +4,7 @@ import {api} from '../lib/api';
 import {dateTime,tl} from './team-model';
 import s from './dealer-team.module.css';
 
-type Result={number:string;recordedAt:string;pending:boolean;items:{
+type Result={purpose:string;number:string;recordedAt:string;pending:boolean;items:{
   name:string;units:number;remaining:number;total:number;shares:{name:string;net:number;reversal:number}[]
 }[]};
 export function TeamOrderCheck(){
@@ -31,6 +31,7 @@ export function TeamOrderCheck(){
     </fieldset></form>
     {error&&<p role="alert" className={s.warning}>{error}</p>}
     {result&&<div aria-live="polite"><strong>{result.number} · {dateTime(result.recordedAt)}</strong>
+      {result.purpose==='OWN_STOCK'&&<p>Stok alımı için ekip primi oluşmaz.</p>}
       {result.pending&&<p>Henüz teslim edilmedi. Tutarlar tahminidir.</p>}
       {result.items.map((item,i)=><article className={s.card} key={i}>
         <b>{item.name} · {item.units} adetten {item.remaining} kaldı · {tl(item.total)}</b>

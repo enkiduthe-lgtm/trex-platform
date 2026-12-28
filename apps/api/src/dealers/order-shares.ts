@@ -5,7 +5,7 @@ import {DatabaseService} from '../database/database.service';
 import {directorOnly} from './dealer-network';
 import {estimateShares,SaleUse} from './share-calculator';
 
-export async function snapshotShares(client:PoolClient,orderId:string,sellerId:string) {
+export async function snapshotShares(client:PoolClient,orderId:string,sellerId:string,stockPurchase=false) {
   // One statement gives every line the same view of the hierarchy and agreements.
   await client.query(`WITH RECURSIVE branch AS (
     SELECT id,parent_dealer_id,company_name,status,archived_at,ARRAY[id] AS path
@@ -14,7 +14,7 @@ export async function snapshotShares(client:PoolClient,orderId:string,sellerId:s
     SELECT p.id,p.parent_dealer_id,p.company_name,p.status,p.archived_at,b.path||p.id
     FROM branch b JOIN dealers p ON p.id=b.parent_dealer_id WHERE NOT p.id=ANY(b.path)
   ), frozen AS (
-    SELECT i.id,i.product_id,i.quantity,i.unit_amount,i.currency,
+    SELECT i.id,i.product_id,i.quantity,i.unit_amount,i.currency,$3::boolean AS stock_purchase,
       bool_and(b.status='ACTIVE' AND b.archived_at IS NULL AND t.id IS NOT NULL)
         AND bool_or(b.parent_dealer_id IS NULL) AS complete,
       jsonb_agg(jsonb_build_object('dealerId',b.id,'name',b.company_name,'termId',t.id,'cents',t.unit_cents)
@@ -25,10 +25,10 @@ export async function snapshotShares(client:PoolClient,orderId:string,sellerId:s
     WHERE i.order_id=$1 GROUP BY i.id
   ) INSERT INTO dealer_share_snapshots(order_id,seller_id,lines)
     SELECT $1,$2,jsonb_agg(to_jsonb(frozen) ORDER BY id) FROM frozen HAVING count(*)>0
-    ON CONFLICT(order_id) DO NOTHING`,[orderId,sellerId]);
+    ON CONFLICT(order_id) DO NOTHING`,[orderId,sellerId,stockPurchase]);
 }
 
-type Line={id:string;product_id:string;quantity:number;unit_amount:number;currency:string;complete:boolean;
+type Line={stock_purchase?:boolean;id:string;product_id:string;quantity:number;unit_amount:number;currency:string;complete:boolean;
   chain:{dealerId:string;name:string;cents:number}[]};
 
 export async function orderShares(db:DatabaseService,user:RequestUser,number:string,purpose:SaleUse) {
@@ -40,12 +40,14 @@ export async function orderShares(db:DatabaseService,user:RequestUser,number:str
     WHERE o.order_number=$1 AND o.archived_at IS NULL ORDER BY i.id`,[number.trim()]);
   if(!rows.length) throw new NotFoundException('Bu sipariş için sipariş anında kaydedilmiş paylaşım bulunmuyor.');
   const lines=rows[0].lines as Line[];
+  if(lines.some(l=>l.stock_purchase))purpose='OWN_STOCK';
   if(lines.length!==rows.length) throw new ConflictException('Sipariş satırları değişmiş. Manuel kontrol gerekli.');
   const items=rows.map(row=>{
     const line=lines.find(l=>l.id===row.id);
     if(!line||line.quantity!==row.quantity||line.product_id!==row.product_id||
       line.currency!==row.currency||line.unit_amount!==Number(row.unit_amount))
       throw new ConflictException('Ürün, miktar veya fiyat değişmiş. Manuel kontrol gerekli.');
+    if(line.stock_purchase)return {name:row.product_name,units:line.quantity,remaining:row.status==='CANCELLED'||row.status==='REFUNDED'?0:Math.max(0,line.quantity-row.returned),shares:[],total:0};
     if(!line.complete)throw new ConflictException(row.product_name+' için sipariş anında tüm paylar kabul edilmemiş.');
     const cancelled=row.status==='CANCELLED';
     const returned=cancelled?0:row.status==='REFUNDED'?line.quantity:row.returned;

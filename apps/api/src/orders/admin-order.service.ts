@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { lockBulkPrice,markQuote } from '../dealers/bulk-price';
 import { snapshotShares } from '../dealers/order-shares';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { DatabaseService } from '../database/database.service';
@@ -55,7 +56,7 @@ export class AdminOrderService {
     if (dealerId && !dealerContext?.rowCount) throw new ForbiddenException('Aktif bayi hesabı bulunamadı');
     const context = dealerContext?.rows[0];
     const productQuery = dealerId
-      ? this.dealerProducts(context?.dealer_level_id??null)
+      ? this.dealerProducts(context?.dealer_level_id??null,currency==='TRY'?dealerId:null)
       : this.db.query(`SELECT p.id,p.name,p.sku,price.amount,price.currency FROM products p
           LEFT JOIN LATERAL (SELECT amount,currency FROM product_prices pp WHERE pp.product_id=p.id AND pack_size=1 AND starts_at<=now() AND (ends_at IS NULL OR ends_at>now())
             AND (scope='GLOBAL' OR (scope='CHANNEL' AND channel=$1::sales_channel_code) OR ($1='RETAIL' AND scope='CHANNEL' AND channel='ADMIN_ORDER'))
@@ -70,10 +71,14 @@ export class AdminOrderService {
     const converted = dealerId ? products.rows.map(row=>({...row,currency,amount:row.amount===null?null:this.convertFloor(row.amount,rate),packs:row.amount===null?[]:(row.packs??[]).map((pack:{size:number;amount:string})=>({...pack,amount:this.convertFloor(pack.amount,rate)}))})) : products.rows;
     return { exchangeRate:rate, products: converted, warehouses: warehouses.rows, customers: customers.rows };
   }
-  private dealerProducts(levelId:string|null) {
+  private dealerProducts(levelId:string|null,bulkDealer?:string|null) {
     return this.db.query(`WITH dispatch_warehouse AS (
           SELECT id FROM warehouses ${activeWarehouseOrder} LIMIT 1
-        ) SELECT p.id,p.name,p.sku,p.description,COALESCE((SELECT $2::text || '/' || asset.storage_key FROM asset_usages usage JOIN assets asset ON asset.id=usage.asset_id WHERE usage.placement='PRODUCT_MAIN:' || p.id::text AND asset.status='READY' ORDER BY usage.created_at DESC LIMIT 1),p.image_url) AS image_url,price.amount,price.currency,
+        ) SELECT p.id,p.name,p.sku,p.description,
+          COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.id,'quantity',b.quantity,'amount',b.amount::text,'kind',b.kind,'expires',b.expires_at)
+            ORDER BY b.amount,b.kind DESC,b.id) FROM dealer_bulk_prices b WHERE b.product_id=p.id AND b.dealer_id=$3
+            AND b.amount<price.amount AND b.used_order_id IS NULL AND b.withdrawn_at IS NULL AND b.expires_at>now()),'[]'::jsonb) AS bulk,
+          COALESCE((SELECT $2::text || '/' || asset.storage_key FROM asset_usages usage JOIN assets asset ON asset.id=usage.asset_id WHERE usage.placement='PRODUCT_MAIN:' || p.id::text AND asset.status='READY' ORDER BY usage.created_at DESC LIMIT 1),p.image_url) AS image_url,price.amount,price.currency,
           COALESCE(stock.physical_quantity-stock.reserved_quantity,0)::int AS available_quantity,
           COALESCE((SELECT jsonb_agg(c.name ORDER BY c.name,c.id) FROM campaign_dealer_products cp
             JOIN campaigns c ON c.id=cp.campaign_id WHERE cp.product_id=p.id AND c.status='ACTIVE'
@@ -82,7 +87,7 @@ export class AdminOrderService {
           LEFT JOIN LATERAL (SELECT amount,currency FROM product_prices pp WHERE pp.product_id=p.id AND pack_size=1 AND ${activeDealerPrice('$1')}
             ORDER BY starts_at DESC,id DESC LIMIT 1) price ON true
           LEFT JOIN inventory stock ON stock.product_id=p.id AND stock.warehouse_id=(SELECT id FROM dispatch_warehouse)
-          WHERE p.status='ACTIVE' ORDER BY p.name`, [levelId, process.env.R2_PUBLIC_BASE_URL?.replace(/\/$/, "") || null]);
+          WHERE p.status='ACTIVE' ORDER BY p.name`, [levelId, process.env.R2_PUBLIC_BASE_URL?.replace(/\/$/, "") || null,bulkDealer??null]);
   }
 
   async dealerPurchasePrices(dealerId:string) {
@@ -184,6 +189,9 @@ export class AdminOrderService {
         if (!customer.rowCount) throw new NotFoundException('Aktif müşteri bulunamadı');
       }
       const priced: { productId: string; quantity: number; name: string; sku: string; amount: string; originalAmount: string; orderItemId?:string }[] = [];
+      const quotes:string[]=[];
+      if(items.some(i=>i.bulkPriceId)&&(!dealerId||staffDealerOrder||currency!=='TRY'||items.some(i=>!i.bulkPriceId||i.packSize||i.packAmount!==undefined)))
+        throw new BadRequestException('Toplu alım için yalnız TL cinsinden toplu ürünlerle ayrı sepet oluşturun.');
       let totalCents = 0n;
       for (const item of items) {
         const product = await client.query<{ name: string; sku: string }>("SELECT name,sku FROM products WHERE id=$1 AND status='ACTIVE' FOR SHARE", [item.productId]);
@@ -193,6 +201,11 @@ export class AdminOrderService {
           : (await client.query<{ amount: string; currency: string }>(effectivePrice, [item.productId, salesChannel])).rows[0];
         if (!price || price.currency.trim() !== 'TRY') throw new ConflictException(`${product.rows[0].name} için geçerli TL fiyatı gerekli`);
         if(dealerId)price.amount=this.convertFloor(price.amount,exchangeRate);
+        if(dealerId&&item.bulkPriceId){
+          const special=await lockBulkPrice(client,dealerId,item.productId,item.quantity,item.bulkPriceId,item.unitAmount,price.amount);
+          price.amount=special.amount;
+          if(special.kind==='QUOTE')quotes.push(special.id);
+        }
         let allocations: {quantity:number;amount:string;originalAmount:string}[];
         if (item.packSize) {
           if(item.quantity % item.packSize !== 0 || item.unitAmount !== undefined) throw new BadRequestException('Paket İçin Toplam Paket Fiyatı Ve Paket Katı Adet Girin');
@@ -249,8 +262,10 @@ export class AdminOrderService {
       await client.query('INSERT INTO payment_attempts(payment_id,provider_request_id) VALUES ($1,$2)', [payment.rows[0].id,reference]);
       if(isCommission){await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1",[payment.rows[0].id]);}
       await client.query('INSERT INTO order_status_history(order_id,status,actor_user_id) VALUES ($1,$3,$2)', [orderId,actor.id,orderStatus]);
-      if(dealerId) await snapshotShares(client,orderId,dealerId);
+      for(const quote of quotes)await markQuote(client,quote,orderId);
+      if(dealerId) await snapshotShares(client,orderId,dealerId,Boolean(items[0].bulkPriceId));
       await client.query('INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES ($1,$2,$3,$4,$5)', [actor.id,dealerId ? 'order.dealer.created' : 'order.admin.created','order',orderId,JSON.stringify({
+        bulkPrices:items.filter(i=>i.bulkPriceId).map(i=>({productId:i.productId,bulkPriceId:i.bulkPriceId})),
         commissionModel: dealerId ? 'DEALER_MARGIN_V1' : undefined,
         dealerLevelId: dealer?.rows[0].dealer_level_id ?? null,
         dealerLevelName: dealer?.rows[0].dealer_level_name ?? null,

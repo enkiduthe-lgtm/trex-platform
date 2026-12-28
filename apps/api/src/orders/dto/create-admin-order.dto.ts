@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsBoolean, IsArray, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 
 export class AdminOrderItemDto {
+  @IsOptional() @IsUUID() bulkPriceId?:string;
   @IsOptional() @IsIn([2,3,5]) packSize?: number;
   @ValidateIf((_object,value)=>value!==undefined) @IsNumber({maxDecimalPlaces:2}) @Min(0) @Max(9999999999.99) packAmount?: number;
   @IsUUID() productId!: string;
