@@ -1,5 +1,6 @@
-import { IsEmail, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsEmail, IsUUID, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 export class PublicDealerApplicationDto {
+  @IsOptional() @IsUUID('4') invitation?: string;
   @IsOptional() @IsString() @MaxLength(240) companyName?: string;
   @IsString() @MaxLength(160) contactName!: string;
   @IsEmail() @MaxLength(240) email!: string;

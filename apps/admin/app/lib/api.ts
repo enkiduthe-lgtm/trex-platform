@@ -115,7 +115,11 @@ export async function apiInView<T>(isCurrent: () => boolean, path: string, init:
   return performApi<T>(path, init, false, capturePanelFeedbackScope(), isCurrent);
 }
 
-async function performApi<T>(path: string, init: RequestInit, retried: boolean, feedbackScope: PanelFeedbackScope | null, isFeedbackCurrent: () => boolean = () => true): Promise<T> {
+export async function apiFile(path:string,signal?:AbortSignal) {
+  return performApi<Blob>(path,{signal},false,capturePanelFeedbackScope(),()=>!signal?.aborted,true);
+}
+
+async function performApi<T>(path: string, init: RequestInit, retried: boolean, feedbackScope: PanelFeedbackScope | null, isFeedbackCurrent: () => boolean = () => true,binary=false): Promise<T> {
   const changesData = !['GET', 'HEAD', 'OPTIONS'].includes((init.method ?? 'GET').toUpperCase());
   const generation=sessionGeneration;
   const token = getToken();
@@ -164,13 +168,13 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
   // Access tokens are intentionally short-lived. Renew once through the secure
   // refresh-cookie flow so an active panel session does not appear empty.
   if(response.status===401&&getToken()!==token){
-    if(!retried&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent);
+    if(!retried&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent,binary);
     throw new SessionChangedError();
   }
   if(response.status===401&&!retried&&!['/auth/refresh','/auth/login','/auth/login-challenge'].includes(path)){
     let refreshed:boolean;
     try{refreshed=await refreshAccessToken();}finally{assertSession();}
-    if(refreshed||getToken()!==token&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent);
+    if(refreshed||getToken()!==token&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent,binary);
   }
   if (response.status === 401 && !['/auth/login','/auth/login-challenge','/auth/refresh','/auth/logout'].includes(path)) {
     clearToken();
@@ -186,6 +190,6 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
     throw new ApiError(explanation,response.status);
   }
   let result:unknown;
-  try{result=response.status===204?undefined:await response.json();}catch(error){assertSession();throw error;}
+  try{result=response.status===204?undefined:binary?await response.blob():await response.json();}catch(error){assertSession();throw error;}
   assertSession();return result as T;
 }

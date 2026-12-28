@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { DealerLevelBadge } from "../../components/dealer-level-badge";
 import { AdminNav } from "../../components/admin-nav";
+import {TransferProof} from '../../components/transfer-proof';
 import {OnlinePayment} from '../../components/online-payment';
 import { api } from "../../lib/api";
 import { financeDateTime } from "../../lib/finance-report";
@@ -679,6 +680,8 @@ export default function OrderDetail() {
             </div>
             </section>
             <section className={`${styles.detailCard} ${styles.detailWide}`}>
+            {data.id===id&&canViewTransfers&&(role==='ADMIN'||role==='SUPER_ADMIN')&&data.payments[0]?.provider==='bank_transfer'&&
+              <TransferProof orderId={id} canEdit={permissions.edit} refreshKey={data.status+data.total_amount}/>}
             <div className={styles.cardHeader}><h2>Ödeme hareketleri</h2><span>{data.payments.length} kayıt</span></div>
             <div className={styles.tableWrap}>
               <table>

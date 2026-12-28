@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import {AccountProfile} from '../components/account-profile';
+import {TransferProof} from '../components/transfer-proof';
 import {OnlinePayment} from '../components/online-payment';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { MetricChart } from '../components/metric-chart';
@@ -15,6 +16,7 @@ import { verifiedCommissionBalances } from '../lib/commission-balances';
 import { WalletPanel, createWalletView } from './wallet-panel';
 import { TrackingPanel } from './tracking-panel';
 import { ProductCatalog, DealerPhoto, type PortalProduct } from './product-catalog';
+import { DealerTeam } from '../components/dealer-team';
 import { DealerAgreementPanel, type DealerAgreement } from './dealer-agreement';
 import type { DealerOrderDetail } from './order-details';
 import { OrderDetailPanel } from './order-detail-panel';
@@ -32,12 +34,12 @@ type Summary = { company_name: string; code: string; level_name?:string|null; ha
 type Product = PortalProduct;
 type Options = { exchangeRate?:number; products: Product[]; warehouses: { id: string; name: string }[] };
 type Order = DealerOrderHistory & { id: string; can_cancel?: boolean; pending_refund_quantity?:number; fulfillment_hold?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
-type CreatedOrder = Pick<Order,'id'|'order_number'|'status'|'total_amount'|'currency'> & {replayed?:boolean; openPayment?:boolean};
+type CreatedOrder = Pick<Order,'id'|'order_number'|'status'|'total_amount'|'currency'> & {replayed?:boolean; openPayment?:boolean; bankTransfer?:boolean};
 type OrderDetail = DealerOrderDetail;
 type Ledger = { id: string; direction: string; amount: string; currency: string; description: string; reference_type: string; created_at: string };
 type Shipment = { id: string; order_id?:string; order_number: string; provider: string; tracking_number: string | null; status: string; created_at:string; tracking_checked_at:string|null;tracking_error?:string|null };
 type Item = { packSize?:number; packAmount?:string; baseAmount:string; productId: string; quantity: number; unitAmount: string; currency: string };
-const tabs = ['Yeni Sipariş', 'Ürünler', 'Siparişlerim', 'Kargo Takibi', 'Primlerim', 'Cari Hesabım'] as const;
+const tabs = ['Yeni Sipariş', 'Ürünler', 'Siparişlerim', 'Kargo Takibi', 'Primlerim', 'Cari Hesabım', 'Ekibim'] as const;
 type Tab = typeof tabs[number];
 const statuses: Record<string, string> = { PENDING_PAYMENT: 'Ödeme Bekliyor', PAID: 'Onaylandı', PROCESSING: 'Hazırlanıyor', REGISTERED: 'Kargo Kaydı Açıldı', SHIPPED: 'Kargoda', DELIVERED: 'Teslim Edildi', CARRIER_RETURN: 'Kargo İadesi', CANCELLED: 'İptal Edildi', REFUNDED: 'İade Edildi', PENDING: 'Bekliyor', CONFIRMED: 'Kesinleşti', AVAILABLE: 'Kullanılabilir', CREATED: 'Kargo Kaydı Oluşturuldu', IN_TRANSIT: 'Kargoda', FAILED: 'İşlem Başarısız' };
 const shipmentOrderStatuses:Record<string,string>={IN_TRANSIT:'SHIPPED',CREATED:'REGISTERED'};
@@ -469,7 +471,7 @@ export default function DealerPortal() {
     const viewIsCurrent=orderViewGate.current.isCurrent(viewTicket);
     const needsPayment=paymentMethod==='PAYTR'&&result.status==='PENDING_PAYMENT';
     setOrderDetail(null);
-    setCreatedOrder({...result,openPayment:needsPayment?viewIsCurrent:undefined});
+    setCreatedOrder({...result,bankTransfer:paymentMethod==='TRANSFER',openPayment:needsPayment?viewIsCurrent:undefined});
     setDeliveryErrors({});setFeeError('');setEditingItemId(null);setItems([]);
     setForm({...initial,currency,paymentMethod:paymentMethod==='HAND_CASH'?'TRANSFER':paymentMethod,contactEmail:email});setCodServiceFee('75');setWhatsappOrderUpdates(false);setOrderDescription('');
     if(viewIsCurrent){
@@ -633,6 +635,7 @@ export default function DealerPortal() {
     </section>}
     {createdOrder&&<section id="bayi-siparis-sonucu" className={styles.orderResult} tabIndex={-1} aria-label="Son oluşturulan sipariş">
   <div><h2>Siparişiniz kaydedildi</h2><p><strong>{createdOrder.order_number}</strong> · {money(createdOrder.total_amount,createdOrder.currency)} · {statuses[createdOrder.status]??createdOrder.status}</p></div>
+  {createdOrder.bankTransfer&&createdOrder.status==='PENDING_PAYMENT'&&!orderDetail&&tab==='Siparişlerim'&&<TransferProof orderId={createdOrder.id} dealer/>}
   <div className={styles.actions}>
     {createdOrder.openPayment!==undefined && createdOrder.status==='PENDING_PAYMENT' && orderDetail?.id!==createdOrder.id &&
       <OnlinePayment key={createdOrder.id} orderId={createdOrder.id} dealer autoOpen={createdOrder.openPayment} onAutoOpen={()=>setCreatedOrder(previous=>previous?.id===createdOrder.id?{...previous,openPayment:false}:previous)} onRefresh={()=>void refreshCreatedPayment(createdOrder.id)}/>}
@@ -725,6 +728,7 @@ export default function DealerPortal() {
     </section>}
     {tab === 'Siparişlerim' && <div><div className="chart-controls"><label>Grafik Para Birimi<select value={chartCurrency} onChange={e=>setChartCurrency(e.target.value)}>{[...new Set(['TRY',...orders.map(row=>row.currency)])].map(c=><option key={c} value={c}>{c}</option>)}</select></label></div><div className="analytics-grid"><MetricChart loading={!ready&&!message} unavailable={!ready&&!!message} title="Aylık Sipariş Tutarlarım" description="Son 6 Ay · Tablo Filtresi Uygulanır · Kısmi İadeler Düşülür · İptal Ve Tam İadeler Hariç" currency={chartCurrency} data={monthlySeries(shownOrders.filter(row=>!['CANCELLED','REFUNDED'].includes(row.status)).map(row=>({created_at:row.created_at,amount:row.net_amount??row.total_amount,currency:row.currency})),chartCurrency,dateTo?new Date(dateTo+'T12:00:00+03:00'):new Date())}/><MetricChart loading={!ready&&!message} unavailable={!ready&&!!message} title="Sipariş Durumlarım" description="Tablodaki Tarih Filtresine Göre · Tüm Para Birimlerinde Sipariş Adedi" variant="ring" data={Object.entries(shownOrders.reduce<Record<string,number>>((map,row)=>{const label=statuses[row.status]??row.status;map[label]=(map[label]??0)+1;return map;},{})).map(([label,value])=>({label,value}))}/></div></div>}
     {tab === 'Kargo Takibi' && <section className={styles.box}><h2>Kargo Kayıtlarım</h2><p>Şube kabulü sonrasında alınan takip numarası ve son kargo durumu burada gösterilir. Ayrıntılar için hareketleri açın.</p><div className={styles.table}><table><thead><tr><th>Sipariş</th><th>Kayıt Tarihi</th><th>Kargo Firması</th><th>Takip Numarası</th><th>Kayıt Durumu</th><th>Son Kontrol</th></tr></thead><tbody>{shownShipments.map(row => <tr key={row.id}><td>{row.order_number}{row.order_id&&<button type="button" className="secondary" onClick={()=>{if(row.order_id)openTracking(row.order_id);}}>Hareketleri Gör</button>}</td><td>{date(row.created_at)}</td><td>{row.provider==='aras'?'Aras Kargo':row.provider}</td><td>{row.tracking_number || 'Henüz Oluşmadı'}</td><td>{statuses[row.status] ?? row.status}</td><td>{row.tracking_checked_at?date(row.tracking_checked_at):'Henüz Kontrol Edilmedi'}{row.tracking_error&&<small>{row.tracking_error}</small>}</td></tr>)}{!shownShipments.length && <tr><td colSpan={6}>Seçilen filtrelere uygun kargo kaydı bulunmuyor.</td></tr>}</tbody></table></div></section>}
+    {tab === 'Ekibim' && <DealerTeam/>}
     {tab === 'Primlerim' && <WalletPanel view={walletView} onViewChange={setWalletView} hasPrimaryIban={summary?.has_primary_iban} onChange={()=>void refreshAccountSummary()} onOpenOrder={id=>void openOrder(id)}/>}
     {tab === 'Cari Hesabım' && <section className={styles.box}><h2>Cari Hesap Hareketlerim</h2><div className={styles.table}><table><thead><tr><th>Tarih</th><th>İşlem</th><th>Tutar</th><th>Açıklama</th></tr></thead><tbody>{shownLedger.map(row => <tr key={row.id}><td>{date(row.created_at)}</td><td>{row.direction === 'DEBIT' ? 'Borç' : 'Alacak'}</td><td>{money(row.amount, row.currency)}</td><td>{row.description || '—'}</td></tr>)}{!shownLedger.length && <tr><td colSpan={4}>Seçilen Tarihlerde Cari Hareket Bulunmuyor.</td></tr>}</tbody></table></div></section>}
     </>}

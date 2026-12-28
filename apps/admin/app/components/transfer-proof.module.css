@@ -1,0 +1,20 @@
+.card{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;box-sizing:border-box;gap:10px;padding:16px;margin-block:12px;background:#f5fbf7;border:1px solid #bedbcb;border-radius:14px;color:#1a4135;text-align:left;overflow-wrap:anywhere}
+.card .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.card h3,.card p{margin:0;font-size:14px;line-height:1.55}
+.card h3{font-size:17px}
+.card button,.card a{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:42px;justify-self:start;border:1px solid #a6c9b7;border-radius:10px;padding:9px 14px;background:white;color:#19513f;font-size:14px;font-weight:650;cursor:pointer;white-space:normal}
+.card button.primary{background:#176046;color:#fff;border-color:#176046}
+.card button:disabled{opacity:.6;cursor:not-allowed}
+.card button:focus-visible,.card a:focus-visible{outline:3px solid #76b29c;outline-offset:2px}
+.actions,.card label,.preview{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);min-width:0}
+.card input,.card textarea{width:100%;min-width:0;border:1px solid #aecdbb;background:white;padding:10px;font:inherit;box-sizing:border-box;border-radius:9px;color:#143e2b}
+.card label{font-weight:600;font-size:14px}
+.card small{color:#405a50;line-height:1.5}
+.card .badge,.card .notice,.card .error{border-radius:8px;padding:7px 10px;background:#dcf1e6;color:#14553e;font-weight:650;justify-self:start}
+.card .error{color:#923318;background:#fff0e6}
+.card .preview img{max-width:100%;height:auto;width:auto;max-height:75vh;object-fit:contain;background:white}
+@media(max-width:520px){.card{padding:12px}.actions button,.card a{width:100%}}
+.row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding-block:8px;border-top:1px solid #c5dfd3;font-size:14px}
+.row span{flex:1 1 230px}
+.card{scroll-margin-top:140px}
+@media print{.card{display:none!important}}

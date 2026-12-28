@@ -1,4 +1,5 @@
 import { pendingRefundQuantity, completedRefundAmount, netItemQuantity, netOrderAmount, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from '../orders/report-order-status';
+import { changeParent, consumeInvitation, directorOnly, lockNetwork } from './dealer-network';
 import { reportPeriod } from '../orders/report-period';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -20,7 +21,7 @@ export class DealersService {
     await this.db.query('INSERT INTO audit_logs (actor_user_id,action,entity_type,entity_id) VALUES ($1,$2,$3,$4)', [actor.id, action, 'dealer', entityId]);
   }
   async create(dto: CreateDealerDto, actor: RequestUser) {
-    if (dto.parentDealerId) await this.assertActiveParent(dto.parentDealerId);
+    if (dto.parentDealerId) { directorOnly(actor); await this.assertActiveParent(dto.parentDealerId); }
     try {
       const dealer = await this.db.query<{ id: string }>("INSERT INTO dealers (code,company_name,tax_number,parent_dealer_id,dealer_level_id,status) VALUES ($1,$2,$3,$4,$5,'RECEIVED') RETURNING id", [dto.code, dto.companyName, dto.taxNumber ?? null, dto.parentDealerId ?? null, dto.dealerLevelId ?? null]);
       await this.db.query('INSERT INTO audit_logs (actor_user_id,action,entity_type,entity_id) VALUES ($1,$2,$3,$4)', [actor.id, 'dealer.created', 'dealer', dealer.rows[0].id]); return dealer.rows[0];
@@ -36,6 +37,7 @@ export class DealersService {
       const application = await this.db.transaction(async client => {
         const result = await client.query<{ id: string }>(`INSERT INTO dealers(code,company_name,tax_number,status,contact_name,authorized_full_name,contact_email,contact_phone,city,region,company_address,tax_office,monthly_sales_target,sales_channels,social_media) VALUES ($1,$2,$3,'RECEIVED',$4,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [code, companyName, dto.taxNumber?.trim() || null, dto.contactName.trim(), email, dto.phone.trim(), dto.city.trim(), dto.district.trim() || dto.region?.trim() || null, dto.address.trim(), dto.taxOffice?.trim() || null, dto.monthlySalesTarget, dto.salesChannels?.trim() || null, dto.socialMedia?.trim() || null]);
         const dealerId = result.rows[0].id;
+        if(dto.invitation) await consumeInvitation(client,dto.invitation,dealerId);
         if (iban && accountHolder) await client.query('INSERT INTO dealer_bank_accounts(dealer_id,account_holder,iban,is_primary) VALUES($1,$2,$3,true)', [dealerId, accountHolder, iban]);
         const user = await client.query<{ id: string }>("INSERT INTO users(email,password_hash,role,is_active) VALUES($1,$2,'DEALER',false) RETURNING id", [email, passwordHash]);
         await client.query('INSERT INTO dealer_user_accounts(dealer_id,user_id) VALUES($1,$2)', [dealerId, user.rows[0].id]);
@@ -131,13 +133,20 @@ export class DealersService {
   async setLevel(dealerId:string,levelId:string|null|undefined,actor:RequestUser) { if(levelId) { const level=await this.db.query('SELECT 1 FROM dealer_levels WHERE id=$1 AND is_active=true',[levelId]); if(!level.rowCount) throw new NotFoundException('Aktif bayi seviyesi bulunamadı'); } const result=await this.db.query<{id:string}>('UPDATE dealers SET dealer_level_id=$1,price_group_id=NULL,updated_at=now() WHERE id=$2 RETURNING id',[levelId??null,dealerId]); if(!result.rowCount) throw new NotFoundException('Bayi bulunamadı'); await this.audit(actor,'dealer.level_changed',dealerId); return result.rows[0]; }
   async updateStatus(dealerId: string, status: DealerStatus, actor: RequestUser) {
     const changed = await this.db.transaction(async client => {
+      await lockNetwork(client);
       if (status === DealerStatus.ACTIVE) {
-        const { rows: [dealer] } = await client.query<{ status: DealerStatus; has_active_level: boolean }>(`
-          SELECT d.status, EXISTS (
+        const { rows: [dealer] } = await client.query<{ status: DealerStatus; parent_dealer_id:string|null; has_active_level: boolean; active_parent:boolean }>(`
+          SELECT d.status,d.parent_dealer_id, EXISTS (
+            SELECT 1 FROM dealers p WHERE p.id=d.parent_dealer_id AND p.status='ACTIVE' AND p.archived_at IS NULL
+          ) AS active_parent, EXISTS (
             SELECT 1 FROM dealer_levels l WHERE l.id=d.dealer_level_id AND l.is_active
           ) AS has_active_level
           FROM dealers d WHERE d.id=$1 AND d.archived_at IS NULL FOR UPDATE OF d`, [dealerId]);
         if (!dealer) throw new NotFoundException('Bayi bulunamadı');
+        if(dealer.parent_dealer_id) {
+          directorOnly(actor);
+          if(!dealer.active_parent) throw new ConflictException('Önce bağlı olduğu üst bayiyi kontrol edin.');
+        }
         if (dealer.status !== DealerStatus.ACTIVE && dealer.status !== DealerStatus.SUSPENDED && !dealer.has_active_level) {
           throw new ConflictException('Başvuruyu onaylamadan önce aktif bir bayi seviyesi seçip kaydedin.');
         }
@@ -146,6 +155,7 @@ export class DealersService {
       if (!updated.rowCount) throw new NotFoundException('Bayi bulunamadı');
       await client.query("UPDATE users SET is_active=$2,updated_at=now() WHERE role='DEALER' AND id IN (SELECT user_id FROM dealer_user_accounts WHERE dealer_id=$1)", [dealerId, status === 'ACTIVE']);
       if (status !== 'ACTIVE') {
+        await client.query("UPDATE dealer_team_invitations SET revoked_at=now() WHERE parent_id=$1 AND revoked_at IS NULL AND used_at IS NULL",[dealerId]);
         await client.query("UPDATE sessions SET revoked_at=now() WHERE revoked_at IS NULL AND user_id IN (SELECT u.id FROM users u JOIN dealer_user_accounts a ON a.user_id=u.id WHERE a.dealer_id=$1 AND u.role='DEALER')", [dealerId]);
       }
       await client.query('INSERT INTO audit_logs (actor_user_id,action,entity_type,entity_id) VALUES ($1,$2,$3,$4)', [actor.id, `dealer.status.${status.toLowerCase()}`, 'dealer', dealerId]);
@@ -157,14 +167,12 @@ export class DealersService {
     }
     return changed;
   }
-  private async assertActiveParent(id: string) { const parent = await this.db.query("SELECT 1 FROM dealers WHERE id=$1 AND status='ACTIVE'", [id]); if (!parent.rowCount) throw new NotFoundException('Active parent dealer not found'); }
-  async setParent(dealerId: string, parentDealerId: string, actor: RequestUser) {
-    if (dealerId === parentDealerId) throw new ConflictException('Dealer cannot be its own parent');
-    await this.assertActiveParent(parentDealerId);
-    const cycle = await this.db.query(`WITH RECURSIVE ancestors AS (SELECT id,parent_dealer_id FROM dealers WHERE id=$1 UNION ALL SELECT d.id,d.parent_dealer_id FROM dealers d JOIN ancestors a ON d.id=a.parent_dealer_id) SELECT 1 FROM ancestors WHERE id=$2`, [parentDealerId, dealerId]);
-    if (cycle.rowCount) throw new ConflictException('A descendant cannot become the parent');
-    const updated = await this.db.query('UPDATE dealers SET parent_dealer_id=$1,updated_at=now() WHERE id=$2 RETURNING id', [parentDealerId, dealerId]); if (!updated.rowCount) throw new NotFoundException('Dealer not found');
-    await this.db.query('INSERT INTO audit_logs (actor_user_id,action,entity_type,entity_id) VALUES ($1,$2,$3,$4)', [actor.id, 'dealer.parent_changed', 'dealer', dealerId]); return updated.rows[0];
+  private async assertActiveParent(id: string) { const parent = await this.db.query("SELECT 1 FROM dealers WHERE id=$1 AND status='ACTIVE' AND archived_at IS NULL", [id]); if (!parent.rowCount) throw new NotFoundException('Active parent dealer not found'); }
+  async setParent(dealerId: string, parentDealerId: string|null, actor: RequestUser) {
+    if (dealerId === parentDealerId) throw new ConflictException('Bir bayi kendisine bağlanamaz.');
+    if (parentDealerId===undefined) throw new BadRequestException('Yeni üst bayiyi seçin.');
+    directorOnly(actor);
+    return this.db.transaction(client=>changeParent(client,actor,dealerId,parentDealerId));
   }
   async listPriceGroups() { return (await this.db.query('SELECT id,code,name,description,is_active,created_at FROM dealer_price_groups ORDER BY name')).rows; }
   async createPriceGroup(dto: CreateDealerPriceGroupDto, actor: RequestUser) {
