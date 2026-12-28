@@ -23,6 +23,10 @@ class OffersDto {
 class DecisionDto {
   @IsIn(['ACCEPTED','DECLINED','WITHDRAWN']) decision!:'ACCEPTED'|'DECLINED'|'WITHDRAWN';
 }
+class OrderPreviewDto {
+  @IsString() @Matches(/^\S{1,80}$/) number!:string;
+  @IsIn(['CUSTOMER','OWN_STOCK']) purpose!:SaleUse;
+}
 class PreviewDto {
   @IsUUID() dealerId!:string;
   @IsUUID() productId!:string;
@@ -63,6 +67,9 @@ export class DirectorNetworkController {
   }
   @Patch('offers/:id/withdraw') withdraw(@Req() req:SignedRequest,@Param('id',ParseUUIDPipe) id:string){
     return this.network.decide(req.user,true,id,'WITHDRAWN');
+  }
+  @Post('order-preview') order(@Req() req:SignedRequest,@Body() body:OrderPreviewDto){
+    return this.network.orderPreview(req.user,body.number,body.purpose);
   }
   @Post('preview') simulate(@Req() req:SignedRequest,@Body() body:PreviewDto){
     return this.network.simulate(req.user,body);

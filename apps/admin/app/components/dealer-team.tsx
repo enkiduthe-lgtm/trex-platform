@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {apiInView} from '../lib/api';
 import {TeamInvitation} from './team-invitation';
 import {TeamOffers} from './team-offers';
+import {TeamOrderCheck} from './team-order-check';
 import {TeamPreview} from './team-preview';
 import {dateTime,stateLabel,type TeamData,type TeamRequest} from './team-model';
 import s from './dealer-team.module.css';
@@ -118,7 +119,7 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
         </div>)}
       </section>}
       {section==='shares'&&showShares&&<TeamOffers data={data} busy={busy} run={run}/>}
-      {section==='preview'&&director&&!manager&&<TeamPreview data={data}/>}
+      {section==='preview'&&director&&!manager&&<><TeamOrderCheck/><TeamPreview data={data}/></>}
     </>}
   </section>;
 }

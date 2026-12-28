@@ -1,0 +1,31 @@
+const assert=require('node:assert/strict');
+const {snapshotShares}=require('../../apps/api/src/dealers/order-shares.ts');
+module.exports=async ({db,network,director,manager,me,next,leaf,child,offer,productId,createOrder,row,query,propose,accept})=>{
+ const id=await createOrder('bank_transfer');
+ const {order_number:n}=await row("UPDATE orders SET status='DELIVERED' WHERE id=$1 RETURNING order_number",[id]);
+ const item=await row("INSERT INTO order_items(order_id,product_id,product_name,sku,quantity,unit_amount,currency) VALUES ($1,$2,'Test','Demo',5,400,'TRY') RETURNING id",[id,productId]);
+ const read=(user=director,purpose='CUSTOMER')=>network.orderPreview(user,n,purpose);
+ await assert.rejects(read(),/bulunmuyor/);
+ await db.transaction(client=>snapshotShares(client,id,leaf));
+ await assert.rejects(read(manager));
+ await assert.rejects(read(me));
+ assert.equal((await read()).items[0].total,150000);
+ await accept(next,await propose(me,child,'170',productId,offer));
+ await db.transaction(client=>snapshotShares(client,id,child));
+ assert.deepEqual((await read()).items[0].shares.map(x=>x.net),[50000,25000,25000,50000]);
+ const r=await row("INSERT INTO returns(order_id,reason) VALUES ($1,'Test') RETURNING id",[id]);
+ await query("INSERT INTO return_items(return_id,order_item_id,quantity) VALUES($1,$2,2)",[r.id,item.id]);
+ assert.equal((await read()).items[0].total,150000);
+ await query("UPDATE returns SET status='REFUNDED' WHERE id=$1",[r.id]);
+ const after=await read();
+ assert.deepEqual(after.items[0].shares.map(x=>x.net),[30000,15000,15000,30000]);
+ assert.equal(after.items[0].total,90000);
+ assert.deepEqual(await read(),after);
+ assert.equal((await read(director,'OWN_STOCK')).items[0].total,0);
+ await query("UPDATE orders SET status='CANCELLED' WHERE id=$1",[id]);
+ assert.equal((await read()).items[0].total,0);
+ await query("UPDATE order_items SET unit_amount=300 WHERE id=$1",[item.id]);
+ await assert.rejects(read(),/değişmiş/);
+ assert.equal((await row("SELECT count(*)::int AS cnt FROM commission_entries")).cnt,0);
+ console.log('Frozen order-time shares, refunds, replay, role isolation, stock use and cancellation OK');
+}

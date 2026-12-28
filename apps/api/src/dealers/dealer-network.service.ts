@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { orderShares } from './order-shares';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { RequestUser } from '../auth/auth.types';
@@ -178,6 +179,10 @@ export class DealerNetworkService {
       await audit(client,user,decision.toLowerCase(),term.dealer_id,{termId:id});
       return {id,state:decision};
     });
+  }
+
+  orderPreview(user:RequestUser,number:string,purpose:SaleUse) {
+    return orderShares(this.db,user,number,purpose);
   }
 
   async simulate(user:RequestUser,input:{dealerId:string;productId:string;purpose:SaleUse;units:number;returned:number;cancelled:boolean;available:string}) {
