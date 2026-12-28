@@ -57,9 +57,11 @@ export class CheckoutService {
       if(referral){
         if(dto.storeTotal!==formatCents(total)||dto.couponCode||dto.reservationMinutes!==20)
           throw new ConflictException('Sepet değişti. Güncel fiyatları kontrol edin.');
-        if((await client.query('SELECT id FROM checkout_sessions WHERE cart_id=$1',[dto.cartId])).rowCount)
-          throw new ConflictException('Bu sepet daha önce işleme alındı.');
       }
+      // A new request key or removal of the store token must not reassign a referral cart.
+      const priorCart=await client.query(`SELECT id FROM checkout_sessions WHERE cart_id=$1
+        AND ($2::boolean OR referral_dealer_id IS NOT NULL) LIMIT 1`,[dto.cartId,!!referral]);
+      if(priorCart.rows.length) throw new ConflictException('Bu sepet daha önce işleme alındı.');
       if (total > 999999999999n || discount > 999999999999n) throw new ConflictException('Sipariş tutarı kayıt sınırını aşıyor.');
       const minimumOrderAmount = Number(settings.minimumOrderAmount ?? 0);
       if (Number.isFinite(minimumOrderAmount) && minimumOrderAmount > 0 && Number(total) / 100 < minimumOrderAmount) throw new ConflictException(`Minimum sipariş tutarı ${minimumOrderAmount.toLocaleString('tr-TR')} TL olmalıdır.`);

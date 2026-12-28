@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const src=file=>require('../../apps/api/src/'+file+'.ts');
-module.exports=async({db,next,child,productId,query,row})=>{
+module.exports=async({db,me,next,child,productId,query,row})=>{
  const {ShopController,StorefrontController}=src('dealers/storefront.controller');
  const shop=new ShopController(db),store=new StorefrontController(db),req={user:next};
  await shop.toggle(req,{enabled:true});
@@ -17,12 +17,36 @@ module.exports=async({db,next,child,productId,query,row})=>{
  const check=new (src('checkout/checkout.service').CheckoutService)(db,pricing);
  const dto={cartId:id,guestKey,warehouseId:catalog.warehouse,storeToken:token,storeTotal:'900.00',reservationMinutes:20,recipientName:'Test Test',contactEmail:'test@example.org',city:'Bursa',district:'Test',addressLine:'Test adres satırı',phone:'05550000000',legalAcceptances:catalog.legal.map(({code,version})=>({code,version}))};
  await assert.rejects(check.create({...dto,storeTotal:'1.00'},randomUUID()),/Sepet değişti/);
+ const stock=async()=>Number((await row('SELECT reserved_quantity FROM inventory WHERE product_id=$1 AND warehouse_id=$2',[productId,catalog.warehouse])).reserved_quantity);
+ const before=await stock();
+ const second={user:me};
+ await shop.toggle(second,{enabled:true});
+ const other=(await shop.info(second)).token;
+ assert.ok(other&&other!==token);
  const key=randomUUID(),{checkoutId}=await check.create(dto,key);
  assert.equal((await check.create(dto,key)).checkoutId,checkoutId);
+ await assert.rejects(check.create({...dto,storeToken:other},key),/işlem anahtarı/);
+ await assert.rejects(check.create({...dto,storeToken:other},randomUUID()),/daha önce/);
+ await assert.rejects(check.create({...dto,storeToken:undefined,storeTotal:undefined},randomUUID()),/daha önce/);
+ assert.equal(await stock(),before+2);
  const pay=new (src('payments/payments.service').PaymentsService)(db,{});
  const result=await pay.initializeManual(checkoutId,guestKey,'TRANSFER');
  assert.equal((await pay.initializeManual(checkoutId,guestKey,'TRANSFER')).orderId,result.orderId);
  assert.equal((await row('SELECT seller_id FROM dealer_share_snapshots WHERE order_id=$1',[result.orderId])).seller_id,child);
+ assert.equal(await stock(),before+2);
+ assert.equal((await shop.info(second)).orders,0);
+ const secondCart=await cart.createGuest();
+ await cart.addItem(secondCart.id,secondCart.guestKey,{productId,quantity:1});
+ const cod=await check.create({...dto,cartId:secondCart.id,guestKey:secondCart.guestKey,storeToken:other,storeTotal:'450.00'},randomUUID());
+ const submit=()=>pay.initializeManual(cod.checkoutId,secondCart.guestKey,'COD');
+ const sent=await submit();
+ assert.equal((await submit()).orderId,sent.orderId);
+ await assert.rejects(pay.initializeManual(cod.checkoutId,secondCart.guestKey,'TRANSFER'));
+ const totals=await row('SELECT total_amount,cod_service_fee FROM orders WHERE id=$1',[sent.orderId]);
+ assert.equal(Number(totals.total_amount),450+Number(catalog.cod));
+ assert.equal(Number(totals.cod_service_fee),Number(catalog.cod));
+ assert.equal(await stock(),before+3);
+ assert.equal((await shop.info(second)).orders,1);
  const data=await shop.info(req);
  assert.equal(data.orders,1);
  assert.deepEqual(Object.keys(data.sales[0]).sort(),['created_at','order_number','status']);
