@@ -1,0 +1,10 @@
+.guide{grid-column:1/-1;width:100%;min-width:0;box-sizing:border-box;margin:12px 0;color:#173f32;background:white;border:1px solid #b6d8c8;border-radius:14px;overflow-wrap:anywhere;text-align:left}
+.guide summary{cursor:pointer;padding:14px 16px;font-weight:700;color:#165441;background:#ebf8f1;border-radius:14px}
+.guide section{padding:0 16px 14px;line-height:1.55}
+.guide section p{color:#345649;margin:6px 0;font-size:14px}
+.guide section h3{font-size:16px;color:#164735;margin:16px 0 4px}
+.guide ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:8px;margin:12px 0;padding:0}
+.guide li{display:grid;gap:4px;border:1px solid #d0e4da;border-top:4px solid #ad7145;border-radius:10px;padding:10px;font-size:14px}
+.guide li:nth-child(2){border-top-color:#8a9da4}
+.guide li:nth-child(3){border-top-color:#c3992d}
+.guide li[aria-current]{background:#ebf8f1;box-shadow:inset 0 0 0 1px #257453}

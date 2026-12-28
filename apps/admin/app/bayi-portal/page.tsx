@@ -11,6 +11,7 @@ import { api, apiInView, ApiError, getTokenSubject, logout } from '../lib/api';
 import { currencyTotals, multiplyMoney } from '../lib/report-totals';
 import { dealerPackSummary } from '../lib/dealer-pack-summary';
 import { downloadXlsx } from '../lib/xlsx';
+import {DealerGuide,badgeFor,targets} from '../components/dealer-guide';
 import styles from './portal.module.css';
 import { verifiedCommissionBalances } from '../lib/commission-balances';
 import { WalletPanel, createWalletView } from './wallet-panel';
@@ -71,8 +72,9 @@ export default function DealerPortal() {
   const [chartCurrency,setChartCurrency]=useState('TRY');
   const [email, setEmail] = useState('');
   const [summary, setSummary] = useState<Summary | null>(null);
-  const silver=summary&&Number(summary.delivered_count)>=10&&Number(summary.delivered_try)>=20000;
-  const goalOrders=silver?50:10,goalSales=silver?100000:20000;
+  const badge=summary?badgeFor(Number(summary.delivered_count),Number(summary.delivered_try)):undefined;
+  const silver=badge&&badge!==targets[0];
+  const {orders:goalOrders,sales:goalSales}=targets[silver?2:1];
   const remainingOrders=Math.max(0,goalOrders-Number(summary?.delivered_count));
   const remainingSales=Math.max(0,goalSales-Number(summary?.delivered_try));
   const [options, setOptions] = useState<Options>({ products: [], warehouses: [] });
@@ -612,7 +614,7 @@ export default function DealerPortal() {
       </div>
       <dl className={styles.profileFacts}>
         <div><dt>Bayilik seviyesi · alış fiyatı</dt><dd>{summary?.level_name ? <span className={styles.levelBadge}>{summary.level_name}</span> : '—'}</dd></div>
-        <div><dt>Satış rozeti · performans</dt><dd>{summary ? Number(summary.delivered_count)>=50&&Number(summary.delivered_try)>=100000 ? 'Altın' : Number(summary.delivered_count)>=10&&Number(summary.delivered_try)>=20000 ? 'Gümüş' : 'Bronz' : '—'}</dd></div>
+        <div><dt>Satış rozeti · performans</dt><dd>{badge?.name??'—'}</dd></div>
         <div><dt>Teslim edilen sipariş</dt><dd>{summary?.delivered_count ?? '—'}</dd></div>
         {summary&&Number.isFinite(remainingSales+remainingOrders)&&<div><dt>Rozet hedefi</dt><dd>{remainingOrders||remainingSales?<>{silver?'Altın':'Gümüş'} için kalan {remainingOrders} teslimat ve {money(remainingSales.toFixed(2))} net ciro
           <progress style={{display:'block',width:'100%',accentColor:'#247554'}} aria-label="Rozet ilerlemesi" value={Math.max(0,1-Math.max(remainingOrders/goalOrders,remainingSales/goalSales))} max={1}/></>:'En yüksek satış rozetine ulaştınız.'}</dd></div>}
@@ -622,6 +624,7 @@ export default function DealerPortal() {
       </dl>
       {ready&&<button type="button" className={styles.profilePrices} onClick={()=>{setTab('Ürünler');requestAnimationFrame(()=>document.getElementById('bayi-bolumleri')?.scrollIntoView({block:'start'}));}}>Alış fiyatlarım</button>}
     </header>
+    {summary&&<DealerGuide name={summary.level_name} current={badge?.name}/>}
     {message && <p role="status" className="notice">{message}</p>}
     {accountWarning && <p role="alert" className={styles.accountWarning}>{accountWarning}</p>}
     {expiredOrderRecovery&&<section className={styles.orderResult} role="alert" aria-label="Sipariş geçmişi kontrolü gerekiyor"><h2>Yeni siparişten önce geçmişi kontrol edin</h2><p>Önceki güvenli tekrar süresi dolmuş. Siparişlerim bölümünde aynı alıcı ve tutara ait bir kayıt oluşup oluşmadığını kontrol edin.</p><div className={styles.actions}><button type="button" className="secondary" disabled={!ready||busy} onClick={()=>setTab('Siparişlerim')}>Siparişlerimi Aç</button>{expiredOrderHistoryChecked?<strong>Geçmiş kontrolü onaylandı.</strong>:<button type="button" disabled={!ready||busy} onClick={acknowledgeExpiredOrderHistory}>Sipariş geçmişini kontrol ettim, devam et</button>}</div></section>}
