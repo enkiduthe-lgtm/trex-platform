@@ -49,7 +49,7 @@ export function TeamOffers({data,busy,run}:Props) {
         </div></article>;
       })}
     </section>}
-    <section className={s.card}>
+    {(data.ownerId||data.canAct)&&<section className={s.card}>
       <h3>{title}</h3>
       <p>Her ürün için tek adet üzerinden TL girin. Boş bıraktığınız satırlar korunur. Kabul edilene kadar önceki pay geçerlidir.</p>
       {!options.length?<p className={s.muted}>Teklif verebileceğiniz aktif bayi yok.</p>:
@@ -80,10 +80,10 @@ export function TeamOffers({data,busy,run}:Props) {
             </div>
           </>}
         </>}
-    </section>
+    </section>}
     {!!sent.length&&<section className={s.card}><h3>Gönderdiğiniz teklifler</h3>{sent.map(t=>
       <div key={t.id} className={s.row}><div><b>{t.partner} · {t.product_name}</b><small>{dateTime(t.created_at)} · {tl(t.unit_cents)} / adet</small></div>
-        <button type="button" className="secondary" disabled={busy} onClick={()=>void answer(t.id,'WITHDRAWN')}>Geri çek</button>
+        {data.canAct&&<button type="button" className="secondary" disabled={busy} onClick={()=>void answer(t.id,'WITHDRAWN')}>Geri çek</button>}
       </div>)}</section>}
     <section className={s.card}><h3>Geçerli deneme payları</h3>
       {!current.length&&<p>Henüz kabul edilmiş pay bulunmuyor.</p>}

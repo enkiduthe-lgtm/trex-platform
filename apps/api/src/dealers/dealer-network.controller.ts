@@ -56,7 +56,8 @@ export class DealerNetworkController {
 @RequireRoles(Roles.SUPER_ADMIN)
 export class DirectorNetworkController {
   constructor(private readonly network:DealerNetworkService) {}
-  @Get() overview(@Req() req:SignedRequest){ return this.network.overview(req.user,true); }
+  @Get() @RequireRoles(Roles.SUPER_ADMIN,Roles.ADMIN)
+  overview(@Req() req:SignedRequest){ return this.network.overview(req.user,true); }
   @Post('offers') propose(@Req() req:SignedRequest,@Body() body:OffersDto){
     return this.network.propose(req.user,true,body.entries);
   }

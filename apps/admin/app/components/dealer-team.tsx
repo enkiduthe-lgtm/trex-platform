@@ -12,7 +12,7 @@ import s from './dealer-team.module.css';
 const sections={members:'Bayi ağı',invite:'Davetler',shares:'Ürün payları',preview:'Prim denemesi'};
 type Section=keyof typeof sections;
 
-export function DealerTeam({director=false}:{director?:boolean}) {
+export function DealerTeam({director=false,manager=false,showShares=true}:{director?:boolean;manager?:boolean;showShares?:boolean}) {
   const base=director?'/admin/dealer-network':'/dealer-portal/network';
   const [data,setData]=useState<TeamData>();
   const [section,setSection]=useState<Section>('members');
@@ -80,7 +80,7 @@ export function DealerTeam({director=false}:{director?:boolean}) {
       </div>}
     </div>
     {data&&<div className={s.tabbar} role="group" aria-label="Ekip bölümleri">
-      {(Object.keys(sections) as Section[]).filter(k=>k!==(director?'invite':'preview')).map(k=>
+      {(Object.keys(sections) as Section[]).filter(k=>k!==(director?'invite':'preview')&&(!manager||k!=='preview')&&(showShares||k!=='shares')).map(k=>
         <button type="button" key={k} aria-pressed={section===k} disabled={busy} onClick={()=>{setSection(k);setMessage('');setError('');}}>
           {sections[k]}{k==='shares'&&pending>0?' ('+pending+')':''}
         </button>)}
@@ -91,7 +91,7 @@ export function DealerTeam({director=false}:{director?:boolean}) {
       {message&&<p role="status">{message}</p>}
     </div>
     {data&&<>
-      {!data.canAct&&<p className={s.warning}>Davet oluşturmak veya pay kabul etmek için Yeni Sipariş bölümünden güncel bayilik sözleşmesini onaylayın.</p>}
+      {!manager&&!data.canAct&&<p className={s.warning}>Davet oluşturmak veya pay kabul etmek için Yeni Sipariş bölümünden güncel bayilik sözleşmesini onaylayın.</p>}
       {section==='members'&&<section className={s.card}>
         <h3>{director?'Ekip yapısı':'Bana bağlı bayiler'}</h3>
         {people.length>0&&<input type="search" aria-label="Bayi ara" placeholder="Bayi adı veya kodu" value={search} onChange={event=>setSearch(event.target.value)}/>}
@@ -108,7 +108,7 @@ export function DealerTeam({director=false}:{director?:boolean}) {
       </section>}
       {section==='invite'&&!director&&<section className={s.card}>
         <h3>Alt bayi daveti</h3>
-        <p>Davet 7 gün boyunca tek başvuru için geçerlidir. Müdür başvuruyu inceler. Yeni üye kaydı prim oluşturmaz.</p>
+        <p>Davet 7 gün boyunca tek başvuru için geçerlidir. Müdür veya yetkili yönetici başvuruyu inceler. Yeni üye kaydı prim oluşturmaz.</p>
         <button type="button" disabled={!data.canAct||busy} onClick={()=>void invite()}>Yeni davet oluştur</button>
         {link&&data.invites.some(i=>i.id===link.id)&&<TeamInvitation key={link.id} url={link.url}/>}
         <h3>Açık davetler ({data.invites.length})</h3>
@@ -117,8 +117,8 @@ export function DealerTeam({director=false}:{director?:boolean}) {
           <button type="button" disabled={busy} className="secondary" onClick={()=>void run('/invitations/'+item.id+'/revoke','PATCH',{},'Davet iptal edildi.')}>İptal et</button>
         </div>)}
       </section>}
-      {section==='shares'&&<TeamOffers data={data} busy={busy} run={run}/>}
-      {section==='preview'&&director&&<TeamPreview data={data}/>}
+      {section==='shares'&&showShares&&<TeamOffers data={data} busy={busy} run={run}/>}
+      {section==='preview'&&director&&!manager&&<TeamPreview data={data}/>}
     </>}
   </section>;
 }

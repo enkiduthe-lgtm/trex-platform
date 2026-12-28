@@ -13,7 +13,8 @@ export default function DealerNetworkPage() {
       <Link href="/bayiler">← Bayiler ve başvurular</Link>
       {access.checking?<p role="status">Yetkiler kontrol ediliyor…</p>:
         access.role==='SUPER_ADMIN'?<DealerTeam director/>:
-          <p role="alert">{access.error||'Bu ekran yalnız müdür hesabına açıktır.'}</p>}
+        access.role==='ADMIN'&&access.permissions.viewDealer?<DealerTeam director manager showShares={access.permissions.viewCommissions}/>:
+          <p role="alert">{access.error||'Bayi ağına erişim yetkiniz yok.'}</p>}
     </section>
   </main>;
 }

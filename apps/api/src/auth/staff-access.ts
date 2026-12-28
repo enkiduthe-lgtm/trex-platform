@@ -8,6 +8,7 @@ export function normalizeAccessPath(path:string):string {
 }
 export function requestAccess(path:string,method:string):string|null {
  const p=normalizeAccessPath(path);method=method.toUpperCase();
+ if(p==='/admin/dealer-network'&&method==='GET')return 'DEALERS.VIEW';
  let resource:string|undefined;
  if(/^\/admin\/(staff|access|settings|audit-logs)(\/|$)/.test(p))return null;
  if(/^\/admin\/dealers\/[^/]+\/portal-account$/.test(p))return null;

@@ -34,7 +34,14 @@ export class DealerNetworkService {
   async overview(user:RequestUser,admin=false) {
     return this.db.transaction(async client=>{
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-      const owner=admin ? (directorOnly(user),null) : await ownDealer(client,user);
+      const manager=admin&&user.role==='ADMIN';
+      let viewShares=true;
+      if(manager){
+        const {rows:[profile]}=await client.query<{grants:string[]}>('SELECT grants FROM staff_access_profiles WHERE user_id=$1',[user.id]);
+        if(profile&&!profile.grants.includes('DEALERS.VIEW'))throw new ForbiddenException('Bayi görüntüleme yetkisi gerekli.');
+        viewShares=!profile||profile.grants.includes('COMMISSIONS.VIEW');
+      }else if(admin)directorOnly(user);
+      const owner=admin?null:await ownDealer(client,user);
       const scope=owner?.id??null;
       const members=await client.query(`WITH RECURSIVE network AS (
         SELECT d.id,d.parent_dealer_id,d.code,d.company_name,d.status,0 AS depth,ARRAY[d.id] AS path
@@ -71,7 +78,7 @@ export class DealerNetworkService {
         AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM dealer_share_terms t
           WHERE t.dealer_id=$1 AND t.product_id=p.id AND t.state='ACCEPTED'))
         ORDER BY p.name,p.sku`,[scope]);
-      return {pilot:true,ownerId:scope,canAct:owner?.accepted??true,members:members.rows,invites,terms:terms.rows,products:products.rows,history:history.rows};
+      return {pilot:true,ownerId:scope,canAct:!manager&&(owner?.accepted??true),members:members.rows,invites,terms:viewShares?terms.rows:[],products:manager?[]:products.rows,history:viewShares?history.rows:[]};
     });
   }
 

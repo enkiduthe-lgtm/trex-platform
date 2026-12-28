@@ -8,7 +8,7 @@ import { RequestUser } from '../auth/auth.types';
 import { CreateDealerDto } from './dto/create-dealer.dto';
 import { SetParentDto } from './dto/set-parent.dto';
 import { CreateDealerLevelDto } from './dto/create-dealer-level.dto';
-import { SetDealerLevelDto, UpdateDealerLevelDto } from './dto/update-dealer-level.dto';
+import { PromoteDealerDto, SetDealerLevelDto, UpdateDealerLevelDto } from './dto/update-dealer-level.dto';
 import { UpdateDealerStatusDto } from './dto/update-dealer-status.dto';
 import { DealersService } from './dealers.service';
 import { AdminOrderService } from '../orders/admin-order.service';
@@ -31,6 +31,10 @@ export class DealersController {
   @Patch(':id/status') status(@Param('id',new ParseUUIDPipe()) id: string, @Body() dto: UpdateDealerStatusDto, @Req() req: UserRequest) { return this.dealers.updateStatus(id, dto.status, req.user); }
   @Patch(':id/parent') parent(@Param('id',new ParseUUIDPipe()) id: string, @Body() dto: SetParentDto, @Req() req: UserRequest) { return this.dealers.setParent(id, dto.parentDealerId, req.user); }
   @Patch(':id/price-group') priceGroup(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:SetDealerPriceGroupDto,@Req() req:UserRequest) { return this.dealers.setPriceGroup(id,dto.priceGroupId,req.user); }
+  @Patch(':id/promote') @RequireRoles(Roles.SUPER_ADMIN)
+  promote(@Param('id',ParseUUIDPipe) id:string,@Body() dto:PromoteDealerDto,@Req() req:UserRequest) {
+    return this.dealers.promote(id,dto.currentId,dto.nextId,req.user);
+  }
   @Patch(':id/level') levelForDealer(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:SetDealerLevelDto,@Req() req:UserRequest) { return this.dealers.setLevel(id,dto.dealerLevelId,req.user); }
   @Get(':id/detail') detail(@Param('id',new ParseUUIDPipe()) id:string) { return this.dealers.detail(id); }
   @Get(':id/purchase-prices') purchasePrices(@Param('id',new ParseUUIDPipe()) id:string) { return this.orders.dealerPurchasePrices(id); }
