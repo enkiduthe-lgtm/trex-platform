@@ -86,6 +86,11 @@ describe('Exclusive notification delivery claims',()=>{
   });
   it('starts and stops pending recovery with the worker lifecycle',async()=>{
     jest.useFakeTimers();const pending={pumpPending:jest.fn().mockResolvedValue({checked:0})};const service=new NotificationOutboxService({} as never,{getOrThrow:()=> 'redis://localhost:6379'} as never,{} as never,pending as never);
-    service.onModuleInit();await Promise.resolve();expect(pending.pumpPending).toHaveBeenCalledTimes(1);jest.advanceTimersByTime(30_000);await Promise.resolve();expect(pending.pumpPending).toHaveBeenCalledTimes(2);await service.onModuleDestroy();jest.advanceTimersByTime(60_000);expect(pending.pumpPending).toHaveBeenCalledTimes(2);expect((Worker as unknown as jest.Mock).mock.results.at(-1)?.value.close).toHaveBeenCalledTimes(1);
+    service.onModuleInit();
+    const options=(Worker as unknown as jest.Mock).mock.calls.at(-1)?.[2];
+    expect(options).toMatchObject({drainDelay:60,stalledInterval:60_000});
+    expect(options.skipStalledCheck).not.toBe(true);
+    expect(options.skipLockRenewal).not.toBe(true);
+    await Promise.resolve();expect(pending.pumpPending).toHaveBeenCalledTimes(1);jest.advanceTimersByTime(30_000);await Promise.resolve();expect(pending.pumpPending).toHaveBeenCalledTimes(2);await service.onModuleDestroy();jest.advanceTimersByTime(60_000);expect(pending.pumpPending).toHaveBeenCalledTimes(2);expect((Worker as unknown as jest.Mock).mock.results.at(-1)?.value.close).toHaveBeenCalledTimes(1);
   });
 });

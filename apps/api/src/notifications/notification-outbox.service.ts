@@ -26,7 +26,13 @@ export class NotificationOutboxService implements OnModuleInit,OnModuleDestroy {
     this.worker=new Worker(DEFAULT_QUEUE,async(job:Job<{notificationId:string}>)=>{
       if(job.name!=='notification.dispatch')return;
       return this.dispatch(job.data.notificationId);
-    },{connection:{url:normalizeRedisUrl(this.config.getOrThrow<string>('REDIS_URL'))}});
+    },{
+      connection:{url:normalizeRedisUrl(this.config.getOrThrow<string>('REDIS_URL'))},
+      // Seconds: BZPOPMIN wakes as soon as a job marker arrives.
+      drainDelay:60,
+      // Milliseconds: keep stalled job recovery enabled, independent of lock renewal.
+      stalledInterval:60_000,
+    });
     this.worker.on('error',()=>this.logger.warn('Bildirim işleyicisi bağlantısı kullanılamıyor'));
     if(this.notifications){
       this.timer=setInterval(()=>{void this.pump();},30_000);this.timer.unref();void this.pump();
