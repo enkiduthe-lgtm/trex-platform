@@ -291,7 +291,7 @@ export default function Products() {
   const [price, setPrice] = useState({
     productId: "",
     scope: "GLOBAL",
-    packSize: "1",
+
     amount: "",
     dealerLevelId: "",
     dealerPriceGroupId: "",
@@ -391,7 +391,7 @@ export default function Products() {
           productId: price.productId,
           scope: price.scope,
           amount: Number(price.amount),
-          packSize:price.scope === "DEALER_LEVEL" ? Number(price.packSize) : 1,
+          packSize:1,
           currency: "TRY",
           dealerLevelId:
             price.scope === "DEALER_LEVEL" ? price.dealerLevelId : undefined,
@@ -810,9 +810,9 @@ export default function Products() {
                 </label>
               )}
 
-              {price.scope==='DEALER_LEVEL'&&<label>Alım Seçeneği<select value={price.packSize} onChange={e=>setPrice(current=>({...current,packSize:e.target.value,amount:''}))}><option value="1">Tekli</option><option value="2">2’li Alım</option><option value="3">3’lü Alım</option><option value="5">5’li Alım</option></select></label>}
+
               <label>
-                {price.scope === 'DEALER_LEVEL' && price.packSize !== '1' ? 'Paket Toplam Fiyatı (TL)' : 'Tekli Birim Fiyatı (TL)'}
+                Tekli Birim Fiyatı (TL)
                 <input
                   required
                   min="0"
@@ -1010,9 +1010,9 @@ export default function Products() {
                 <h3>Ürün Açıklaması</h3>
                 <p>{detailProduct.description?.trim() || "Bu ürün için kayıtlı açıklama bulunmuyor."}</p>
               </section>
-              <section className={styles.descriptionCard}><h3>Bayi Seviye Fiyatları</h3>{priceStatus==='ready'&&levelsReady?<table><thead><tr><th>Seviye Adı</th><th>Tekli Fiyat</th><th>2’li Toplam</th><th>3’lü Toplam</th><th>5’li Toplam</th></tr></thead><tbody>{levels.map(level => {
+              <section className={styles.descriptionCard}><h3>Bayi Seviye Fiyatları</h3>{priceStatus==='ready'&&levelsReady?<table><thead><tr><th>Seviye Adı</th><th>Tekli Fiyat</th></tr></thead><tbody>{levels.map(level => {
                 const currentPrice = effectiveDealerPrice(prices,detailProduct.id,level.id,1);
-                return <tr key={level.id}><td>{level.name}</td><td>{currentPrice ? money(currentPrice.amount,currentPrice.currency) : 'Tanımlanmamış'}</td>{[2,3,5].map(size=>{const pack=effectiveDealerPrice(prices,detailProduct.id,level.id,size);return <td key={size}>{pack?money(pack.amount,pack.currency):'Tanımlanmamış'}</td>;})}</tr>;
+                return <tr key={level.id}><td>{level.name}</td><td>{currentPrice ? money(currentPrice.amount,currentPrice.currency) : 'Tanımlanmamış'}</td></tr>;
               })}</tbody></table>:<div><p role="status">{priceStatus==='loading'?'Fiyat Bilgileri Yükleniyor…':'Fiyat Veya Seviye Bilgileri Alınamadı.'}</p><button type="button" disabled={priceStatus==='loading'} onClick={()=>void load()}>Bilgileri Yenile</button></div>}</section>
               <footer>
                 <button type="button" onClick={() => { setEditError(''); setEditing(detailProduct); setDetailProduct(null); }}>Ürünü Düzenle</button>

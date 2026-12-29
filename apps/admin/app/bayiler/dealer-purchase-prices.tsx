@@ -16,7 +16,7 @@ type PurchasePrices = {
   }[];
 };
 
-const sizes = [2, 3, 5];
+
 const currency = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' });
 
 function price(amount?: string | null) {
@@ -46,7 +46,7 @@ export function DealerPurchasePrices({ dealerId }: { dealerId: string }) {
     <header className={styles.purchaseHeader}>
       <div>
         <h2 id="alim-fiyatlari-basligi">Bayi Alış Fiyatları</h2>
-        <p>Bayinin güncel seviye fiyatları, paket toplamı olarak TL cinsinden gösterilir.</p>
+        <p>Bayinin güncel seviye fiyatları, adet başına TL cinsinden gösterilir.</p>
       </div>
       {data?.levelName && <DealerLevelBadge name={data.levelName} />}
     </header>
@@ -55,11 +55,11 @@ export function DealerPurchasePrices({ dealerId }: { dealerId: string }) {
       : !data.levelName ? <p>Bu bayiye henüz seviye atanmamış.</p>
       : !data.products.length ? <p>Satışa açık ürün bulunamadı.</p>
       : <div className="table-wrap"><table className={styles.priceTable}>
-        <thead><tr><th scope="col">Ürün</th><th scope="col">1 adet</th>{sizes.map(size => <th scope="col" key={size}>{size} adet</th>)}</tr></thead>
+        <thead><tr><th scope="col">Ürün</th><th scope="col">1 adet</th></tr></thead>
         <tbody>{data.products.map(product => <tr key={product.id}>
           <th scope="row">{product.name}<small>{product.sku}</small></th>
           <td>{price(product.amount)}</td>
-          {sizes.map(size => <td key={size}>{price(product.packs.find(pack => pack.size === size)?.amount)}</td>)}
+
         </tr>)}</tbody>
       </table></div>}
   </section>;

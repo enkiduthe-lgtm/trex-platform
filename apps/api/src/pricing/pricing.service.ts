@@ -16,7 +16,7 @@ export class PricingService {
       (dto.scope === PriceScope.DEALER_PRICE_GROUP && !dto.channel && !dto.dealerLevelId && !dto.dealerId && !!dto.dealerPriceGroupId);
   }
   async create(dto: CreatePriceDto, actor: RequestUser) {
-    if ((dto.packSize ?? 1) !== 1 && (dto.scope !== PriceScope.DEALER_LEVEL || (dto.currency ?? 'TRY') !== 'TRY')) throw new BadRequestException('Çoklu Alım Fiyatı Bayi Seviyesine TL Olarak Girilmeli');
+    if ((dto.packSize ?? 1) !== 1) throw new BadRequestException('İndirimli paket fiyatları kaldırıldı.');
     if (!this.targetIsValid(dto)) throw new BadRequestException('Price scope and target do not match');
     if (dto.endsAt && new Date(dto.endsAt) <= new Date(dto.startsAt ?? Date.now())) throw new BadRequestException('endsAt must be after startsAt');
     return this.db.transaction(async client => {
@@ -30,7 +30,7 @@ export class PricingService {
        FROM product_prices pp
        JOIN products p ON p.id=pp.product_id
        LEFT JOIN dealer_levels dl ON dl.id=pp.dealer_level_id
-       WHERE ($1::uuid IS NULL OR pp.product_id=$1)
+       WHERE pp.pack_size=1 AND ($1::uuid IS NULL OR pp.product_id=$1)
        ORDER BY p.name, pp.starts_at DESC, pp.created_at DESC, pp.id DESC`,
       [productId ?? null],
     );

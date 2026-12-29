@@ -9,7 +9,7 @@ import { UpdateAdminOrderPricesDto } from './dto/update-admin-order-prices.dto';
 import { UpdateAdminOrderDto } from './dto/update-admin-order.dto';
 import { editVersion } from './edit-version';
 import { nextOrderNumber } from './order-number';
-import { allocatePack, cents, codFee, formatCents } from './order-pricing';
+import { cents, codFee, formatCents } from './order-pricing';
 import { dealerWallet,moneyCents } from '../commissions/dealer-wallet';
 import { deliveryEditChannels, editableAdminChannels, financialEditStatuses, hasCommittedInvoice, hasOpenFulfillmentReturn, hasShipmentRecord, hasShipmentWithFixedDelivery, manualCancellationStatuses, manualPaymentProviders, reportOrderStatus } from './report-order-status';
 
@@ -83,7 +83,7 @@ export class AdminOrderService {
           COALESCE((SELECT jsonb_agg(c.name ORDER BY c.name,c.id) FROM campaign_dealer_products cp
             JOIN campaigns c ON c.id=cp.campaign_id WHERE cp.product_id=p.id AND c.status='ACTIVE'
               AND (c.starts_at IS NULL OR c.starts_at<=now()) AND (c.ends_at IS NULL OR c.ends_at>now())),'[]'::jsonb) AS campaigns,
-          COALESCE((SELECT jsonb_agg(jsonb_build_object('size',q.pack_size,'amount',q.amount) ORDER BY q.pack_size) FROM (SELECT DISTINCT ON (pack_size) pack_size,amount FROM product_prices WHERE product_id=p.id AND pack_size>1 AND ${activeDealerPrice('$1')} ORDER BY pack_size,starts_at DESC,id DESC) q),'[]'::jsonb) AS packs FROM products p
+          '[]'::jsonb AS packs FROM products p
           LEFT JOIN LATERAL (SELECT amount,currency FROM product_prices pp WHERE pp.product_id=p.id AND pack_size=1 AND ${activeDealerPrice('$1')}
             ORDER BY starts_at DESC,id DESC LIMIT 1) price ON true
           LEFT JOIN inventory stock ON stock.product_id=p.id AND stock.warehouse_id=(SELECT id FROM dispatch_warehouse)
@@ -207,14 +207,9 @@ export class AdminOrderService {
           if(special.kind==='QUOTE')quotes.push(special.id);
         }
         let allocations: {quantity:number;amount:string;originalAmount:string}[];
-        if (item.packSize) {
-          if(item.quantity % item.packSize !== 0 || item.unitAmount !== undefined) throw new BadRequestException('Paket İçin Toplam Paket Fiyatı Ve Paket Katı Adet Girin');
-          const pack=(await client.query<{amount:string}>(`SELECT amount FROM product_prices WHERE product_id=$1 AND pack_size=$3 AND ${activeDealerPrice('$2')} ORDER BY starts_at DESC,id DESC LIMIT 1`,[item.productId,dealer!.rows[0].dealer_level_id,item.packSize])).rows[0];
-          if(!pack)throw new BadRequestException('Bu Bayi Seviyesinde Paket Fiyatı Tanımlı Değil');
-          pack.amount=this.convertFloor(pack.amount,exchangeRate);
-          allocations=allocatePack(cents(pack.amount),cents(item.packAmount??pack.amount),item.packSize,item.quantity/item.packSize);
-        } else {
-          if(item.packAmount!==undefined)throw new BadRequestException('Önce Paket Seçin');
+        if(item.packSize!==undefined || item.packAmount!==undefined)
+          throw new BadRequestException('İndirimli paketler kaldırıldı. Ürünü sepetten çıkarıp adet olarak yeniden ekleyin.');
+        {
           if (dealerId && item.unitAmount !== undefined && item.unitAmount < Number(price.amount)) throw new ForbiddenException(`${product.rows[0].name} bayi fiyatının altında siparişe eklenemez`);
           allocations=[{quantity:item.quantity,amount:item.unitAmount===undefined?price.amount:item.unitAmount.toFixed(2),originalAmount:price.amount}];
         }

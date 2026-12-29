@@ -85,7 +85,7 @@ describe('Administrator order input and access', () => {
   it.each([
     [2,'DEALER'],[3,'DEALER'],[5,'DEALER'],
     [2,'ADMIN'],[3,'SUPER_ADMIN'],[5,'SUPER_ADMIN'],
-  ])('reserves main-product units for two %i-unit packs ordered by %s', async (size,role) => {
+  ])('rejects old %i-unit pack requests but reserves regular quantities for %s', async (size,role) => {
     const productId = dto.items[0].productId;
     const quantity = size * 2;
     const query = jest.fn(async (sql:string, _params?:unknown[]) => {
@@ -100,7 +100,9 @@ describe('Administrator order input and access', () => {
     });
     const service = new AdminOrderService({transaction:(work:Function)=>work({query})} as never);
     const request = {...dto,salesChannel:'DEALER_PORTAL',items:[{productId,quantity,packSize:size,packAmount:100.03}]} as CreateAdminOrderDto;
-    await service.create(request,dto.warehouseId,{id:'operator',role} as never,'dealer');
+    await expect(service.create(request,dto.warehouseId,{id:'operator',role} as never,'dealer')).rejects.toThrow('İndirimli paketler kaldırıldı');
+    expect(query.mock.calls.some(([sql])=>sql.includes('reserved_quantity=reserved_quantity+$1'))).toBe(false);
+    await service.create({...request,items:[{productId,quantity}]},dto.warehouseId,{id:'operator',role} as never,'dealer');
     expect(query).toHaveBeenCalledWith(expect.stringContaining('reserved_quantity=reserved_quantity+$1'),[quantity,productId,dto.warehouseId]);
     const reservations = query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO stock_reservations'));
     expect(reservations.length).toBeGreaterThan(1);
