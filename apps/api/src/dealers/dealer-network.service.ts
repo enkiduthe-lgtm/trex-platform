@@ -85,7 +85,9 @@ export class DealerNetworkService {
         WHERE ($1::uuid IS NULL OR t.dealer_id=$1 OR t.parent_id=$1)
         AND t.state IN ('ACCEPTED','OFFERED') ORDER BY t.created_at DESC,t.id`,[scope]);
       const history=await client.query(`SELECT p.name AS product_name,t.unit_cents::text,t.state,t.created_at,t.decided_at,t.ended_at,
-        CASE WHEN t.dealer_id=$1 THEN COALESCE(parent.company_name,'TREX Tea') ELSE child.company_name END AS partner,
+        CASE WHEN $1::uuid IS NOT NULL AND t.parent_id IS NOT NULL AND child.parent_dealer_id IS DISTINCT FROM t.parent_id
+               THEN CASE WHEN t.dealer_id=$1 THEN 'Önceki üst bayi' ELSE 'Önceki alt bayi' END
+             WHEN t.dealer_id=$1 THEN COALESCE(parent.company_name,'TREX Tea') ELSE child.company_name END AS partner,
         t.dealer_id=$1 AS incoming FROM dealer_share_terms t JOIN products p ON p.id=t.product_id
         JOIN dealers child ON child.id=t.dealer_id LEFT JOIN dealers parent ON parent.id=t.parent_id
         WHERE ($1::uuid IS NULL OR t.dealer_id=$1 OR t.parent_id=$1)

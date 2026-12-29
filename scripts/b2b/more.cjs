@@ -142,7 +142,18 @@ module.exports=async function networkTest({db,me,another,manager,director,user,d
  const before=await frozen();
  assert.ok(JSON.parse(before).length>0);
  const prior=await network.simulate(director,preview);
+ const pendingBeforeMove=await propose(me,child,'190',productId,(await network.overview(next)).terms.find(t=>t.incoming&&t.product_id===productId&&t.state==='ACCEPTED').id);
  await move(director);
+ await assert.rejects(accept(next,pendingBeforeMove));
+ await query("UPDATE dealers SET company_name='NEW-PRIVATE-SHOP' WHERE id=$1",[shop]);
+ await query("UPDATE dealers SET company_name='NEW-PRIVATE-CHILD' WHERE id=$1",[child]);
+ const oldOwner=await network.overview(me);
+ const newOwner=await network.overview(next);
+ assert.ok(!JSON.stringify(oldOwner).includes('NEW-PRIVATE-CHILD'));
+ assert.ok(!JSON.stringify(newOwner).includes('NEW-PRIVATE-SHOP'));
+ assert.ok(oldOwner.history.some(t=>t.partner==='Önceki alt bayi'&&t.state==='WITHDRAWN'));
+ assert.ok(newOwner.history.some(t=>t.partner==='Önceki üst bayi'&&t.state==='ENDED'));
+ assert.ok((await network.overview(director,true)).history.some(t=>t.partner==='NEW-PRIVATE-CHILD'));
  assert.deepEqual((await team(me)).map(m=>m.id),[shop]);
  assert.deepEqual((await team(next)).map(m=>m.id),[child,shop2,leaf]);
  await assert.rejects(propose(me,child,'100'));
@@ -153,7 +164,27 @@ module.exports=async function networkTest({db,me,another,manager,director,user,d
  assert.equal(await frozen(),before);
  const after=await network.simulate(director,preview);
  assert.equal(after.rows.length,3);
- assert.deepEqual(after.rows,prior.rows.slice(1));
+ assert.deepEqual(after.rows,prior.rows.slice(1).map((r,i)=>i?r:{...r,name:'NEW-PRIVATE-CHILD'}));
+ const incoming=newOwner.terms.find(t=>t.incoming&&t.product_id===other&&t.state==='ACCEPTED');
+ await accept(next,await propose(director,child,'50',other,incoming.id));
+ await accept(another,await propose(next,shop2,'20',other));
+ const prevFlag=process.env.TREX_NETWORK_AWARDS;
+ try{
+   process.env.TREX_NETWORK_AWARDS='enabled';
+   const sale=await createOrder('bank_transfer');
+   const {order_number:number}=await row("UPDATE orders SET status='DELIVERED',total_amount=400 WHERE id=$1 RETURNING order_number",[sale]);
+   await query("UPDATE audit_logs SET metadata=$2 WHERE entity_id=$1 AND action='order.dealer.created'",[sale,{dealerId:shop2}]);
+   await query("UPDATE payments SET status='SUCCEEDED',amount=400 WHERE checkout_id=(SELECT checkout_id FROM orders WHERE id=$1)",[sale]);
+   await query("INSERT INTO order_items(order_id,product_id,product_name,sku,quantity,unit_amount,currency) VALUES ($1,$2,'Test','Demo',1,400,'TRY')",[sale,other]);
+   const {snapshotShares}=require('../../apps/api/src/dealers/order-shares.ts');
+   await db.transaction(c=>snapshotShares(c,sale,shop2));
+   const award=()=>network.award(director,{number,required:5000,available:'50',company:'0'});
+   assert.equal((await award()).replayed,false);
+   assert.equal((await award()).replayed,true);
+   const entries=(await db.query('SELECT dealer_id,amount FROM commission_entries WHERE order_id=$1 ORDER BY amount DESC',[sale])).rows;
+   assert.deepEqual(entries.map(r=>[r.dealer_id,Number(r.amount)]),[[child,30],[shop2,20]]);
+   console.log('After promotion, 50 TRY posted only once as 30+20 with no former parent share OK');
+ }finally{if(prevFlag===undefined)delete process.env.TREX_NETWORK_AWARDS;else process.env.TREX_NETWORK_AWARDS=prevFlag}
  await assert.rejects(move(director));
  console.log('Director-only independent branch promotion, frozen history and three-tier shares OK');
 };
