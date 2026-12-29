@@ -6,7 +6,7 @@ export function cashRequestLimit(balance:{available:string;eligible:string}) {
   const limit=Math.min(Number(balance.available),Number(balance.eligible));
   return Number.isFinite(limit)?Math.max(0,limit):0;
 }
-export type DealerWalletData={balance:{available:string;eligible:string};requests:Payout[];deductions:Fee[];earnings:Earning[];sales:{month:string;currency:string;order_count:number;amount:string}[];spends:Spend[]};
+export type DealerWalletData={balance:{available:string;eligible:string;held?:string};requests:Payout[];deductions:Fee[];earnings:Earning[];sales:{month:string;currency:string;order_count:number;amount:string}[];spends:Spend[]};
 
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const money=(value:unknown)=>typeof value==='string'&&/^-?\d+(?:\.\d{1,2})?$/.test(value)&&Number.isFinite(Number(value));

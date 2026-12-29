@@ -105,12 +105,19 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,shop,offer
   await query(`INSERT INTO dealer_prim_requests(request_key,dealer_id,amount,status,due_date,account_holder,iban,requested_by,paid_at)
     VALUES(gen_random_uuid(),$1,390,'PAID',current_date,'TEST','TEST',$2,now())`,[shop,me.id]);
   assert.deepEqual(await budgets(),[0,60,150,300]);
-  const refund2=await row("INSERT INTO returns(order_id,reason,status) VALUES ($1,'after','REFUNDED') RETURNING id",[sale]);
+  const refund2=await row("INSERT INTO returns(order_id,reason,status) VALUES ($1,'after','REQUESTED') RETURNING id",[sale]);
   await query("INSERT INTO return_items(return_id,order_item_id,quantity) VALUES($1,$2,1)",[refund2.id,line.id]);
+  assert.deepEqual(await budgets(),[-130,40,100,200]);
+  assert.equal(Number((await dealerWallet(db,shop)).held),130);
+  await query("UPDATE returns SET status='REJECTED' WHERE id=$1",[refund2.id]);
+  assert.deepEqual(await budgets(),[0,60,150,300]);
+  await query("UPDATE returns SET status='REFUNDED' WHERE id=$1",[refund2.id]);
+  assert.deepEqual(await budgets(),[-130,40,100,200]);
   const {CommissionsService}=require('../../apps/api/src/commissions/commissions.service.ts');
   const svc=new CommissionsService(db);
   for(let i=0;i<2;i++)await svc.reverseForOrder(sale,director.id,'test',undefined,refund2.id);
   assert.equal(await total(),600);
+  assert.equal(Number((await dealerWallet(db,shop)).held),0);
   assert.deepEqual(await budgets(),[-130,40,100,200]);
   const {refundAuditReportSql,staffPaymentAuditSql}=require('../../apps/api/src/commissions/refund-audit.ts');
   const audit=async()=> (await db.query(refundAuditReportSql)).rows.filter(r=>r.order_number===number);
@@ -119,6 +126,7 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,shop,offer
   await db.query(staffPaymentAuditSql,[sale]);
   await query("UPDATE orders SET status='CANCELLED' WHERE id=$1",[sale]);
   const flagged=await audit();
+  assert.deepEqual(await budgets(),[-390,0,0,0]);
   assert.equal(flagged.length,4);
   assert.ok(flagged.every(r=>r.cancelled&&r.settled===5&&!r.invalid_quantity));
   assert.equal(flagged.reduce((sum,r)=>sum+Number(r.excess),0),600);
@@ -155,6 +163,8 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,shop,offer
   assert.deepEqual(await budgets(),[130,60,150,300]);
   assert.equal(Number((await dealerWallet(db,shop)).eligible),-390);
   await query("UPDATE orders SET status='CANCELLED' WHERE id=$1",[later]);
+  assert.deepEqual(await budgets(),[-260,0,0,0]);
+  await payouts.list();
   const noReturn=(await db.query(refundAuditReportSql)).rows.filter(r=>r.order_number===laterNumber);
   assert.equal(noReturn.length,4);
   assert.equal(noReturn.reduce((n,r)=>n+Number(r.excess),0),900);
