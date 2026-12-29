@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {BulkPriceController}=require('../../apps/api/src/dealers/bulk-price.controller.ts');
 const {AdminOrderService}=require('../../apps/api/src/orders/admin-order.service.ts');
-module.exports=async({db,child,next,shop,manager,director,productId,query,row,network})=>{
+module.exports=async({db,me,child,next,shop,manager,director,productId,query,row,network})=>{
  const prices=new BulkPriceController(db), orders=new AdminOrderService(db);
  const create=(kind,quantity,amount,user=director)=>prices.create({user},child,{kind,quantity,amount,productId,days:7});
  await query("INSERT INTO product_prices(product_id,scope,dealer_level_id,amount) SELECT $1,'DEALER_LEVEL',dealer_level_id,100 FROM dealers WHERE id=$2",[productId,child]);
@@ -22,6 +22,11 @@ module.exports=async({db,child,next,shop,manager,director,productId,query,row,ne
  await assert.rejects(submit(tier.id,9,85),/Toplu fiyat/);
  await assert.rejects(submit(quote.id,12,1),/Toplu fiyat/);
  await assert.rejects(submit(quote.id,13,80),/Toplu fiyat/);
+ const reply=(who,id,decision)=>db.transaction(client=>require('../../apps/api/src/dealers/bulk-price.ts').decideQuote(client,who,id,decision));
+ await assert.rejects(submit(quote.id,12,80),/Toplu fiyat/);
+ await assert.rejects(reply(me,quote.id,'ACCEPTED'));
+ await reply(next,quote.id,'ACCEPTED');
+ await assert.rejects(reply(next,quote.id,'DECLINED'));
  const key=randomUUID();
  const saved=await submit(quote.id,12,80,key);
  assert.equal((await submit(quote.id,12,80,key)).id,saved.id);
@@ -34,5 +39,18 @@ module.exports=async({db,child,next,shop,manager,director,productId,query,row,ne
  await prices.withdraw({user:director},child,tier.id);
  await assert.rejects(submit(tier.id,11,85),/Toplu fiyat/);
  assert.equal((await row('SELECT reserved_quantity FROM inventory WHERE product_id=$1',[productId])).reserved_quantity,33);
+ await query("UPDATE inventory SET physical_quantity=200 WHERE product_id=$1",[productId]);
+ await query("UPDATE product_prices SET amount=440 WHERE product_id=$1 AND scope='DEALER_LEVEL'",[productId]);
+ await query("UPDATE staff_access_profiles SET grants='{DEALERS.VIEW,PRICES.VIEW,PRICES.CREATE}' WHERE user_id=$1",[manager.id]);
+ const refused=await create('QUOTE',100,'400',manager);
+ await reply(next,refused.id,'DECLINED');
+ await assert.rejects(submit(refused.id,100,400));
+ const campaign=await create('QUOTE',100,'400',manager);
+ await reply(next,campaign.id,'ACCEPTED');
+ const sale=await submit(campaign.id,100,400);
+ assert.equal(Number((await row('SELECT total_amount FROM orders WHERE id=$1',[sale.id])).total_amount),40000);
+ assert.equal(Number((await row("SELECT metadata->'prices'->0->>'originalAmount' AS base FROM audit_logs WHERE entity_id=$1 AND action='order.dealer.created'",[sale.id])).base),400);
+ await assert.rejects(submit(campaign.id,100,400));
+ console.log('100 x 400 campaign, price basis, dealer isolation and decisions OK');
  console.log('bulk prices, stock, single-use quotes, idempotency, access and withdrawal OK');
 };

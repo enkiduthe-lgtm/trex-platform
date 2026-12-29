@@ -130,7 +130,7 @@ module.exports=async function networkTest({db,me,another,manager,director,user,d
  assert.equal((await network.simulate(director,{...preview,returned:0,cancelled:true})).budget,0);
  assert.equal((await row("SELECT count(*)::int AS cnt FROM commission_entries")).cnt,0);
  console.log('direct-only TL terms, budget, pilot distribution and no payout OK');
- await require('./bulk.cjs')({db,child,next,shop,manager,director,productId,query,row,network});
+ await require('./bulk.cjs')({db,me,child,next,shop,manager,director,productId,query,row,network});
  await require('./pilot.cjs')({db,me,next,another,last,manager,director,network,accounts,query,row,createOrder,productId,shop,shop2,leaf,child,propose,offer,root,accept});
  await require('./store.cjs')({db,me,next,child,productId,query,row});
 };

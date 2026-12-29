@@ -25,7 +25,7 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,shop,offer
  assert.equal((await statement()).team.delivered,50000);
  assert.equal((await statement()).own.delivered,0);
  assert.equal((await network.statement(next,month)).team.delivered,25000);
- assert.equal((await network.statement(next,month)).own.stock,3);
+ assert.equal((await network.statement(next,month)).own.stock,4);
  const r=await row("INSERT INTO returns(order_id,reason) VALUES ($1,'Test') RETURNING id",[id]);
  await query("INSERT INTO return_items(return_id,order_item_id,quantity) VALUES($1,$2,2)",[r.id,item.id]);
  assert.equal((await read()).items[0].total,150000);

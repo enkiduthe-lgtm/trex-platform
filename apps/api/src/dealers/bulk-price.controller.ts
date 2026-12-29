@@ -27,7 +27,7 @@ export class BulkPriceController{
   list(@Req() req:Signed,@Param('dealer',ParseUUIDPipe) dealer:string){
     return this.db.transaction(async client=>{
       await checkPriceAccess(client,req.user,'VIEW');
-      return (await client.query(`SELECT b.id,p.name,b.kind,b.quantity,b.amount,b.expires_at
+      return (await client.query(`SELECT b.id,b.decision,p.name,b.kind,b.quantity,b.amount,b.expires_at
         FROM dealer_bulk_prices b JOIN products p ON p.id=b.product_id
         WHERE b.dealer_id=$1 AND b.withdrawn_at IS NULL AND b.used_order_id IS NULL
         AND b.expires_at>now() ORDER BY p.name,b.quantity`,[dealer])).rows;
@@ -50,7 +50,7 @@ export class BulkPriceController{
       const {rows:[saved]}=await client.query(`INSERT INTO dealer_bulk_prices(dealer_id,product_id,kind,quantity,amount,expires_at,created_by)
         SELECT $1,$2,$3,$4,$5,now()+make_interval(days=>$6),$7 WHERE NOT EXISTS (
           SELECT 1 FROM dealer_bulk_prices WHERE dealer_id=$1 AND product_id=$2 AND kind=$3 AND quantity=$4
-          AND used_order_id IS NULL AND withdrawn_at IS NULL AND expires_at>now()) RETURNING id`,
+          AND used_order_id IS NULL AND withdrawn_at IS NULL AND decision IS DISTINCT FROM 'DECLINED' AND expires_at>now()) RETURNING id`,
         [dealer,dto.productId,dto.kind,dto.quantity,dto.amount.replace(',','.'),dto.days,req.user.id]);
       if(!saved)throw new ConflictException('Aynı adette açık fiyat var. Önce mevcut kaydı geri çekin.');
       return saved;
@@ -61,7 +61,7 @@ export class BulkPriceController{
     return this.db.transaction(async client=>{
       await checkPriceAccess(client,req.user,'EDIT');
       const {rows:[saved]}=await client.query(`UPDATE dealer_bulk_prices SET withdrawn_at=now(),withdrawn_by=$3
-        WHERE dealer_id=$1 AND id=$2 AND withdrawn_at IS NULL AND used_order_id IS NULL RETURNING id`,[dealer,id,req.user.id]);
+        WHERE dealer_id=$1 AND id=$2 AND decision IS DISTINCT FROM 'DECLINED' AND withdrawn_at IS NULL AND used_order_id IS NULL RETURNING id`,[dealer,id,req.user.id]);
       if(!saved)throw new ConflictException('Teklif kullanılmış veya geri çekilmiş.');
       return saved;
     });

@@ -4,7 +4,7 @@ import {api} from '../lib/api';
 import {dateTime,tl} from '../components/team-model';
 import s from '../components/dealer-team.module.css';
 type Product={id:string;name:string;amount:string|null};
-type Entry={id:string;name:string;quantity:number;amount:string;expires_at:string;kind:string};
+type Entry={decision?:string|null;id:string;name:string;quantity:number;amount:string;expires_at:string;kind:string};
 export function BulkEditor({dealers}:{dealers:{id:string;company_name:string;code:string;status:string}[]}){
  const [dealer,setDealer]=useState('');
  return <details className={s.team}><summary>Toplu alım fiyatları ve özel teklif</summary>
@@ -65,12 +65,12 @@ function Prices({dealer}:{dealer:string}){
         <button disabled={!product||!(/^(0|[1-9]\d{0,7})([.,]\d{1,2})?$/.test(amount))||!(cents>0&&cents<Number(product.amount)*100)}>{kind==='QUOTE'?'Teklif ver':'Toplu fiyatı kaydet'}</button>
       </fieldset>
     </form>
-    <small>Tekli bayi fiyatından düşük bir tutar girin. {product&&cents>0&&Number(quantity)>=2&&`${quantity} adet toplamı ${tl(cents*Number(quantity))}.`} Teklif sipariş oluşturulduğunda kullanılır. İptalde yeni teklif gerekir.</small>
+    <small>Tekli bayi fiyatından düşük bir tutar girin. {product&&cents>0&&Number(quantity)>=2&&`${quantity} adet toplamı ${tl(cents*Number(quantity))}.`} İndirim farkı bayi priminden düşülmez. Teklif bayi kabulünden sonra tek siparişte kullanılır. İptalde yeni teklif gerekir.</small>
     <h3>Açık fiyatlar ({data.entries.length})</h3>
     {data.entries.map(e=><div className={s.row} key={e.id}>
       <div><b>{e.name} · {e.quantity} adet{e.kind==='QUOTE'?' · Tek sefer':' ve üzeri'}</b>
-        <small>{e.amount} TL / adet · Son kullanım {dateTime(e.expires_at)}</small></div>
-      <button type="button" className="secondary" disabled={busy} onClick={()=>void save(e)}>Geri çek</button>
+        <small>{e.kind==='QUOTE'&&(e.decision==='DECLINED'?'Reddedildi · ':e.decision==='ACCEPTED'?'Kabul edildi · ':'Yanıt bekliyor · ')}{e.amount} TL / adet · Son kullanım {dateTime(e.expires_at)}</small></div>
+      {e.decision!=='DECLINED'&&<button type="button" className="secondary" disabled={busy} onClick={()=>void save(e)}>Geri çek</button>}
     </div>)}
   </>}
  </>;

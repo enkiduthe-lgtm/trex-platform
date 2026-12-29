@@ -1,3 +1,4 @@
+import {decideQuote} from './bulk-price';
 import { DealerStatus } from './dto/update-dealer-status.dto';
 import { refundExcessSql } from '../commissions/refund-audit';
 import { Body, ConflictException, Controller, Get, Headers, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
@@ -36,6 +37,12 @@ export class DealerPortalController {
   decideChild(@Req() req:UserRequest,@Param('id',ParseUUIDPipe) id:string,@Param('decision') decision:string){
     if(!this.dealers || (decision!=='approve' && decision!=='reject'))throw new NotFoundException();
     return this.dealers.updateStatus(id,decision==='approve'?DealerStatus.ACTIVE:DealerStatus.REJECTED,req.user);
+  }
+
+  @Post('bulk-quotes/:id/:decision')
+  replyQuote(@Req() req:UserRequest,@Param('id',ParseUUIDPipe) id:string,@Param('decision') decision:string){
+    if(decision!=='ACCEPTED' && decision!=='DECLINED')throw new NotFoundException();
+    return this.db.transaction(client=>decideQuote(client,req.user,id,decision));
   }
 
   @Post('bank-account')

@@ -75,9 +75,9 @@ export class AdminOrderService {
     return this.db.query(`WITH dispatch_warehouse AS (
           SELECT id FROM warehouses ${activeWarehouseOrder} LIMIT 1
         ) SELECT p.id,p.name,p.sku,p.description,
-          COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.id,'quantity',b.quantity,'amount',b.amount::text,'kind',b.kind,'expires',b.expires_at)
+          COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.id,'quantity',b.quantity,'amount',b.amount::text,'decision',b.decision,'kind',b.kind,'expires',b.expires_at)
             ORDER BY b.amount,b.kind DESC,b.id) FROM dealer_bulk_prices b WHERE b.product_id=p.id AND b.dealer_id=$3
-            AND b.amount<price.amount AND b.used_order_id IS NULL AND b.withdrawn_at IS NULL AND b.expires_at>now()),'[]'::jsonb) AS bulk,
+            AND b.decision IS DISTINCT FROM 'DECLINED' AND b.amount<price.amount AND b.used_order_id IS NULL AND b.withdrawn_at IS NULL AND b.expires_at>now()),'[]'::jsonb) AS bulk,
           COALESCE((SELECT $2::text || '/' || asset.storage_key FROM asset_usages usage JOIN assets asset ON asset.id=usage.asset_id WHERE usage.placement='PRODUCT_MAIN:' || p.id::text AND asset.status='READY' ORDER BY usage.created_at DESC LIMIT 1),p.image_url) AS image_url,price.amount,price.currency,
           COALESCE(stock.physical_quantity-stock.reserved_quantity,0)::int AS available_quantity,
           COALESCE((SELECT jsonb_agg(c.name ORDER BY c.name,c.id) FROM campaign_dealer_products cp

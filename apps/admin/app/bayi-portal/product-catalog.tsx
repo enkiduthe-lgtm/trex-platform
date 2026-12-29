@@ -6,7 +6,7 @@ import { dealerPackSummary } from '../lib/dealer-pack-summary';
 import styles from './portal.module.css';
 
 export type PortalProduct = {
-  bulk?:{id:string;quantity:number;amount:string;kind:'QUOTE'|'TIER';expires:string}[];
+  bulk?:{id:string;quantity:number;amount:string;decision?:string|null;kind:'QUOTE'|'TIER';expires:string}[];
   id:string;name:string;sku:string;amount:string|null;currency:string|null;
   available_quantity?:number;description?:string|null;image_url?:string|null;
   campaigns?:string[];
