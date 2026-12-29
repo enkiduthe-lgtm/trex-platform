@@ -130,7 +130,8 @@ export class AdminOrderService {
     if ([dto.recipientName,dto.phone,dto.city,dto.district,dto.addressLine].some(value => !value.trim())) {
       throw new BadRequestException('Teslimat bilgileri boş bırakılamaz');
     }
-    const items = [...dto.items].sort((a,b) => a.productId.localeCompare(b.productId));
+    const items = dto.items.map(item=>({...item,productId:item.productId.toLowerCase()}))
+      .sort((a,b) => a.productId.localeCompare(b.productId));
     const currency = dto.currency ?? 'TRY';
     if (!['TRY','EUR','USD'].includes(currency)) throw new BadRequestException('Geçersiz para birimi');
     if (currency !== 'TRY' && !['TRANSFER','HAND_CASH','TREXTEA_SITE','PAYTR'].includes(dto.paymentMethod)) throw new BadRequestException('Kapıda ödeme yalnız TL olabilir');

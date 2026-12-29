@@ -19,6 +19,8 @@ module.exports=async({db,me,child,next,shop,manager,director,productId,query,row
  assert.equal(options.products.find(p=>p.id===productId).bulk[0].id,quote.id);
  assert.equal((await orders.options(shop)).products.find(p=>p.id===productId).bulk.length,0);
  const submit=(id,quantity,unitAmount,key=randomUUID())=>orders.create({warehouseId,items:[{productId,quantity,unitAmount,bulkPriceId:id}],recipientName:'Test',contactEmail:'demo@example.invalid',phone:'05550000000',addressLine:'Test',city:'Test',district:'Test',currency:'TRY',paymentMethod:'TRANSFER',priceChangeReason:'Test'},key,next,child);
+ const regular={warehouseId,items:[{productId,quantity:1}],recipientName:'Test',contactEmail:'demo@example.invalid',phone:'05550000000',addressLine:'Test',city:'Test',district:'Test',currency:'TRY',paymentMethod:'TRANSFER'};
+ await assert.rejects(orders.create({...regular,items:[...regular.items,{productId:productId.toUpperCase(),quantity:1}]},randomUUID(),next,child),/tek satır/);
  await assert.rejects(submit(tier.id,9,85),/Toplu fiyat/);
  await assert.rejects(submit(quote.id,12,1),/Toplu fiyat/);
  await assert.rejects(submit(quote.id,13,80),/Toplu fiyat/);
@@ -51,6 +53,23 @@ module.exports=async({db,me,child,next,shop,manager,director,productId,query,row
  assert.equal(Number((await row('SELECT total_amount FROM orders WHERE id=$1',[sale.id])).total_amount),40000);
  assert.equal(Number((await row("SELECT metadata->'prices'->0->>'originalAmount' AS base FROM audit_logs WHERE entity_id=$1 AND action='order.dealer.created'",[sale.id])).base),400);
  await assert.rejects(submit(campaign.id,100,400));
+ {
+   await query("UPDATE product_prices SET amount=440 WHERE product_id=$1 AND scope='DEALER_LEVEL'",[productId]);
+   await query("INSERT INTO product_prices(product_id,scope,dealer_level_id,amount) SELECT $1,'DEALER_LEVEL',dealer_level_id,440 FROM dealers WHERE id=$2 AND NOT EXISTS (SELECT 1 FROM product_prices p WHERE p.product_id=$1 AND p.dealer_level_id=dealers.dealer_level_id)",[productId,shop]);
+   await query("UPDATE inventory SET physical_quantity=reserved_quantity+1 WHERE product_id=$1",[productId]);
+   const buyers=[[next,child,randomUUID()],[me,shop,randomUUID()]];
+   const buy=([actor,dealer,key])=>orders.create(regular,key,actor,dealer);
+   const results=await Promise.allSettled(buyers.map(buy));
+   const winner=results.findIndex(r=>r.status==='fulfilled');
+   assert.ok(winner>=0);
+   assert.match(results[1-winner].reason?.message??'',/yeterli stok yok/);
+   assert.equal((await buy(buyers[winner])).id,results[winner].value.id);
+   const stock=await row("SELECT physical_quantity,reserved_quantity FROM inventory WHERE product_id=$1",[productId]);
+   assert.equal(stock.reserved_quantity,134);
+   assert.equal(stock.physical_quantity,134);
+   await query("UPDATE inventory SET physical_quantity=200 WHERE product_id=$1",[productId]);
+   console.log('Two buyers, one last unit, one winner and safe retry OK');
+ }
  console.log('100 x 400 campaign, price basis, dealer isolation and decisions OK');
  console.log('bulk prices, stock, single-use quotes, idempotency, access and withdrawal OK');
 };
