@@ -34,6 +34,12 @@ export async function approveNetworkAward(db:DatabaseService,user:RequestUser,in
     const {required,available,used,shortage}=preview.funding;
     if(!preview.eligible||preview.held||!required||required!==input.required||shortage!==0||available===null)
       throw new ConflictException('Paylar değişti veya bütçe yetersiz. Tekrar kontrol edin.');
+    // A dealer passing its entire entitlement still belongs to the approved chain.
+    const members=new Set(order.lines.flatMap(line=>line.chain.map(part=>part.dealerId)));
+    for(const dealerId of [...members].sort()){
+        const active=await client.query("SELECT id FROM dealers WHERE id=$1 AND status='ACTIVE' AND archived_at IS NULL FOR SHARE",[dealerId]);
+        if(!active.rowCount)throw new ConflictException('Pasif bayi var. Paylar inceleme bekliyor.');
+    }
     await client.query(`INSERT INTO dealer_network_awards(order_id,approved_by,required_cents,available_cents,company_cents)
        VALUES($1,$2,$3,$4,$5)`,[order.id,user.id,required,available,used]);
     const commissions=new CommissionsService(db);
@@ -41,8 +47,6 @@ export async function approveNetworkAward(db:DatabaseService,user:RequestUser,in
       const distribution=estimateShares({units:line.quantity,chain:line.chain,returned:0,cancelled:false,purpose:'CUSTOMER',availableCents:0});
       for(const part of distribution.rows){
         if(!part.gross)continue;
-        const active=await client.query("SELECT id FROM dealers WHERE id=$1 AND status='ACTIVE' AND archived_at IS NULL FOR SHARE",[part.dealerId]);
-        if(!active.rowCount)throw new ConflictException('Pasif bayi var. Paylar inceleme bekliyor.');
         const {rows:[entry]}=await client.query(`INSERT INTO commission_entries
           (dealer_id,recipient_kind,order_id,order_item_id,amount,currency,status,entry_kind,available_at,calculation_source,note)
           VALUES($1,'DEALER',$2,$3,$4::numeric/100,'TRY','CONFIRMED','EARN',now(),'DEALER_NETWORK_V1','Ürün bazlı ekip payı') RETURNING id`,

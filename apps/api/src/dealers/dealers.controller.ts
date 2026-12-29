@@ -31,6 +31,10 @@ export class DealersController {
   @Patch(':id/status') status(@Param('id',new ParseUUIDPipe()) id: string, @Body() dto: UpdateDealerStatusDto, @Req() req: UserRequest) { return this.dealers.updateStatus(id, dto.status, req.user); }
   @Patch(':id/parent') parent(@Param('id',new ParseUUIDPipe()) id: string, @Body() dto: SetParentDto, @Req() req: UserRequest) { return this.dealers.setParent(id, dto.parentDealerId, req.user); }
   @Patch(':id/price-group') priceGroup(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:SetDealerPriceGroupDto,@Req() req:UserRequest) { return this.dealers.setPriceGroup(id,dto.priceGroupId,req.user); }
+  @Patch(':id/make-root') @RequireRoles(Roles.SUPER_ADMIN)
+  makeRoot(@Param('id',ParseUUIDPipe) id:string,@Body() dto:PromoteDealerDto,@Req() req:UserRequest) {
+    return this.dealers.makeRoot(id,dto.currentId,dto.nextId,req.user);
+  }
   @Patch(':id/promote') @RequireRoles(Roles.SUPER_ADMIN)
   promote(@Param('id',ParseUUIDPipe) id:string,@Body() dto:PromoteDealerDto,@Req() req:UserRequest) {
     return this.dealers.promote(id,dto.currentId,dto.nextId,req.user);

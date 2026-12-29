@@ -130,6 +130,35 @@ export class DealersService {
     catch (error: unknown) { if ((error as { code?: string }).code === '23505') throw new ConflictException('Dealer level code and order must be unique'); throw error; }
   }
   async updateLevel(levelId:string,name:string,actor:RequestUser) { const result=await this.db.query<{id:string}>('UPDATE dealer_levels SET name=$1 WHERE id=$2 RETURNING id',[name.trim(),levelId]); if(!result.rowCount) throw new NotFoundException('Bayi seviyesi bulunamadı'); await this.audit(actor,'dealer_level.updated',levelId); return result.rows[0]; }
+  async makeRoot(id:string,parent:string,level:string,actor:RequestUser){
+    directorOnly(actor);
+    return this.db.transaction(async client=>{
+      await lockNetwork(client);
+      const {rows:[d]}=await client.query(`SELECT dealer_level_id,price_group_id FROM dealers
+        WHERE id=$1 AND parent_dealer_id=$2 AND status='ACTIVE' AND archived_at IS NULL FOR UPDATE`,[id,parent]);
+      if(!d)throw new ConflictException('Aktif alt bayi veya üst bayi değişti. Listeyi yenileyin.');
+      const valid=await client.query('SELECT id FROM dealer_levels WHERE id=$1 AND is_active FOR SHARE',[level]);
+      if(!valid.rowCount)throw new ConflictException('Aktif bir seviye seçin.');
+      const invalid=await client.query(`SELECT 1 FROM dealer_share_terms t WHERE
+        (t.dealer_id=$1 AND t.state IN ('ACCEPTED','OFFERED') AND t.parent_id IS DISTINCT FROM $2)
+        OR (t.parent_id=$1 AND t.state IN ('ACCEPTED','OFFERED') AND NOT EXISTS (
+          SELECT 1 FROM dealer_share_terms a WHERE a.dealer_id=$1 AND a.parent_id=$2
+          AND a.product_id=t.product_id AND a.state='ACCEPTED' AND a.unit_cents>=t.unit_cents)) LIMIT 1`,[id,parent]);
+      if(invalid.rowCount)throw new ConflictException('Mevcut ürün paylarını kontrol edin.');
+      await client.query(`UPDATE dealer_share_terms SET state='WITHDRAWN',decided_at=now(),decided_by=$2
+        WHERE dealer_id=$1 AND state='OFFERED'`,[id,actor.id]);
+      const ended=await client.query(`UPDATE dealer_share_terms SET state='ENDED',ended_at=now()
+        WHERE dealer_id=$1 AND state='ACCEPTED' RETURNING id,product_id,unit_cents`,[id]);
+      await client.query(`UPDATE dealers SET parent_dealer_id=NULL,dealer_level_id=$2,price_group_id=NULL,updated_at=now() WHERE id=$1`,[id,level]);
+      for(const term of ended.rows){
+        await client.query(`INSERT INTO dealer_share_terms(dealer_id,product_id,unit_cents,proposed_by,state,decided_by,decided_at)
+          VALUES($1,$2,$3,$4,'ACCEPTED',$4,now())`,[id,term.product_id,term.unit_cents,actor.id]);
+      }
+      await client.query(`INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata)
+        VALUES($1,'dealer.promoted_to_root','dealer',$2,$3)`,[actor.id,id,{parent,level,previous:d,carried:ended.rows}]);
+      return {id,levelId:level};
+    });
+  }
   async promote(dealerId:string,currentId:string,nextId:string,actor:RequestUser){
     directorOnly(actor);
     return this.db.transaction(async client=>{

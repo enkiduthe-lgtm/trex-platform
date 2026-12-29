@@ -116,7 +116,24 @@ function DealersContent() {
     await save(active=>apiInView(active,'/admin/dealers/'+row.id+'/level',{method:'PATCH',body:JSON.stringify({dealerLevelId:dealerLevelId||null})}),'Bayi Seviyesi Güncellendi. Yeni Fiyatlar Sonraki Siparişlerde Kullanılacak.');
   }
   function levelSelection(item: Dealer) {
-    if(item.parent_dealer_id)return <small>Alt bayi · {item.dealer_level_name??"Üst bayi onayı bekleniyor"}</small>;
+    if(item.parent_dealer_id){
+      const parent=item.parent_dealer_id;
+      const draft=levelDrafts[item.id];
+      const target=levels.find(l=>draft?.saved===parent&&draft.selected===l.id);
+      return <><small>Alt bayi · {item.dealer_level_name??"Üst bayi onayı bekleniyor"}</small>
+        {access.role==='SUPER_ADMIN'&&item.status==='ACTIVE'&&<details>
+          <summary>Ekibiyle ana bayi yap</summary>
+          <p>Alt bayileri ve kabul edilmiş ürün payları korunur. Eski üst bayiden gelen bekleyen pay teklifleri kapanır. Yeni seviye yalnız bu bayiye uygulanır ve özel fiyat grubu kaldırılır.</p>
+          <select aria-label={item.code+' Yeni ana bayi seviyesi'} disabled={busy} value={target?.id??''} onChange={e=>{
+            const selected=e.target.value;
+            setLevelDrafts(prev=>({...prev,[item.id]:{saved:parent,selected}}));
+          }}><option value="">Seviye seçin</option>{levels.map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select>
+          <button type="button" disabled={!target||busy||accessLoading||!loaded} onClick={()=>{
+            if(!target||!window.confirm(item.company_name+' ekibiyle birlikte '+target.name+' seviyesinde bağımsız ana bayi olsun mu? Yeni siparişlerde eski üst bayi pay almayacak. Mevcut ürün paylarını firma üstlenecek.'))return;
+            void save(active=>apiInView(active,'/admin/dealers/'+item.id+'/make-root',{method:'PATCH',body:JSON.stringify({currentId:parent,nextId:target.id})}),'Ana bayiye geçiş tamamlandı · '+target.name);
+          }}>Ana bayi yap</button>
+        </details>}</>;
+    }
     const saved = item.dealer_level_id ?? '';
     const current=levels.find(l=>l.id===saved);
     const next=current&&levels.find(l=>l.sort_order>current.sort_order);
