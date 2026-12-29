@@ -29,6 +29,12 @@ class OrderPreviewDto {
   @IsString() @Matches(/^\S{1,80}$/) number!:string;
   @IsIn(['CUSTOMER','OWN_STOCK']) purpose!:SaleUse;
 }
+class AwardDto {
+  @IsString() @Matches(/^\S{1,80}$/) number!:string;
+  @IsString() @Matches(moneyPattern) available!:string;
+  @IsString() @Matches(moneyPattern) company!:string;
+  @IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) required!:number;
+}
 class PreviewDto {
   @IsUUID() dealerId!:string;
   @IsUUID() productId!:string;
@@ -75,6 +81,10 @@ export class DirectorNetworkController {
   }
   @Post('order-preview') order(@Req() req:SignedRequest,@Body() body:OrderPreviewDto){
     return this.network.orderPreview(req.user,body.number,body.purpose,{available:body.available,company:body.company});
+  }
+  @Get('award-queue') queue(@Req() req:SignedRequest){return this.network.awardQueue(req.user);}
+  @Post('award') award(@Req() req:SignedRequest,@Body() body:AwardDto){
+    return this.network.award(req.user,body);
   }
   @Post('preview') simulate(@Req() req:SignedRequest,@Body() body:PreviewDto){
     return this.network.simulate(req.user,body);

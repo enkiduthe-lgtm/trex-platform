@@ -4,7 +4,7 @@ import {api} from '../lib/api';
 import {dateTime,tl} from './team-model';
 import s from './dealer-team.module.css';
 
-type Result={purpose:string;number:string;recordedAt:string;pending:boolean;held:boolean;
+type Result={purpose:string;number:string;recordedAt:string;pending:boolean;held:boolean;eligible:boolean;posted:boolean;
  funding?:{required:number;available:number|null;used:number;shortage:number|null};items:{
   name:string;units:number;remaining:number;total:number;shares:{name:string;net:number;reversal:number}[]
 }[]};
@@ -13,6 +13,23 @@ export function TeamOrderCheck(){
   const [available,setAvailable]=useState(''),[company,setCompany]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const [result,setResult]=useState<Result>();
+  const [queue,setQueue]=useState<{enabled:boolean;numbers:string[]}>();
+  async function list(){
+    setBusy(true);setError('');
+    try{setQueue(await api<{enabled:boolean;numbers:string[]}>('/admin/dealer-network/award-queue'));}
+    catch{setQueue(undefined);setError('Bekleyen siparişler alınamadı.');}
+    finally{setBusy(false);}
+  }
+  async function approve(){
+    if(busy||!result?.eligible||!result.funding||result.posted||result.held||result.funding.shortage!==0)return;
+    if(!confirm(result.number+' için '+tl(result.funding.required)+' bayi bakiyelerine işlensin mi? Şirket katkısı '+tl(result.funding.used)+'.'))return;
+    setBusy(true);setError('');
+    try{
+      await api('/admin/dealer-network/award',{method:'POST',body:JSON.stringify({number:result.number,required:result.funding.required,available:available.trim(),company:company.trim()||'0'})});
+      setResult({...result,posted:true});setQueue(undefined);
+    }catch(e){setResult(undefined);setError(e instanceof Error?e.message:'Onay sonucu alınamadı. Siparişi yeniden kontrol edin.');}
+    finally{setBusy(false);}
+  }
   function clear(){setResult(undefined);setError('');}
   async function load(){
     if(busy)return;
@@ -25,6 +42,12 @@ export function TeamOrderCheck(){
   }
   return <section className={s.card}>
     <h3>Sipariş anındaki paylar</h3>
+    <button type="button" disabled={busy} onClick={list}>Onay bekleyen teslimatları getir</button>
+    {queue&&<div>
+      {!queue.enabled&&<p>Gerçek prim kaydı kapalı.</p>}
+      {!queue.numbers.length?<p>Bekleyen teslimat yok.</p>:<p>En eski 100 teslimata kadar listelenir.</p>}
+      {queue.numbers.map(n=><button type="button" key={n} disabled={busy} onClick={()=>{clear();setNumber(n);setAvailable('');setCompany('');setPurpose('CUSTOMER');setQueue(undefined)}}>{n}</button>)}
+    </div>}
     <p>Satış türünü deneme için seçin. Hesap, sipariş sırasında kaydedilen payları ve tamamlanan iadeleri kullanır. Ödeme oluşturmaz.</p>
     <form onSubmit={e=>{e.preventDefault();void load();}}><fieldset className={s.fields} disabled={busy}>
       <label>Sipariş numarası<input required maxLength={80} value={number} onChange={e=>{clear();setAvailable('');setCompany('');setNumber(e.target.value);}}/></label>
@@ -43,6 +66,7 @@ export function TeamOrderCheck(){
       {result.purpose==='OWN_STOCK'&&<p>Stok alımı için ekip primi oluşmaz.</p>}
       {result.pending&&<p>Henüz teslim edilmedi. Tutarlar tahminidir.</p>}
       {result.held&&<p className={s.warning}>İade incelemesi sürüyor. Paylar henüz kesinleşmedi.</p>}
+      {result.posted&&<p role="status">Prim kaydı daha önce oluşturuldu. Yeniden işlenemez.</p>}
       {result.purpose==='CUSTOMER'&&result.funding&&<article className={s.card}>
         <h4>Kampanya bütçesi · deneme</h4>
         <p>Toplam bayi payı <strong>{tl(result.funding.required)}</strong></p>
@@ -55,6 +79,9 @@ export function TeamOrderCheck(){
         <b>{item.name} · {item.units} adetten {item.remaining} kaldı · {tl(item.total)}</b>
         {item.shares.map((r,j)=><div className={s.row} key={j}><span>{r.name}</span>
           <small>İptal ve iade farkı {tl(r.reversal)}</small><strong>{tl(r.net)}</strong></div>)}
-      </article>)}</div>}
+      </article>)}
+      {!result.posted&&result.eligible&&!result.held&&result.funding?.shortage===0&&result.funding.required>0&&
+        <button type="button" disabled={busy} onClick={approve}>Payları onayla ve bayi bakiyelerine işle</button>}
+      </div>}
   </section>;
 }

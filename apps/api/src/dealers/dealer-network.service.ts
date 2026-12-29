@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { monthlyStatement } from './team-statement';
 import { orderShares } from './order-shares';
+import {approveNetworkAward} from './network-award';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { RequestUser } from '../auth/auth.types';
@@ -32,6 +33,17 @@ export const ancestrySql=`WITH RECURSIVE family AS (
 @Injectable()
 export class DealerNetworkService {
   constructor(private readonly db:DatabaseService) {}
+  async awardQueue(user:RequestUser){
+    if(user.role!=='SUPER_ADMIN')throw new ForbiddenException('Bu işlemi yalnız müdür yapabilir.');
+    const {rows}=await this.db.query(`SELECT o.order_number FROM dealer_share_snapshots s JOIN orders o ON o.id=s.order_id
+      WHERE s.network_award AND o.status='DELIVERED' AND o.archived_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM dealer_network_awards a WHERE a.order_id=o.id)
+      ORDER BY s.recorded_at,o.id LIMIT 100`);
+    return {enabled:process.env.TREX_NETWORK_AWARDS==='enabled',numbers:rows.map(r=>r.order_number)};
+  }
+  award(user:RequestUser,body:Parameters<typeof approveNetworkAward>[2]){
+    return approveNetworkAward(this.db,user,body);
+  }
 
   statement(user:RequestUser,month:string){return monthlyStatement(this.db,user,month);}
 

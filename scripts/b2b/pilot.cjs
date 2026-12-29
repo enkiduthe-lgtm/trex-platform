@@ -55,4 +55,50 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,offer,prod
  assert.equal((await statement()).team.review,1);
  assert.equal((await row("SELECT count(*)::int AS cnt FROM commission_entries")).cnt,0);
  console.log('Frozen order-time shares, refunds, replay, role isolation, stock use and cancellation OK');
+ const old=process.env.TREX_NETWORK_AWARDS;
+ try{
+  process.env.TREX_NETWORK_AWARDS='enabled';
+  const sale=await createOrder('bank_transfer');
+  const {order_number:number}=await row("UPDATE orders SET status='DELIVERED',total_amount=2000 WHERE id=$1 RETURNING order_number",[sale]);
+  const line=await row("INSERT INTO order_items(order_id,product_id,product_name,sku,quantity,unit_amount,currency) VALUES ($1,$2,'Test','Demo',5,400,'TRY') RETURNING id",[sale,productId]);
+  await db.transaction(client=>snapshotShares(client,sale,leaf));
+  const approve=(user=director,available='720',company='180')=>network.award(user,{number,required:90000,available,company});
+  await assert.rejects(network.awardQueue(manager));
+  assert.deepEqual((await network.awardQueue(director)).numbers,[number]);
+  await assert.rejects(approve(manager));
+  await assert.rejects(approve(me));
+  await assert.rejects(approve(),/Tahsilat/);
+  await query("UPDATE payments SET status='SUCCEEDED',amount=2000 WHERE checkout_id=(SELECT checkout_id FROM orders WHERE id=$1)",[sale]);
+  await assert.rejects(approve(),/satış sahibi/);
+  await query("UPDATE audit_logs SET metadata=$2 WHERE entity_id=$1 AND action='order.dealer.created'",[sale,{dealerId:leaf}]);
+  const refund=await row("INSERT INTO returns(order_id,reason) VALUES ($1,'before') RETURNING id",[sale]);
+  await query("INSERT INTO return_items(return_id,order_item_id,quantity) VALUES($1,$2,2)",[refund.id,line.id]);
+  await assert.rejects(approve(),/Tahsilat/);
+  await query("UPDATE returns SET status='REFUNDED' WHERE id=$1",[refund.id]);
+  await assert.rejects(approve(director,'720','179.99'),/bütçe/);
+  assert.equal((await approve()).replayed,false);
+  assert.equal((await approve()).replayed,true);
+  assert.deepEqual((await network.awardQueue(director)).numbers,[]);
+  const total=async()=>Number((await row("SELECT SUM(amount) AS net FROM commission_entries WHERE order_id=$1",[sale])).net);
+  assert.equal(await total(),900);
+  const {dealerWallet}=require('../../apps/api/src/commissions/dealer-wallet.ts');
+  const budgets=async()=>{
+    const net=[];
+    for(const {dealerId} of (await row('SELECT lines FROM dealer_share_snapshots WHERE order_id=$1',[sale])).lines[0].chain)
+      net.push(Number((await dealerWallet(db,dealerId)).available));
+    return net;
+  };
+  assert.deepEqual(await budgets(),[390,60,150,300]);
+  const refund2=await row("INSERT INTO returns(order_id,reason,status) VALUES ($1,'after','REFUNDED') RETURNING id",[sale]);
+  await query("INSERT INTO return_items(return_id,order_item_id,quantity) VALUES($1,$2,1)",[refund2.id,line.id]);
+  const {CommissionsService}=require('../../apps/api/src/commissions/commissions.service.ts');
+  const svc=new CommissionsService(db);
+  for(let i=0;i<2;i++)await svc.reverseForOrder(sale,director.id,'test',undefined,refund2.id);
+  assert.equal(await total(),600);
+  assert.deepEqual(await budgets(),[260,40,100,200]);
+  await svc.reverseForOrder(sale,director.id,'cancel');
+  assert.equal(await total(),0);
+  assert.deepEqual(await budgets(),[0,0,0,0]);
+  console.log('Network funding, director posting, replay, before/after refunds and cancellation OK');
+ }finally{if(old===undefined)delete process.env.TREX_NETWORK_AWARDS;else process.env.TREX_NETWORK_AWARDS=old}
 }

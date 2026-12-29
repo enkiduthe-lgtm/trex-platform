@@ -42,7 +42,8 @@ export class CommissionsService {
     this.db.query(`SELECT id,email,role FROM users WHERE is_active=true AND role IN ('SUPER_ADMIN','ADMIN','WAREHOUSE','FINANCE') ORDER BY email`),this.db.query(`SELECT id,name,sku FROM products WHERE status='ACTIVE' ORDER BY name`),this.db.query(`SELECT id,name,currency,account_type FROM finance_accounts WHERE is_active=true ORDER BY name`)]);return {canManage:actor?.role==='SUPER_ADMIN',rules:rules.rows,entries:entries.rows,staff:actor?.role==='SUPER_ADMIN'?staff.rows:[],products:actor?.role==='SUPER_ADMIN'?products.rows:[],accounts:actor?.role==='SUPER_ADMIN'?accounts.rows:[]};}
   async confirmForOrderItem(input: { dealerId: string; orderId: string; orderItemId: string; productId: string; quantity: number },existingClient?:import('pg').PoolClient) {
     const store:WalletClient=existingClient??this.db;
-    const snapshot = await store.query<{metadata: {commissionModel?:string;dealerId?:string;prices?:{productId:string;originalAmount:string;orderItemId?:string}[]}}>("SELECT metadata FROM audit_logs WHERE entity_type='order' AND entity_id=$1 AND action='order.dealer.created' ORDER BY created_at ASC LIMIT 1", [input.orderId]);
+    const snapshot = await store.query<{network_award?:boolean;metadata: {commissionModel?:string;dealerId?:string;prices?:{productId:string;originalAmount:string;orderItemId?:string}[]}}>("SELECT metadata, EXISTS(SELECT 1 FROM dealer_share_snapshots WHERE order_id=$1 AND network_award) AS network_award FROM audit_logs WHERE entity_type='order' AND entity_id=$1 AND action='order.dealer.created' ORDER BY created_at ASC LIMIT 1", [input.orderId]);
+    if(snapshot.rows[0]?.network_award)return null;
     const metadata = snapshot.rows[0]?.metadata;
     if (metadata?.commissionModel === 'DEALER_MARGIN_V1') {
       if (metadata.dealerId !== input.dealerId) throw new ConflictException('Bayi Prim Sahibi Doğrulanamadı');

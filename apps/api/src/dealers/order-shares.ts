@@ -23,17 +23,21 @@ export async function snapshotShares(client:PoolClient,orderId:string,sellerId:s
       t.dealer_id=b.id AND t.parent_id IS NOT DISTINCT FROM b.parent_dealer_id
       AND t.product_id=i.product_id AND t.state='ACCEPTED'
     WHERE i.order_id=$1 GROUP BY i.id
-  ) INSERT INTO dealer_share_snapshots(order_id,seller_id,lines)
-    SELECT $1,$2,jsonb_agg(to_jsonb(frozen) ORDER BY id) FROM frozen HAVING count(*)>0
-    ON CONFLICT(order_id) DO NOTHING`,[orderId,sellerId,stockPurchase]);
+  ) INSERT INTO dealer_share_snapshots(order_id,seller_id,lines,network_award)
+    SELECT $1,$2,jsonb_agg(to_jsonb(frozen) ORDER BY id),
+      $4::boolean AND NOT $3::boolean AND bool_and(jsonb_array_length(chain)>1 AND complete)
+    FROM frozen HAVING count(*)>0
+    ON CONFLICT(order_id) DO NOTHING`,[orderId,sellerId,stockPurchase,process.env.TREX_NETWORK_AWARDS==='enabled']);
 }
 
 type Line={stock_purchase?:boolean;id:string;product_id:string;quantity:number;unit_amount:number;currency:string;complete:boolean;
   chain:{dealerId:string;name:string;cents:number}[]};
 
-export async function orderShares(db:DatabaseService,user:RequestUser,number:string,purpose:SaleUse,funding?:Funding) {
+export async function orderShares(db:Pick<DatabaseService,'query'>,user:RequestUser,number:string,purpose:SaleUse,funding?:Funding) {
   directorOnly(user);
-  const {rows}=await db.query(`SELECT s.lines,s.recorded_at,s.seller_id,o.status,i.id,i.product_id,i.product_name,
+  const {rows}=await db.query(`SELECT s.lines,s.recorded_at,s.seller_id,s.network_award,
+    EXISTS(SELECT 1 FROM dealer_network_awards a WHERE a.order_id=o.id) AS posted,
+    o.status,i.id,i.product_id,i.product_name,
     EXISTS(SELECT 1 FROM returns r JOIN return_items ri ON ri.return_id=r.id
       WHERE r.order_id=o.id AND ri.order_item_id=i.id AND r.status::text IN ('REQUESTED','APPROVED','RECEIVED','INSPECTED')) AS held,
     i.quantity,i.unit_amount,i.currency,COALESCE((SELECT SUM(ri.quantity) FROM return_items ri
@@ -60,6 +64,7 @@ export async function orderShares(db:DatabaseService,user:RequestUser,number:str
       shares:result.rows.map((r,i)=>({name:line.chain[i].name,net:r.net,reversal:r.reversal})),total:result.budget};
   });
   return {number:number.trim(),purpose,items,recordedAt:rows[0].recorded_at,
-    held:rows.some(r=>r.held),funding:orderFunding(items,funding),
+    held:rows.some(r=>r.held),funding:orderFunding(items,funding),posted:rows[0].posted,
+    eligible:rows[0].network_award&&process.env.TREX_NETWORK_AWARDS==='enabled'&&rows[0].status==='DELIVERED'&&purpose==='CUSTOMER',
     pending:!['DELIVERED','REFUNDED','CANCELLED'].includes(rows[0].status),pilot:true};
 }
