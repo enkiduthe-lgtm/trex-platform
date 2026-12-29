@@ -3,7 +3,7 @@ import type {PoolClient} from 'pg';
 import type {RequestUser} from '../auth/auth.types';
 import {DatabaseService} from '../database/database.service';
 import {directorOnly} from './dealer-network';
-import {estimateShares,SaleUse} from './share-calculator';
+import {estimateShares,SaleUse,Funding,orderFunding} from './share-calculator';
 
 export async function snapshotShares(client:PoolClient,orderId:string,sellerId:string,stockPurchase=false) {
   // One statement gives every line the same view of the hierarchy and agreements.
@@ -31,9 +31,11 @@ export async function snapshotShares(client:PoolClient,orderId:string,sellerId:s
 type Line={stock_purchase?:boolean;id:string;product_id:string;quantity:number;unit_amount:number;currency:string;complete:boolean;
   chain:{dealerId:string;name:string;cents:number}[]};
 
-export async function orderShares(db:DatabaseService,user:RequestUser,number:string,purpose:SaleUse) {
+export async function orderShares(db:DatabaseService,user:RequestUser,number:string,purpose:SaleUse,funding?:Funding) {
   directorOnly(user);
-  const {rows}=await db.query(`SELECT s.lines,s.recorded_at,o.status,i.id,i.product_id,i.product_name,
+  const {rows}=await db.query(`SELECT s.lines,s.recorded_at,s.seller_id,o.status,i.id,i.product_id,i.product_name,
+    EXISTS(SELECT 1 FROM returns r JOIN return_items ri ON ri.return_id=r.id
+      WHERE r.order_id=o.id AND ri.order_item_id=i.id AND r.status::text IN ('REQUESTED','APPROVED','RECEIVED','INSPECTED')) AS held,
     i.quantity,i.unit_amount,i.currency,COALESCE((SELECT SUM(ri.quantity) FROM return_items ri
       JOIN returns r ON r.id=ri.return_id WHERE r.order_id=o.id AND ri.order_item_id=i.id AND r.status='REFUNDED'),0)::int AS returned
     FROM dealer_share_snapshots s JOIN orders o ON o.id=s.order_id JOIN order_items i ON i.order_id=o.id
@@ -49,6 +51,8 @@ export async function orderShares(db:DatabaseService,user:RequestUser,number:str
       throw new ConflictException('Ürün, miktar veya fiyat değişmiş. Manuel kontrol gerekli.');
     if(line.stock_purchase)return {name:row.product_name,units:line.quantity,remaining:row.status==='CANCELLED'||row.status==='REFUNDED'?0:Math.max(0,line.quantity-row.returned),shares:[],total:0};
     if(!line.complete)throw new ConflictException(row.product_name+' için sipariş anında tüm paylar kabul edilmemiş.');
+    if(line.chain.at(-1)?.dealerId!==row.seller_id||row.returned>line.quantity||line.currency!=='TRY')
+      throw new ConflictException('Satış sahibi, para birimi veya iade adedi doğrulanamadı.');
     const cancelled=row.status==='CANCELLED';
     const returned=cancelled?0:row.status==='REFUNDED'?line.quantity:row.returned;
     const result=estimateShares({chain:line.chain,units:line.quantity,returned,cancelled,purpose,availableCents:0});
@@ -56,5 +60,6 @@ export async function orderShares(db:DatabaseService,user:RequestUser,number:str
       shares:result.rows.map((r,i)=>({name:line.chain[i].name,net:r.net,reversal:r.reversal})),total:result.budget};
   });
   return {number:number.trim(),purpose,items,recordedAt:rows[0].recorded_at,
+    held:rows.some(r=>r.held),funding:orderFunding(items,funding),
     pending:!['DELIVERED','REFUNDED','CANCELLED'].includes(rows[0].status),pilot:true};
 }

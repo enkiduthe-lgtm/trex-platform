@@ -24,6 +24,8 @@ class DecisionDto {
   @IsIn(['ACCEPTED','DECLINED','WITHDRAWN']) decision!:'ACCEPTED'|'DECLINED'|'WITHDRAWN';
 }
 class OrderPreviewDto {
+  @IsOptional() @IsString() @Matches(moneyPattern) available?:string;
+  @IsOptional() @IsString() @Matches(moneyPattern) company?:string;
   @IsString() @Matches(/^\S{1,80}$/) number!:string;
   @IsIn(['CUSTOMER','OWN_STOCK']) purpose!:SaleUse;
 }
@@ -72,7 +74,7 @@ export class DirectorNetworkController {
     return this.network.decide(req.user,true,id,'WITHDRAWN');
   }
   @Post('order-preview') order(@Req() req:SignedRequest,@Body() body:OrderPreviewDto){
-    return this.network.orderPreview(req.user,body.number,body.purpose);
+    return this.network.orderPreview(req.user,body.number,body.purpose,{available:body.available,company:body.company});
   }
   @Post('preview') simulate(@Req() req:SignedRequest,@Body() body:PreviewDto){
     return this.network.simulate(req.user,body);

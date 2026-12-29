@@ -9,6 +9,20 @@ export function unitCents(value:string):number {
 
 export type ShareRight={dealerId:string; cents:number};
 export type SaleUse='CUSTOMER'|'OWN_STOCK';
+export type Funding={available?:string;company?:string};
+export function orderFunding(lines:{total:number;shares:{net:number}[]}[],funding:Funding={}){
+  let required=0;
+  for(const line of lines){
+    if(line.shares.reduce((n,s)=>n+s.net,0)!==line.total||!Number.isSafeInteger(required+=line.total))
+      throw new ConflictException('Dağılım ile toplam prim tutarı uyuşmuyor.');
+  }
+  const available=funding.available==null?null:unitCents(funding.available);
+  const company=funding.company==null?0:unitCents(funding.company);
+  if(available===null&&company)throw new BadRequestException('Önce indirim sonrası bütçeyi girin.');
+  const gap=available===null?null:Math.max(0,required-available);
+  const used=Math.min(company,gap??0);
+  return {required,available,company,used,shortage:gap===null?null:gap-used};
+}
 export type EstimateInput={
   purpose:SaleUse;
   units:number;

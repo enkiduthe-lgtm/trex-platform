@@ -10,6 +10,11 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,offer,prod
  await assert.rejects(read(manager));
  await assert.rejects(read(me));
  assert.equal((await read()).items[0].total,150000);
+ const budget=(available,company)=>network.orderPreview(director,n,'CUSTOMER',{available,company});
+ assert.equal((await read()).funding.shortage,null);
+ assert.equal((await budget('1200','100')).funding.shortage,20000);
+ await assert.rejects(budget(undefined,'100'));
+ await assert.rejects(budget('-1','0'));
  await accept(next,await propose(me,child,'170',productId,offer));
  await db.transaction(client=>snapshotShares(client,id,child));
  assert.deepEqual((await read()).items[0].shares.map(x=>x.net),[50000,25000,25000,50000]);
@@ -25,10 +30,16 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,offer,prod
  await query("INSERT INTO return_items(return_id,order_item_id,quantity) VALUES($1,$2,2)",[r.id,item.id]);
  assert.equal((await read()).items[0].total,150000);
  assert.equal((await statement()).team.held,50000);
+ assert.equal((await read()).held,true);
  await query("UPDATE returns SET status='REFUNDED' WHERE id=$1",[r.id]);
  const after=await read();
  assert.deepEqual(after.items[0].shares.map(x=>x.net),[30000,15000,15000,30000]);
  assert.equal(after.items[0].total,90000);
+ assert.equal(after.held,false);
+ assert.deepEqual((await budget('720','200')).funding,{required:90000,available:72000,company:20000,used:18000,shortage:0});
+ assert.equal((await budget('720','179,99')).funding.shortage,1);
+ assert.deepEqual((await budget('0','0')).items,after.items);
+ console.log('Order budget, return hold, campaign contribution and one-cent gap OK');
  const summary=await statement();
  assert.equal(summary.team.delivered,30000);
  assert.equal(summary.team.reversed,20000);

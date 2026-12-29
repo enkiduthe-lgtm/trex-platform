@@ -185,8 +185,8 @@ export class DealerNetworkService {
     });
   }
 
-  orderPreview(user:RequestUser,number:string,purpose:SaleUse) {
-    return orderShares(this.db,user,number,purpose);
+  orderPreview(user:RequestUser,number:string,purpose:SaleUse,funding?:import('./share-calculator').Funding) {
+    return orderShares(this.db,user,number,purpose,funding);
   }
 
   async simulate(user:RequestUser,input:{dealerId:string;productId:string;purpose:SaleUse;units:number;returned:number;cancelled:boolean;available:string}) {

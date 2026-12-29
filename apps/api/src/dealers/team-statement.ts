@@ -8,7 +8,7 @@ type Side='own'|'team';
 type RecordLine={id:string;product_id:string;quantity:number;unit_amount:number;currency:string;
   stock_purchase?:boolean;complete:boolean;chain:{dealerId:string;cents:number}[]};
 type Current={id:string;product_id:string;quantity:number;unit_amount:number;currency:string;returned:number;held:boolean};
-type Snapshot={viewer:string;own:boolean;status:string;lines:RecordLine[];current:Current[]};
+type Snapshot={viewer:string;seller_id:string;own:boolean;status:string;lines:RecordLine[];current:Current[]};
 function empty(){
   return {orders:0,remaining:0,delivered:0,pending:0,held:0,reversed:0,review:0,stock:0};
 }
@@ -18,7 +18,7 @@ export function aggregateMonth(rows:Snapshot[]){
   for(const record of rows){
     const side:Side=record.own?'own':'team';
     const result=summary[side];
-    if(record.lines.every(l=>l.stock_purchase)){result.stock++;continue;}
+    if(record.lines.length&&record.lines.every(l=>l.stock_purchase)){result.stock++;continue;}
     const delta=empty();
     const items=new Map(record.current.map(i=>[i.id,i]));
     let valid=items.size===record.lines.length&&record.lines.length>0;
@@ -31,7 +31,10 @@ export function aggregateMonth(rows:Snapshot[]){
       items.delete(line.id);
       const cancelled=record.status==='CANCELLED';
       const returned=cancelled?0:record.status==='REFUNDED'?line.quantity:item.returned;
-      const shares=estimateShares({chain:line.chain,units:line.quantity,returned,cancelled,purpose:'CUSTOMER',availableCents:0});
+      if(line.currency!=='TRY'||line.chain.at(-1)?.dealerId!==record.seller_id){valid=false;break;}
+      let shares:ReturnType<typeof estimateShares>;
+      try{shares=estimateShares({chain:line.chain,units:line.quantity,returned,cancelled,purpose:'CUSTOMER',availableCents:0});}
+      catch{valid=false;break;}
       const mine=shares.rows.find(r=>r.dealerId===record.viewer);
       if(!mine){valid=false;break;}
       delta.remaining+=shares.remaining;
@@ -55,7 +58,7 @@ export async function monthlyStatement(db:DatabaseService,user:RequestUser,month
   return db.transaction(async client=>{
     await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
     const {id}=await ownDealer(client,user);
-    const {rows}=await client.query<Snapshot>(`SELECT s.seller_id=$1 AS own,$1::uuid AS viewer,o.status,s.lines,
+    const {rows}=await client.query<Snapshot>(`SELECT s.seller_id,s.seller_id=$1 AS own,$1::uuid AS viewer,o.status,s.lines,
       COALESCE((SELECT jsonb_agg(jsonb_build_object('id',i.id,'product_id',i.product_id,'quantity',i.quantity,
         'currency',i.currency,'unit_amount',i.unit_amount,'returned',COALESCE(adjustments.returned,0),
         'held',COALESCE(adjustments.held,false))) FROM order_items i
