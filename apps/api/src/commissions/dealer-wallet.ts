@@ -4,12 +4,20 @@ export const walletSql = `WITH earned AS (
  SELECT COALESCE(SUM(e.amount),0) AS total,COALESCE(SUM(e.amount) FILTER(WHERE COALESCE(source.available_at,e.available_at,source.created_at,e.created_at)<(date_trunc('month',now() AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'Europe/Istanbul')),0) AS eligible
  FROM commission_entries e LEFT JOIN commission_entries source ON source.id=e.source_entry_id
  WHERE e.dealer_id=$1 AND e.recipient_user_id IS NULL AND e.currency=$2 AND (e.status IN ('CONFIRMED','AVAILABLE') OR (e.entry_kind='REVERSAL' AND e.calculation_source IN ('DEALER_MARGIN_V1','DEALER_RULE_REVERSAL_V1')))
+), credited AS (
+ SELECT COALESCE(SUM(-rev.amount),0) total,
+   COALESCE(SUM(-rev.amount) FILTER(WHERE COALESCE(src.available_at,rev.available_at,src.created_at,rev.created_at)
+     <(date_trunc('month',now() AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'Europe/Istanbul')),0) eligible
+ FROM dealer_network_objections ob JOIN commission_entries rev ON rev.id=ob.reversal_id AND rev.dealer_id=ob.dealer_id
+ JOIN commission_entries src ON src.id=rev.source_entry_id AND src.dealer_id=rev.dealer_id
+ WHERE ob.dealer_id=$1 AND ob.decision='ACCEPTED' AND src.calculation_source='DEALER_NETWORK_V1'
+ AND rev.entry_kind='REVERSAL' AND rev.amount<0 AND rev.currency=$2 AND rev.currency=src.currency
 ), debit AS (
  SELECT COALESCE((SELECT SUM(amount) FROM dealer_prim_requests WHERE dealer_id=$1 AND currency=$2 AND status IN ('REQUESTED','APPROVED','PAID') AND ($3::uuid IS NULL OR id<>$3)),0)
  + COALESCE((SELECT SUM(amount) FROM dealer_prim_deductions WHERE dealer_id=$1 AND currency=$2),0)
  + CASE WHEN $2='TRY' THEN COALESCE((SELECT SUM(amount) FROM dealer_commission_spends WHERE dealer_id=$1),0)-COALESCE((SELECT SUM(amount) FROM dealer_prim_refunds WHERE dealer_id=$1),0) ELSE 0 END AS amount
 )
-SELECT (earned.total-debit.amount)::text AS available,(earned.eligible-debit.amount)::text AS eligible FROM earned,debit`;
+SELECT (earned.total+credited.total-debit.amount)::text AS available,(earned.eligible+credited.eligible-debit.amount)::text AS eligible FROM earned,credited,debit`;
 // Use only fixed SQL identifiers here. Exclude the current request just as decide/pay do.
 export const payoutReviewWalletSql = walletSql
   .replace(/\$1\b/g,'r.dealer_id')

@@ -1,5 +1,6 @@
 'use client';
 import {useState} from 'react';
+import {NetworkOffsets} from './network-offsets';
 import {api} from '../lib/api';
 import {dateTime,tl} from './team-model';
 import s from './dealer-team.module.css';
@@ -42,6 +43,7 @@ export function TeamOrderCheck(){
   }
   return <section className={s.card}>
     <h3>Sipariş anındaki paylar</h3>
+    <NetworkOffsets director/>
     <button type="button" disabled={busy} onClick={list}>Onay bekleyen teslimatları getir</button>
     {queue&&<div>
       {!queue.enabled&&<p>Gerçek prim kaydı kapalı.</p>}

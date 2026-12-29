@@ -18,6 +18,46 @@ const scheduledDate = `CASE WHEN r.status IN ('REQUESTED','APPROVED')
 @Injectable()
 export class DealerPayoutsService {
  constructor(private readonly db:DatabaseService) {}
+ async offsets(userId?:string){
+   const dealer=userId?await this.dealerForUser(userId):null;
+   const rows=await this.db.query(`SELECT rev.id,o.order_number,i.product_name,d.code,(-rev.amount)::text amount,
+     rev.created_at,ob.reason,ob.decision,ob.decision_note,ob.decided_at
+     FROM commission_entries rev JOIN commission_entries src ON src.id=rev.source_entry_id AND src.dealer_id=rev.dealer_id
+     JOIN dealers d ON d.id=rev.dealer_id JOIN orders o ON o.id=rev.order_id
+     JOIN order_items i ON i.id=rev.order_item_id
+     LEFT JOIN dealer_network_objections ob ON ob.reversal_id=rev.id
+     WHERE src.calculation_source='DEALER_NETWORK_V1' AND rev.entry_kind='REVERSAL'
+       AND rev.amount<0 AND rev.currency='TRY' AND ($1::uuid IS NULL OR rev.dealer_id=$1)
+     ORDER BY (ob.reason IS NOT NULL AND ob.decision IS NULL) DESC,rev.created_at DESC,rev.id`,[dealer]);
+   const wallet=dealer?await dealerWallet(this.db,dealer):null;
+   return {items:rows.rows,available:wallet?.available};
+ }
+ async objectToOffset(actor:string,id:string,note:string){
+   if(note.trim().length<5)throw new ConflictException('İtiraz nedenini yazın.');
+   return this.db.transaction(async c=>{
+     const owner=await this.dealerForUser(actor,c);
+     const added=await c.query(`INSERT INTO dealer_network_objections(reversal_id,dealer_id,submitted_by,reason)
+       SELECT rev.id,rev.dealer_id,$3,$4 FROM commission_entries rev
+       JOIN commission_entries src ON src.id=rev.source_entry_id AND src.dealer_id=rev.dealer_id
+       WHERE rev.id=$1 AND rev.dealer_id=$2 AND rev.entry_kind='REVERSAL' AND rev.amount<0
+       AND rev.currency='TRY' AND src.calculation_source='DEALER_NETWORK_V1'
+       ON CONFLICT DO NOTHING RETURNING reversal_id`,[id,owner,actor,note.trim()]);
+     if(!added.rowCount)throw new ConflictException('Kesinti bulunamadı veya daha önce itiraz edildi.');
+     await c.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id) VALUES($1,'dealer.offset.disputed','commission_entry',$2)",[actor,id]);
+     return {ok:true};
+   });
+ }
+ async decideOffset(actor:string,id:string,decision:'ACCEPTED'|'REJECTED',note:string){
+   if(note.trim().length<5)throw new ConflictException('Karar gerekçesini yazın.');
+   return this.db.transaction(async c=>{
+     await c.query('SELECT id FROM dealers WHERE id=(SELECT dealer_id FROM dealer_network_objections WHERE reversal_id=$1) FOR UPDATE',[id]);
+     const updated=await c.query(`UPDATE dealer_network_objections SET decision=$2,decision_note=$3,decided_by=$4,decided_at=now()
+       WHERE reversal_id=$1 AND decision IS NULL AND submitted_by<>$4 RETURNING dealer_id`,[id,decision,note.trim(),actor]);
+     if(!updated.rowCount)throw new ConflictException('Bekleyen itiraz bulunamadı. Listeyi yenileyin.');
+     await c.query("INSERT INTO audit_logs(actor_user_id,action,entity_type,entity_id,metadata) VALUES($1,'dealer.offset.decided','commission_entry',$2,$3)",[actor,id,{decision}]);
+     return {ok:true};
+   });
+ }
  private async dealerForUser(userId:string,client:WalletClient=this.db) {
   const row=(await client.query<{dealer_id:string}>(`SELECT a.dealer_id FROM dealer_user_accounts a JOIN dealers d ON d.id=a.dealer_id
     WHERE a.user_id=$1 AND d.status='ACTIVE' AND d.archived_at IS NULL`,[userId])).rows[0];

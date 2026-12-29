@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {snapshotShares}=require('../../apps/api/src/dealers/order-shares.ts');
-module.exports=async ({db,network,director,manager,me,next,leaf,child,offer,productId,createOrder,row,query,propose,accept})=>{
+module.exports=async ({db,network,director,manager,me,next,leaf,child,shop,offer,productId,createOrder,row,query,propose,accept})=>{
  const id=await createOrder('bank_transfer');
  const {order_number:n}=await row("UPDATE orders SET status='DELIVERED' WHERE id=$1 RETURNING order_number",[id]);
  const item=await row("INSERT INTO order_items(order_id,product_id,product_name,sku,quantity,unit_amount,currency) VALUES ($1,$2,'Test','Demo',5,400,'TRY') RETURNING id",[id,productId]);
@@ -89,16 +89,48 @@ module.exports=async ({db,network,director,manager,me,next,leaf,child,offer,prod
     return net;
   };
   assert.deepEqual(await budgets(),[390,60,150,300]);
+  await query(`INSERT INTO dealer_prim_requests(request_key,dealer_id,amount,status,due_date,account_holder,iban,requested_by,paid_at)
+    VALUES(gen_random_uuid(),$1,390,'PAID',current_date,'TEST','TEST',$2,now())`,[shop,me.id]);
+  assert.deepEqual(await budgets(),[0,60,150,300]);
   const refund2=await row("INSERT INTO returns(order_id,reason,status) VALUES ($1,'after','REFUNDED') RETURNING id",[sale]);
   await query("INSERT INTO return_items(return_id,order_item_id,quantity) VALUES($1,$2,1)",[refund2.id,line.id]);
   const {CommissionsService}=require('../../apps/api/src/commissions/commissions.service.ts');
   const svc=new CommissionsService(db);
   for(let i=0;i<2;i++)await svc.reverseForOrder(sale,director.id,'test',undefined,refund2.id);
   assert.equal(await total(),600);
-  assert.deepEqual(await budgets(),[260,40,100,200]);
+  assert.deepEqual(await budgets(),[-130,40,100,200]);
   await svc.reverseForOrder(sale,director.id,'cancel');
   assert.equal(await total(),0);
-  assert.deepEqual(await budgets(),[0,0,0,0]);
+  assert.deepEqual(await budgets(),[-390,0,0,0]);
+  const {DealerPayoutsService}=require('../../apps/api/src/dealers/dealer-payouts.service.ts');
+  const payouts=new DealerPayoutsService(db);
+  assert.equal((await budgets())[0],-390);
+  const mine=(await payouts.offsets(me.id)).items;
+  const first=mine.find(i=>Number(i.amount)===130);
+  assert.ok(first);
+  await assert.rejects(payouts.objectToOffset(next.id,first.id,'Başka bayi'));
+  await payouts.objectToOffset(me.id,first.id,'İade tutarını kontrol edin');
+  await assert.rejects(payouts.objectToOffset(me.id,first.id,'Tekrar'));
+  assert.equal((await budgets())[0],-390);
+  await payouts.decideOffset(director.id,first.id,'ACCEPTED','Düzeltme onayı');
+  await assert.rejects(payouts.decideOffset(director.id,first.id,'ACCEPTED','Tekrar'));
+  assert.equal((await budgets())[0],-260);
+  const second=mine.find(i=>i.id!==first.id);
+  await payouts.objectToOffset(me.id,second.id,'İkinci itiraz');
+  await payouts.decideOffset(director.id,second.id,'REJECTED','Kesinti doğru');
+  assert.equal((await budgets())[0],-260);
+  await payouts.list();
+  const later=await createOrder('bank_transfer');
+  const {order_number:laterNumber}=await row("UPDATE orders SET status='DELIVERED',total_amount=1200 WHERE id=$1 RETURNING order_number",[later]);
+  await query("UPDATE audit_logs SET metadata=$2 WHERE entity_id=$1 AND action='order.dealer.created'",[later,{dealerId:leaf}]);
+  await query("UPDATE payments SET status='SUCCEEDED',amount=1200 WHERE checkout_id=(SELECT checkout_id FROM orders WHERE id=$1)",[later]);
+  await query("INSERT INTO order_items(order_id,product_id,product_name,sku,quantity,unit_amount,currency) VALUES ($1,$2,'Test','Demo',3,400,'TRY')",[later,productId]);
+  await db.transaction(client=>snapshotShares(client,later,leaf));
+  await network.award(director,{number:laterNumber,required:90000,available:'900',company:'0'});
+  assert.deepEqual(await budgets(),[130,60,150,300]);
+  assert.equal(Number((await dealerWallet(db,shop)).eligible),-390);
+  console.log('New earnings offset prior balance without increasing current withdrawal limit OK');
+  console.log('Paid offset, cross-dealer isolation, rejected and single accepted credit OK');
   console.log('Network funding, director posting, replay, before/after refunds and cancellation OK');
  }finally{if(old===undefined)delete process.env.TREX_NETWORK_AWARDS;else process.env.TREX_NETWORK_AWARDS=old}
 }

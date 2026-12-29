@@ -11,9 +11,19 @@ class RequestPayoutDto { @IsUUID() requestKey!:string; @IsNumber({maxDecimalPlac
 class DecideDto { @IsIn(['APPROVED','REJECTED']) status!:'APPROVED'|'REJECTED'; @IsOptional() @IsString() @MaxLength(500) note?:string; }
 class PaidDto { @IsUUID() accountId!:string; @IsString() @MinLength(1) @MaxLength(160) referenceNumber!:string; }
 type UserRequest=Request&{user:RequestUser};
+class OffsetReason { @IsString() @MinLength(5) @MaxLength(500) note!:string; }
+class OffsetDecision extends OffsetReason { @IsIn(['ACCEPTED','REJECTED']) decision!:'ACCEPTED'|'REJECTED'; }
 @Controller() @UseGuards(JwtAuthGuard,RolesGuard)
 export class DealerPayoutsController {
  constructor(private readonly payouts:DealerPayoutsService) {}
+ @Get('dealer-portal/offsets') @RequireRoles(Roles.DEALER)
+ mine(@Req() req:UserRequest){return this.payouts.offsets(req.user.id);}
+ @Post('dealer-portal/offsets/:id') @RequireRoles(Roles.DEALER)
+ dispute(@Req() req:UserRequest,@Param('id',ParseUUIDPipe) id:string,@Body() body:OffsetReason){return this.payouts.objectToOffset(req.user.id,id,body.note);}
+ @Get('admin/dealer-payouts/offsets') @RequireRoles(Roles.SUPER_ADMIN)
+ offsets(){return this.payouts.offsets();}
+ @Post('admin/dealer-payouts/offsets/:id') @RequireRoles(Roles.SUPER_ADMIN)
+ resolve(@Req() req:UserRequest,@Param('id',ParseUUIDPipe) id:string,@Body() body:OffsetDecision){return this.payouts.decideOffset(req.user.id,id,body.decision,body.note);}
  @Get('dealer-portal/wallet') @RequireRoles(Roles.DEALER) wallet(@Req() req:UserRequest){return this.payouts.portal(req.user.id);}
  @Post('dealer-portal/payout-requests') @RequireRoles(Roles.DEALER) request(@Body() dto:RequestPayoutDto,@Req() req:UserRequest){return this.payouts.request(req.user.id,dto.requestKey,dto.amount);}
  @Get('admin/dealer-payouts') @RequireRoles(Roles.SUPER_ADMIN,Roles.ADMIN,Roles.FINANCE) list(){return this.payouts.list();}
