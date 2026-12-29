@@ -126,12 +126,22 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
               {m.parent_id&&byId.has(m.parent_id)&&!m.direct?' · Üst bayi '+byId.get(m.parent_id)?.company_name+' ('+byId.get(m.parent_id)?.code+')':''}</small>
           </div>
           <span className={m.status==='ACTIVE'?s.pill:s.hold}>{stateLabel[m.status]??m.status}</span>
+          {m.direct&&!director&&waiting.has(m.status)&&<div>
+            <small>Alış fiyatı onay anında ana bayiden alınır. Primi Ürün payları bölümünde belirleyin.</small>
+            {(['approve','reject'] as const).map(action=>{
+              const label=action==='approve'?'Onayla':'Reddet';
+              return <button key={action} type="button" disabled={busy||!data.canAct} onClick={()=>{
+                if(window.confirm(m.company_name+' · '+m.code+' — '+label+'?'))
+                  void run('/applications/'+m.id+'/'+action,'POST',{},action==='approve'?'Alt bayi onaylandı.':'Başvuru reddedildi.');
+              }}>{label}</button>
+            })}
+          </div>}
         </article>)}
         {!director&&!people.length&&<button disabled={busy} type="button" onClick={()=>setSection('invite')}>Davetlere geç</button>}
       </section>}
       {section==='invite'&&!director&&<section className={s.card}>
         <h3>Alt bayi daveti</h3>
-        <p>Davet 7 gün boyunca tek başvuru için geçerlidir. Müdür veya yetkili yönetici başvuruyu inceler. Yeni üye kaydı prim oluşturmaz.</p>
+        <p>Davet 7 gün boyunca tek başvuru için geçerlidir. Başvuruyu Bayi ağı bölümünden siz onaylarsınız. Alt bayiniz de kendi ekibini kurabilir. Yeni üye kaydı prim oluşturmaz.</p>
         <button type="button" disabled={!data.canAct||busy} onClick={()=>void invite()}>Yeni davet oluştur</button>
         {link&&data.invites.some(i=>i.id===link.id)&&<TeamInvitation key={link.id} url={link.url}/>}
         <h3>Açık davetler ({data.invites.length})</h3>

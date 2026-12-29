@@ -1,5 +1,5 @@
 import { pendingRefundQuantity, completedRefundAmount, netItemQuantity, netOrderAmount, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from '../orders/report-order-status';
-import { changeParent, consumeInvitation, directorOnly, lockNetwork, requireActiveBranch } from './dealer-network';
+import { changeParent, consumeInvitation, directorOnly, lockNetwork, ownDealer, requireActiveBranch } from './dealer-network';
 import { reportPeriod } from '../orders/report-period';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
@@ -135,7 +135,7 @@ export class DealersService {
     return this.db.transaction(async client=>{
       const {rows:[dealer]}=await client.query(`SELECT d.dealer_level_id,d.price_group_id,l.sort_order
         FROM dealers d JOIN dealer_levels l ON l.id=d.dealer_level_id
-        WHERE d.id=$1 AND d.archived_at IS NULL AND d.status='ACTIVE' AND l.is_active FOR UPDATE OF d FOR SHARE OF l`,[dealerId]);
+        WHERE d.id=$1 AND d.archived_at IS NULL AND d.parent_dealer_id IS NULL AND d.status='ACTIVE' AND l.is_active FOR UPDATE OF d FOR SHARE OF l`,[dealerId]);
       if(!dealer||dealer.dealer_level_id!==currentId) throw new ConflictException('Bayi veya seviye değişti. Listeyi yenileyin.');
       const {rows:[next]}=await client.query('SELECT id FROM dealer_levels WHERE is_active AND sort_order>$1 ORDER BY sort_order LIMIT 1 FOR SHARE',[dealer.sort_order]);
       if(!next||next.id!==nextId) throw new ConflictException('Yalnız bir sonraki aktif seviyeye geçilebilir.');
@@ -145,11 +145,26 @@ export class DealersService {
       return {id:dealerId,levelId:nextId};
     });
   }
-  async setLevel(dealerId:string,levelId:string|null|undefined,actor:RequestUser) { if(levelId) { const level=await this.db.query('SELECT 1 FROM dealer_levels WHERE id=$1 AND is_active=true',[levelId]); if(!level.rowCount) throw new NotFoundException('Aktif bayi seviyesi bulunamadı'); } const result=await this.db.query<{id:string}>('UPDATE dealers SET dealer_level_id=$1,price_group_id=NULL,updated_at=now() WHERE id=$2 RETURNING id',[levelId??null,dealerId]); if(!result.rowCount) throw new NotFoundException('Bayi bulunamadı'); await this.audit(actor,'dealer.level_changed',dealerId); return result.rows[0]; }
+  async setLevel(dealerId:string,levelId:string|null|undefined,actor:RequestUser) { if(levelId) { const level=await this.db.query('SELECT 1 FROM dealer_levels WHERE id=$1 AND is_active=true',[levelId]); if(!level.rowCount) throw new NotFoundException('Aktif bayi seviyesi bulunamadı'); } const result=await this.db.query<{id:string}>('UPDATE dealers SET dealer_level_id=$1,price_group_id=NULL,updated_at=now() WHERE id=$2 AND parent_dealer_id IS NULL RETURNING id',[levelId??null,dealerId]); if(!result.rowCount) throw new NotFoundException('Bayi bulunamadı'); await this.audit(actor,'dealer.level_changed',dealerId); return result.rows[0]; }
   async updateStatus(dealerId: string, status: DealerStatus, actor: RequestUser) {
     const changed = await this.db.transaction(async client => {
       await lockNetwork(client);
-      if (status === DealerStatus.ACTIVE) {
+      if(actor.role==='DEALER'){
+        if(status!==DealerStatus.ACTIVE && status!==DealerStatus.REJECTED) throw new ForbiddenException();
+        const parent=await ownDealer(client,actor,true);
+        await requireActiveBranch(client,parent.id);
+        const child=await client.query(`SELECT id FROM dealers WHERE id=$1 AND parent_dealer_id=$2
+          AND status IN ('PENDING','RECEIVED','REVIEWING','DOCUMENTS_REQUESTED') AND archived_at IS NULL FOR UPDATE`,[dealerId,parent.id]);
+        if(!child.rowCount) throw new ForbiddenException('Yalnız doğrudan bağlı bekleyen başvuruları sonuçlandırabilirsiniz.');
+        if(status===DealerStatus.ACTIVE){
+          const root=await client.query(`WITH RECURSIVE chain AS (
+            SELECT id,parent_dealer_id,dealer_level_id FROM dealers WHERE id=$1
+            UNION SELECT d.id,d.parent_dealer_id,d.dealer_level_id FROM dealers d JOIN chain c ON d.id=c.parent_dealer_id
+          ) SELECT l.id FROM chain c JOIN dealer_levels l ON l.id=c.dealer_level_id AND l.is_active WHERE c.parent_dealer_id IS NULL`,[parent.id]);
+          if(!root.rows[0])throw new ConflictException('Ana bayinin aktif alış fiyatı seviyesi bulunamadı.');
+          await client.query('UPDATE dealers SET dealer_level_id=$1,price_group_id=NULL WHERE id=$2',[root.rows[0].id,dealerId]);
+        }
+      } else if (status === DealerStatus.ACTIVE) {
         const { rows: [dealer] } = await client.query<{ status: DealerStatus; parent_dealer_id:string|null; has_active_level: boolean; active_parent:boolean }>(`
           SELECT d.status,d.parent_dealer_id, EXISTS (
             SELECT 1 FROM dealers p WHERE p.id=d.parent_dealer_id AND p.status='ACTIVE' AND p.archived_at IS NULL
@@ -159,16 +174,18 @@ export class DealersService {
           FROM dealers d WHERE d.id=$1 AND d.archived_at IS NULL FOR UPDATE OF d`, [dealerId]);
         if (!dealer) throw new NotFoundException('Bayi bulunamadı');
         if(dealer.parent_dealer_id) {
-          if(actor.role==='ADMIN'){
-            const {rows:[profile]}=await client.query<{grants:string[]}>('SELECT grants FROM staff_access_profiles WHERE user_id=$1',[actor.id]);
-            if(profile&&(!profile.grants.includes('DEALERS.VIEW')||!profile.grants.includes('DEALERS.APPROVE'))) throw new ForbiddenException('Bayi onay yetkisi gerekli.');
-          }else directorOnly(actor);
+          if(dealer.status!==DealerStatus.SUSPENDED) throw new ForbiddenException('Alt bayi başvurusunu doğrudan üst bayisi onaylar.');
+          directorOnly(actor);
           await requireActiveBranch(client,dealer.parent_dealer_id);
           if(!dealer.active_parent) throw new ConflictException('Önce bağlı olduğu üst bayiyi kontrol edin.');
         }
         if (dealer.status !== DealerStatus.ACTIVE && dealer.status !== DealerStatus.SUSPENDED && !dealer.has_active_level) {
           throw new ConflictException('Başvuruyu onaylamadan önce aktif bir bayi seviyesi seçip kaydedin.');
         }
+      }
+      if(actor.role!=='DEALER' && status!==DealerStatus.ACTIVE){
+        const pending=await client.query("SELECT 1 FROM dealers WHERE id=$1 AND parent_dealer_id IS NOT NULL AND status NOT IN ('ACTIVE','SUSPENDED')",[dealerId]);
+        if(pending.rowCount)throw new ForbiddenException('Alt bayi başvurusunu doğrudan üst bayisi sonuçlandırır.');
       }
       const updated = await client.query<{ id: string; status: string }>('UPDATE dealers SET status=$1,updated_at=now() WHERE id=$2 AND archived_at IS NULL RETURNING id,status', [status, dealerId]);
       if (!updated.rowCount) throw new NotFoundException('Bayi bulunamadı');

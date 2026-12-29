@@ -1,3 +1,4 @@
+import { DealerStatus } from './dto/update-dealer-status.dto';
 import { refundExcessSql } from '../commissions/refund-audit';
 import { Body, ConflictException, Controller, Get, Headers, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
@@ -30,6 +31,12 @@ class AcceptDealerAgreementDto {
 @RequireRoles(Roles.DEALER)
 export class DealerPortalController {
   constructor(private readonly db: DatabaseService, private readonly orders: OrdersService, private readonly adminOrders: AdminOrderService, private readonly dealers?: DealersService) {}
+
+  @Post('network/applications/:id/:decision')
+  decideChild(@Req() req:UserRequest,@Param('id',ParseUUIDPipe) id:string,@Param('decision') decision:string){
+    if(!this.dealers || (decision!=='approve' && decision!=='reject'))throw new NotFoundException();
+    return this.dealers.updateStatus(id,decision==='approve'?DealerStatus.ACTIVE:DealerStatus.REJECTED,req.user);
+  }
 
   @Post('bank-account')
   async saveBankAccount(@Req() req: UserRequest, @Body() dto: CreateDealerBankAccountDto) {
