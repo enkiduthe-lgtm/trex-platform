@@ -23,9 +23,9 @@ export function RefundAudit(){
   const visible=rows?.filter(r=>r.order_number.includes(search.trim())&&(!flagged||inspect(r).review))??[];
   const totals=differences(visible);
   return <article className={styles.card}>
-    <h2>İade ve prim denetimi</h2>
-    <p>Arşiv dahil tüm dönemler taranır. Yalnız kesinleşmiş iadeler kesinti hesabına girer. Ödeme farkı, kayıtlı personel ödemesinin iade sonrası hakedişi aşan kısmıdır. Sonraki mahsupları ayrıca kontrol edin. Fazla kesinti, iade için gerekenden fazla düşülen primdir. Farkları toplamayın.</p>
-    <button type="button" disabled={busy} onClick={refresh}>{busy?'Kontrol ediliyor…':'Geçmiş iadeleri kontrol et'}</button>
+    <h2>İptal, iade ve prim denetimi</h2>
+    <p>Arşiv dahil tüm dönemler taranır. İptalde prim yazılmış ürünün tüm adedi, iadede yalnız kesinleşen adet hesaba girer. Bekleyen talepler kesilmez. Ödeme farkı, kayıtlı personel ödemesinin kalan hakedişi aşan kısmıdır. Sonraki mahsupları ayrıca kontrol edin. Farkları toplamayın.</p>
+    <button type="button" disabled={busy} onClick={refresh}>{busy?'Kontrol ediliyor…':'İptal ve iadeleri kontrol et'}</button>
     {error&&<p role="alert">{error}</p>}
     {rows&&<>
       <label>Sipariş numarası <input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
@@ -41,7 +41,7 @@ export function RefundAudit(){
       {!visible.length?<p>Gösterilecek satır yok.</p>:<div className={styles.table}><table>
         <thead><tr>{['Sipariş / SKU','Prim sahibi','Kesinleşen / Bekleyen adet','İlk prim','Eksik kesinti','Fazla kesinti','Ödenen','Ödeme farkı','Sonuç'].map(h=><th key={h}>{h}</th>)}</tr></thead>
         <tbody>{visible.map((r,i)=><tr key={i}>
-          <td>{r.order_number}{r.archived?' · Arşiv':''}<small>{r.sku}</small></td>
+          <td>{r.order_number}{r.archived?' · Arşiv':''}<small>{r.sku} · {r.cancelled?'İptal':'İade'}</small></td>
           <td>{r.role?roles[r.role]??r.role:'—'}<small>{r.recipient}</small></td>
           <td>{r.settled} / {r.pending}</td>
           <td>{amount(r.earned,r.currency)}{r.status==='PAID'&&<small>Ödendi kaydı var</small>}</td>

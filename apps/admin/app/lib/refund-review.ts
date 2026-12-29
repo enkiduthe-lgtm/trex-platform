@@ -1,4 +1,5 @@
 export type Row = {
+  cancelled?:boolean;
   order_number:string; archived:boolean; sku:string; pending:number; settled:number;
   role:string|null; recipient:string|null; currency:string|null; earned:string|null;
   over_deducted?:string|null; invalid_quantity?:boolean; paid?:string|null; paid_excess?:string|null; excess:string|null; status:string|null;
