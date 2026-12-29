@@ -104,7 +104,8 @@ export class DealerPayoutsService {
  async list() {
   return (await this.db.query(`SELECT r.*,d.company_name,d.code AS dealer_code,${scheduledDate} AS scheduled_date,
     review.sufficient AS balance_sufficient,
-    (r.status='APPROVED' AND r.due_date<=${payoutToday} AND ${paymentDay} AND review.sufficient IS TRUE) AS payment_allowed
+    (d.status='ACTIVE' AND d.archived_at IS NULL) AS dealer_active,
+    (d.status='ACTIVE' AND d.archived_at IS NULL AND r.status='APPROVED' AND r.due_date<=${payoutToday} AND ${paymentDay} AND review.sufficient IS TRUE) AS payment_allowed
     FROM dealer_prim_requests r JOIN dealers d ON d.id=r.dealer_id
     ${balanceReview}
     ORDER BY r.due_date,r.created_at`)).rows;
@@ -115,11 +116,11 @@ export class DealerPayoutsService {
  async decide(id:string,status:'APPROVED'|'REJECTED',actorId:string,note?:string) {
   return this.db.transaction(async client=>{
    const request=(await client.query<{dealer_id:string}>('SELECT dealer_id FROM dealer_prim_requests WHERE id=$1',[id])).rows[0];if(!request)throw new NotFoundException('Talep Bulunamadı');
-   await client.query('SELECT id FROM dealers WHERE id=$1 FOR UPDATE',[request.dealer_id]);
+   const dealer=await client.query("SELECT id FROM dealers WHERE id=$1 AND status='ACTIVE' AND archived_at IS NULL FOR UPDATE",[request.dealer_id]);
    const decisionNote=note?.trim()||null;
    const current=(await client.query<{status:string;amount:string;currency:string;approved_by:string|null;note:string|null}>(`
-     SELECT status,amount,currency,approved_by,note FROM dealer_prim_requests WHERE id=$1 FOR UPDATE
-   `,[id])).rows[0];
+     SELECT status,amount,currency,approved_by,note FROM dealer_prim_requests WHERE id=$1 AND dealer_id=$2 FOR UPDATE
+   `,[id,request.dealer_id])).rows[0];
    if(!current)throw new NotFoundException('Talep Bulunamadı');
    if(current.status===status){
      if(current.approved_by===actorId.toLowerCase()&&(current.note?.trim()||null)===decisionNote)
@@ -127,6 +128,7 @@ export class DealerPayoutsService {
      throw new ConflictException('Talep hakkında bu karar zaten farklı bilgilerle kaydedilmiş.');
    }
    if(status==='APPROVED'){
+     if(!dealer.rows.length)throw new ConflictException('Pasif veya arşivlenmiş bayinin prim talebi onaylanamaz.');
      if(current.status!=='REQUESTED')throw new ConflictException('Talep Bu İşlem İçin Uygun Değil');
      const balance=await dealerWallet(client,request.dealer_id,current.currency,id);
      const amount=moneyCents(current.amount);
@@ -145,8 +147,9 @@ export class DealerPayoutsService {
   if(!normalizedReference)throw new ConflictException('Havale Referansı Gerekli');
   return this.db.transaction(async client=>{
    const target=(await client.query<{dealer_id:string}>('SELECT dealer_id FROM dealer_prim_requests WHERE id=$1',[id])).rows[0];if(!target)throw new NotFoundException('Talep Bulunamadı');
-   await client.query('SELECT id FROM dealers WHERE id=$1 FOR UPDATE',[target.dealer_id]);
+   const dealer=await client.query("SELECT id FROM dealers WHERE id=$1 AND status='ACTIVE' AND archived_at IS NULL FOR UPDATE",[target.dealer_id]);
    const row=(await client.query<{dealer_id:string;status:string;amount:string;currency:string;account_holder:string;due:boolean;payment_day:boolean;finance_transaction_id:string|null}>(`SELECT *,due_date<=${payoutToday} AS due,${paymentDay} AS payment_day FROM dealer_prim_requests WHERE id=$1 FOR UPDATE`,[id])).rows[0];
+   if(!row||row.dealer_id!==target.dealer_id)throw new ConflictException('Prim talebi değişti. Listeyi yenileyin.');
    if(row.status==='PAID'){
      const saved=(await client.query<{account_id:string;reference_number:string|null}>(`
        SELECT account_id,reference_number FROM finance_transactions
@@ -156,6 +159,7 @@ export class DealerPayoutsService {
      return {id,financeTransactionId:row.finance_transaction_id,replayed:true};
    }
    if(row.status!=='APPROVED'||!row.due||!row.payment_day)throw new ConflictException('Onaylı Prim Talepleri Yalnız Ayın 5’inde Ödenebilir. Ödenmeyen Tutar Sonraki Aya Devreder.');
+   if(!dealer.rows.length)throw new ConflictException('Pasif veya arşivlenmiş bayiye prim ödenemez.');
    const balance=await dealerWallet(client,row.dealer_id,row.currency,id);
    if(moneyCents(row.amount)>moneyCents(balance.available)||moneyCents(row.amount)>moneyCents(balance.eligible))throw new ConflictException('İade Veya Kesinti Sonrası Prim Yetersiz. Talebi Reddedip Uygun Tutarla Yeniden Oluşturun.');
    const account=await client.query('SELECT id FROM finance_accounts WHERE id=$1 AND currency=$2 AND is_active=true FOR UPDATE',[accountId,row.currency]);if(!account.rowCount)throw new ConflictException('Aynı Para Biriminde Aktif Ödeme Hesabı Seçin');

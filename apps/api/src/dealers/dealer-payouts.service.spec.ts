@@ -6,7 +6,7 @@ describe('Dealer payout retry',()=>{
     const query=jest.fn()
       .mockResolvedValueOnce({rows:[{dealer_id:'dealer'}]})
       .mockResolvedValueOnce({rows:[{id:'dealer'}]})
-      .mockResolvedValueOnce({rows:[{status:'PAID',finance_transaction_id:'transaction'}]})
+      .mockResolvedValueOnce({rows:[{dealer_id:'dealer',status:'PAID',finance_transaction_id:'transaction'}]})
       .mockResolvedValueOnce({rows:saved?[saved]:[]});
     const service=new DealerPayoutsService({transaction:(work:Function)=>work({query})} as never);
     return {query,service};
@@ -86,9 +86,19 @@ describe('Dealer payout bank reference',()=>{
     if(duplicate)await expect(result).rejects.toThrow('başka bir prim ödemesinde kayıtlı');
     else await expect(result).resolves.toEqual({id:'request',financeTransactionId:'transaction'});
     expect(query).toHaveBeenNthCalledWith(5,expect.stringContaining('FOR UPDATE'),['bank','TRY']);
-    expect(query).toHaveBeenNthCalledWith(6,expect.stringContaining('btrim(t.reference_number)=$2'),['bank','DEKONT-1']);
+    expect(query).toHaveBeenNthCalledWith(6,expect.stringContaining('lower(regexp_replace(t.reference_number'),['bank','DEKONT-1']);
     expect(query).toHaveBeenCalledTimes(duplicate?6:9);
   });
+});
+
+it.each(['REQUESTED','APPROVED'])('blocks a suspended dealer before any write for %s',async status=>{
+  const query=jest.fn().mockResolvedValueOnce({rows:[{dealer_id:'dealer'}]})
+    .mockResolvedValueOnce({rows:[]})
+    .mockResolvedValueOnce({rows:[{dealer_id:'dealer',status,due:true,payment_day:true}]});
+  const service=new DealerPayoutsService({transaction:(fn:Function)=>fn({query})} as never);
+  await expect(status==='REQUESTED'?service.decide('req','APPROVED','actor'):service.pay('req','bank','ref','actor')).rejects.toThrow('Pasif');
+  expect(query.mock.calls[1][0]).toContain("status='ACTIVE' AND archived_at IS NULL FOR UPDATE");
+  expect(query).toHaveBeenCalledTimes(3);
 });
 
 describe('Dealer payout decision recovery',()=>{

@@ -8,7 +8,8 @@ export async function checkPaymentReference(client:WalletClient, accountId:strin
   const duplicate=await client.query(`
     SELECT 1 FROM finance_transactions t
     WHERE t.account_id=$1 AND t.kind='PRIME_EXPENSE' AND t.payment_status='PAID'
-      AND btrim(t.reference_number)=$2 LIMIT 1
+      AND lower(regexp_replace(t.reference_number,'[[:space:]]+','','g'))=
+          lower(regexp_replace($2::text,'[[:space:]]+','','g')) LIMIT 1
   `,[accountId,reference]);
   if(duplicate.rowCount)throw new ConflictException('Bu havale referansı aynı hesaptan yapılan başka bir prim ödemesinde kayıtlı.');
   return reference;
