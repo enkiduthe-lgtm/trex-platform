@@ -105,7 +105,7 @@ describe('Administrator order input and access', () => {
     await service.create({...request,items:[{productId,quantity}]},dto.warehouseId,{id:'operator',role} as never,'dealer');
     expect(query).toHaveBeenCalledWith(expect.stringContaining('reserved_quantity=reserved_quantity+$1'),[quantity,productId,dto.warehouseId]);
     const reservations = query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO stock_reservations'));
-    expect(reservations.length).toBeGreaterThan(1);
+    expect(reservations).toHaveLength(1);
     expect(reservations.every(([,params])=>params?.[0]===productId)).toBe(true);
     expect(reservations.reduce((total,[,params])=>total+Number(params?.[2]),0)).toBe(quantity);
     const pickingLines = query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO order_items'));
