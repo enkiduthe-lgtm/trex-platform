@@ -28,7 +28,7 @@ export function TeamOffers({data,busy,run}:Props) {
     if(saved) { setEntries({});setConfirm(''); }
   }
   async function answer(id:string,decision:'ACCEPTED'|'DECLINED'|'WITHDRAWN') {
-    const message=decision==='ACCEPTED'?'Yeni deneme payı kabul edildi.':decision==='WITHDRAWN'?'Teklif geri çekildi.':'Teklif reddedildi.';
+    const message=decision==='ACCEPTED'?'Yeni ürün payı kabul edildi.':decision==='WITHDRAWN'?'Teklif geri çekildi.':'Teklif reddedildi.';
     await run('/offers/'+id+(data.ownerId?'':'/withdraw'),'PATCH',data.ownerId?{decision}:{},message);
     setConfirm('');
   }
@@ -41,7 +41,7 @@ export function TeamOffers({data,busy,run}:Props) {
           <span>{old?tl(old.unit_cents):'İlk teklif'} → <b>{tl(t.unit_cents)} / adet</b></span>
         </div>
         <div className={s.actions}>
-          {confirm===t.id?<><span>Yeni pay kabul anından itibaren denemelerde geçerli olur.</span>
+          {confirm===t.id?<><span>Yeni pay kabulden sonraki uygun siparişlerde geçerli olur.</span>
             <button type="button" disabled={busy||!data.canAct} onClick={()=>void answer(t.id,'ACCEPTED')}>Kabulü onayla</button>
             <button type="button" className="secondary" disabled={busy} onClick={()=>setConfirm('')}>Vazgeç</button></>:
           <><button type="button" disabled={busy||!data.canAct} onClick={()=>setConfirm(t.id)}>Kabul et</button>
@@ -87,7 +87,7 @@ export function TeamOffers({data,busy,run}:Props) {
       <div key={t.id} className={s.row}><div><b>{t.partner} · {t.product_name}</b><small>{dateTime(t.created_at)} · {tl(t.unit_cents)} / adet</small></div>
         {data.canAct&&<button type="button" className="secondary" disabled={busy} onClick={()=>void answer(t.id,'WITHDRAWN')}>Geri çek</button>}
       </div>)}</section>}
-    <section className={s.card}><h3>Geçerli deneme payları</h3>
+    <section className={s.card}><h3>Kabul edilen ürün payları</h3>
       {!current.length&&<p>Henüz kabul edilmiş pay bulunmuyor.</p>}
       {current.map(t=><div className={s.row} key={t.id}><div><b>{t.product_name}</b>
         <small>{t.incoming?'Hakkım':t.outgoing?'Verdiğim pay':'Alt ekip'} · {t.partner} · {dateTime(t.decided_at!)}</small></div><strong>{tl(t.unit_cents)} / adet</strong></div>)}

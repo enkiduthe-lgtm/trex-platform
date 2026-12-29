@@ -39,8 +39,8 @@ export function TeamStatement(){
     return ()=>{here=false;controller.abort();};
   },[month,reload]);
   return <section className={s.card}>
-    <h3>Aylık paylarım · Deneme</h3>
-    <p>Siparişin kaydedildiği aya göre yalnız sizin payınız gösterilir. İade sonuçları ilgili siparişin ayına yansır. Bu tutarlar çekilebilir bakiyeye eklenmez.</p>
+    <h3>Aylık paylarım · Önizleme</h3>
+    <p>Siparişin kaydedildiği aya göre yalnız sizin payınız gösterilir. İade sonuçları ilgili siparişin ayına yansır. Çekilebilir bakiye için Primlerim bölümüne bakın.</p>
     <div className={s.actions}>
       <label>Sipariş ayı<input type="month" min="2000-01" max={currentMonth()} value={month} onChange={e=>setMonth(e.target.value)}/></label>
       <button type="button" onClick={()=>setReload(x=>x+1)}>Özeti yenile</button>

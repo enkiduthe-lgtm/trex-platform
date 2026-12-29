@@ -46,7 +46,7 @@ export function TeamOrderCheck(){
     <NetworkOffsets director/>
     <button type="button" disabled={busy} onClick={list}>Onay bekleyen teslimatları getir</button>
     {queue&&<div>
-      {!queue.enabled&&<p>Gerçek prim kaydı kapalı.</p>}
+      <p>{queue.enabled?'Gerçek prim kaydı açık. Hakediş için müdür onayı gerekir.':'Gerçek prim kaydı kapalı.'}</p>
       {!queue.numbers.length?<p>Bekleyen teslimat yok.</p>:<p>En eski 100 teslimata kadar listelenir.</p>}
       {queue.numbers.map(n=><button type="button" key={n} disabled={busy} onClick={()=>{clear();setNumber(n);setAvailable('');setCompany('');setPurpose('CUSTOMER');setQueue(undefined)}}>{n}</button>)}
     </div>}
