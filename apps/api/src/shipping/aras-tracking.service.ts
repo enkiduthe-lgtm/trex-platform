@@ -18,10 +18,21 @@ export class ArasTrackingService implements OnModuleInit,OnModuleDestroy {
   onModuleInit(){
     this.stopped=false;
     if(process.env.ARAS_TRACKING_ENABLED!=='true'||!this.query.configured())return;
-    this.timer=setInterval(()=>{void this.sync().catch(()=>this.logger.warn('Aras Otomatik Takip Kontrolü Tamamlanamadı'));},300_000);
-    this.timer.unref();void this.sync().catch(()=>this.logger.warn('Aras İlk Takip Kontrolü Tamamlanamadı'));
+    void this.poll();
   }
-  onModuleDestroy(){this.stopped=true;if(this.timer)clearInterval(this.timer);}
+  private async poll(){
+    if(this.stopped)return;
+    let delay=300_000;
+    try{
+      const result=await this.sync();
+      // A full batch may have more due shipments. SQL still throttles each shipment.
+      if(result.checked===20||('busy' in result&&result.busy))delay=30_000;
+    }catch{this.logger.warn('Aras Otomatik Takip Kontrolü Tamamlanamadı');}
+    if(this.stopped)return;
+    this.timer=setTimeout(()=>void this.poll(),delay);
+    this.timer.unref();
+  }
+  onModuleDestroy(){this.stopped=true;if(this.timer)clearTimeout(this.timer);}
   async sync(orderId?:string,actor?:RequestUser){
     if(actor&&actor.role!=='SUPER_ADMIN'){
       if(actor.role!=='ADMIN'||!orderId)throw new ForbiddenException('Toplu Aras Kontrolünü Yalnız Müdür Başlatabilir');
@@ -47,8 +58,8 @@ export class ArasTrackingService implements OnModuleInit,OnModuleDestroy {
         "AND o.archived_at IS NULL AND o.status IN ('PROCESSING','SHIPPED') AND s.provider_reference IS NOT NULL",
         `AND (${reportOrderStatus})<>'REFUNDED'`,
         'AND ($1::uuid IS NULL OR s.order_id=$1)',
-        "AND ($1::uuid IS NOT NULL OR s.tracking_checked_at IS NULL OR s.tracking_checked_at<now()-interval '5 minutes')",
-        'ORDER BY s.tracking_checked_at NULLS FIRST,s.created_at,s.id LIMIT 20',
+        "AND ($1::uuid IS NOT NULL OR s.tracking_checked_at IS NULL OR s.tracking_checked_at<=now()-interval '5 minutes')",
+        'ORDER BY COALESCE(s.tracking_checked_at,s.created_at),s.created_at,s.id LIMIT 20',
       ].join(' '),[orderId??null]);
       for(const row of rows.rows){
         if(!await this.renew(token))return {busy:true,configured:true,checked,updated,failed};

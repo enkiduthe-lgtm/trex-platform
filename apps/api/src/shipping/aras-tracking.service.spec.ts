@@ -97,6 +97,32 @@ describe('Aras tracking orchestration',()=>{
   it.each(['DEALER','CUSTOMER','FINANCE','WAREHOUSE'])('does not query data for a %s caller',async role=>{
     const s=setup();await expect(s.service.sync('selected-order',{id:'actor',role} as never)).rejects.toThrow();expect(s.db.query).not.toHaveBeenCalled();
   });
+  it('drains a full batch after 30 seconds and stops after shutdown',async()=>{
+    const prior=process.env.ARAS_TRACKING_ENABLED;
+    process.env.ARAS_TRACKING_ENABLED='true';
+    jest.useFakeTimers();
+    const s=setup();
+    try{
+      for(let i=1;i<20;i++)s.rows.push({...s.rows[0],id:String(i)});
+      s.service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(s.query.query).toHaveBeenCalledTimes(20);
+      s.rows.splice(1);
+      await jest.advanceTimersByTimeAsync(29_999);
+      expect(s.query.query).toHaveBeenCalledTimes(20);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(s.query.query).toHaveBeenCalledTimes(21);
+      const sql=s.db.query.mock.calls.find(([q])=>q.startsWith('SELECT s.id'))![0];
+      expect(sql).toContain("tracking_checked_at<=now()-interval '5 minutes'");
+      expect(sql).toContain('ORDER BY COALESCE(s.tracking_checked_at,s.created_at)');
+      s.service.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(600_000);
+      expect(s.query.query).toHaveBeenCalledTimes(21);
+    }finally{
+      s.service.onModuleDestroy();jest.useRealTimers();
+      if(prior===undefined)delete process.env.ARAS_TRACKING_ENABLED;else process.env.ARAS_TRACKING_ENABLED=prior;
+    }
+  });
   it('starts and stops the existing free in-process schedule',async()=>{
     const prior=process.env.ARAS_TRACKING_ENABLED;process.env.ARAS_TRACKING_ENABLED='true';jest.useFakeTimers();
     try{const s=setup();s.rows.length=0;s.service.onModuleInit();await jest.advanceTimersByTimeAsync(0);expect(s.db.query.mock.calls.filter(([sql])=>sql.startsWith('INSERT INTO background_job_leases'))).toHaveLength(1);
