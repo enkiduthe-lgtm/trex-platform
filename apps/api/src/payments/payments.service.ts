@@ -13,6 +13,43 @@ import {snapshotShares} from '../dealers/order-shares';
 @Injectable()
 export class PaymentsService {
   constructor(private readonly db: DatabaseService, private readonly provider: MockPaymentProvider, private readonly paytr?: PaytrPaymentProvider) {}
+  private async releaseFailedStoreCart(client:PoolClient,paymentId:string){
+    const {rows:[cart]}=await client.query<{id:string}>(`SELECT s.id FROM checkout_sessions s
+      JOIN payments p ON p.checkout_id=s.id
+      WHERE p.id=$1 AND p.provider='paytr' AND p.status='FAILED'
+      AND s.referral_dealer_id IS NOT NULL AND s.status='OPEN'
+      AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.checkout_id=s.id)
+      FOR UPDATE OF s`,[paymentId]);
+    if(!cart)return;
+    const held=await client.query<{id:string;product_id:string;warehouse_id:string;quantity:number}>(`SELECT id,product_id,warehouse_id,quantity
+      FROM stock_reservations WHERE reference_type='checkout' AND reference_id=$1 AND status='ACTIVE'
+      ORDER BY product_id,warehouse_id,id FOR UPDATE`,[cart.id]);
+    for(const r of held.rows){
+      const stock=await client.query(`UPDATE inventory SET reserved_quantity=reserved_quantity-$1,updated_at=now()
+        WHERE product_id=$2 AND warehouse_id=$3 AND reserved_quantity>=$1 RETURNING product_id`,[r.quantity,r.product_id,r.warehouse_id]);
+      if(!stock.rowCount)throw new ConflictException('Ayrılan stok doğrulanamadı.');
+      await client.query("UPDATE stock_reservations SET status='RELEASED',released_at=now() WHERE id=$1",[r.id]);
+      await client.query(`INSERT INTO inventory_movements(product_id,warehouse_id,movement_type,quantity_delta,reference_type,reference_id)
+        VALUES($1,$2,'RELEASE',0,'stock_reservation',$3)`,[r.product_id,r.warehouse_id,r.id]);
+    }
+    await client.query("UPDATE checkout_sessions SET status='EXPIRED' WHERE id=$1",[cart.id]);
+  }
+  async storeStatus(checkoutId:string,guestKey:string){
+    const {rows:[row]}=await this.db.query<{provider:string|null;status:string|null;order_number:string|null;payable:boolean}>(
+      `SELECT p.provider,p.status,o.order_number,(s.status='OPEN' AND s.expires_at>now()) AS payable
+       FROM checkout_sessions s JOIN carts c ON c.id=s.cart_id
+       LEFT JOIN payments p ON p.checkout_id=s.id
+       LEFT JOIN orders o ON o.checkout_id=s.id AND o.archived_at IS NULL
+       WHERE s.id=$1 AND s.referral_dealer_id IS NOT NULL AND c.session_key_hash=$2`,
+      [checkoutId,createHash('sha256').update(guestKey).digest('hex')]);
+    if(!row)throw new NotFoundException('Ödeme bulunamadı.');
+    if(!row.provider)return {status:row.payable?'NOT_STARTED':'EXPIRED'};
+    if(row.provider!=='paytr')return {status:'REVIEW'};
+    if(row.status==='SUCCEEDED'&&row.order_number)return {status:'PAID',orderNumber:row.order_number};
+    if(row.status==='FAILED')return {status:'FAILED'};
+    return {status:row.status==='PENDING'&&row.payable?'PENDING':'REVIEW'};
+  }
+
   async initialize(checkoutId: string, guestKey: string, userIp = '127.0.0.1') {
     const usePaytr = process.env.PAYMENT_PROVIDER === 'paytr'; if (!usePaytr) assertMockIntegrationAllowed('PAYMENT_PROVIDER');
     const checkout = await this.db.query<{ id: string; total_amount: string; currency: string }>("SELECT s.id,s.total_amount,s.currency FROM checkout_sessions s JOIN carts c ON c.id=s.cart_id WHERE s.id=$1 AND s.status='OPEN' AND s.expires_at>now() AND c.session_key_hash=$2", [checkoutId,createHash('sha256').update(guestKey).digest('hex')]);
@@ -145,6 +182,7 @@ export class PaymentsService {
         if (recorded.status !== 'PENDING') throw new ConflictException('PayTR ödeme durumu ile bildirim uyuşmuyor.');
         await client.query(`UPDATE payments SET status='FAILED' WHERE id=$1 AND status='PENDING'`, [payment.rows[0].id]);
         await client.query(`UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1 AND status='PENDING'`, [payment.rows[0].id]);
+        if(!order)await this.releaseFailedStoreCart(client,payment.rows[0].id);
         await client.query('INSERT INTO audit_logs(action,entity_type,entity_id) VALUES ($1,$2,$3)', ['payment.failed','payment',payment.rows[0].id]);
         return { response: 'OK', accepted: true, matched: true };
       }

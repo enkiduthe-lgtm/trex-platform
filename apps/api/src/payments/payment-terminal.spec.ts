@@ -38,7 +38,9 @@ describe('PayTR terminal payment safeguards',()=>{
     expect(complete).not.toHaveBeenCalled();
     expect(query.mock.calls[3][0]).toContain("UPDATE payments SET status='FAILED'");
     expect(query.mock.calls[4][0]).toContain("UPDATE payment_attempts SET status='FAILED'");
-    expect(query.mock.calls[5][1]).toEqual(['payment.failed','payment','payment']);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('s.referral_dealer_id IS NOT NULL'),['payment']);
+    expect(query).not.toHaveBeenCalledWith(expect.stringContaining('UPDATE inventory'),expect.anything());
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO audit_logs'),['payment.failed','payment','payment']);
   });
   it('does not acknowledge when the atomic failure write fails',async()=>{
     const {service,query}=setup('PENDING');

@@ -20,11 +20,36 @@ export default function Page(){
 function Shop({token}:{token:string}){
  const [catalog,set]=useState<Catalog>(),[qty,change]=useState<Record<string,number>>({});
  const [method,pay]=useState('TRANSFER'),[error,warn]=useState(''),[order,finish]=useState(''),[busy,lock]=useState(false);
+ const storageKey='trex-store-card-'+token;
+ const [recovery,restore]=useState('');
+ function forget(){try{sessionStorage.removeItem(storageKey)}catch{/* private browser */}}
+ async function inspect(){
+   if(!attempt.current)return;
+   lock(true);warn('');restore('CHECKING');
+   try{
+     const result=await request('payments/store-status',attempt.current);
+     if(result.status==='PAID'&&result.orderNumber){finish(result.orderNumber);forget();return}
+     restore(result.status||'REVIEW');
+   }catch{restore('UNKNOWN')}
+   finally{lock(false)}
+ }
  const pending=useRef<{key:string;body:Record<string,unknown>;guestKey:string}|null>(null);
  const attempt=useRef<{checkoutId:string;guestKey:string}|null>(null),sending=useRef(false);
  useEffect(()=>{
   let here=true;
   const path='shops/'+encodeURIComponent(token);
+  const recover=()=>{
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(storageKey)||'null');
+      if(saved?.checkoutId&&saved?.guestKey){
+        attempt.current={checkoutId:saved.checkoutId,guestKey:saved.guestKey};
+        pay('CARD');void inspect();
+      }
+    }catch{/* session storage unavailable */}
+  };
+  recover();
+  const back=(e:PageTransitionEvent)=>{if(e.persisted)recover()};
+  window.addEventListener('pageshow',back);
   request(path).then((v:Catalog)=>{
     if(!here)return;
     set(v);
@@ -33,11 +58,22 @@ function Shop({token}:{token:string}){
     else if(chosen)warn('Paylaşılan ürün şu anda satışta değil.');
     void request(path+'/visit',{}).catch(()=>{});
   }).catch(()=>{if(here)warn('Mağaza açılamadı. Bağlantıyı kontrol edin.')});
-  return ()=>{here=false};
+  return ()=>{here=false;window.removeEventListener('pageshow',back)};
  },[token]);
  const products=catalog?.products||[];
  const subtotal=products.reduce((a,p)=>a+Math.round(Number(p.amount)*100)*(qty[p.id]||0),0);
  const fee=method==='COD'?Math.round(Number(catalog?.cod)*100):0;
+ async function openCard(){
+   if(!attempt.current)return;
+   try{sessionStorage.setItem(storageKey,JSON.stringify(attempt.current))}catch{/* keep in memory */}
+   lock(true);
+   try{
+    const {redirectUrl}=await request('payments/initialize',attempt.current);
+    if(typeof redirectUrl!=='string'||!/^https:\/\/www\.paytr\.com\/odeme\/guvenli\/[\w-]+$/.test(redirectUrl))throw new Error();
+    location.assign(redirectUrl);
+   }catch{await inspect()}
+   finally{lock(false)}
+ }
  async function submit(event:FormEvent<HTMLFormElement>){
    event.preventDefault();
    if(!catalog||sending.current||!subtotal)return;
@@ -58,9 +94,7 @@ function Shop({token}:{token:string}){
      pending.current=null;
     }
     if(method==='CARD'){
-     const {redirectUrl}=await request('payments/initialize',attempt.current);
-     if(!/^https:\/\/www\.paytr\.com\/odeme\/guvenli\/[\w-]+$/.test(redirectUrl))throw new Error();
-     location.assign(redirectUrl);return;
+     await openCard();return;
     }
     const result=await request('payments/manual',{...attempt.current,method});
     if(!result.orderNumber)throw new Error();
@@ -72,7 +106,21 @@ function Shop({token}:{token:string}){
  }
  return <main className={s.page}><form className={s.card} onSubmit={submit}>
  <strong>TREX TEA</strong>
- {order?<section role="status"><h1>Siparişiniz alındı</h1><p>{order}</p>{method==='TRANSFER'&&<p>Havale onayı bekleniyor. Açıklamaya sipariş numaranızı yazın.</p>}</section>:catalog?<>
+ {order?<section role="status"><h1>Siparişiniz alındı</h1><p>{order}</p>{method==='TRANSFER'&&<p>Havale onayı bekleniyor. Açıklamaya sipariş numaranızı yazın.</p>}</section>:recovery?<section aria-live="polite">
+ <h1>Online ödeme</h1>
+ <p>{({
+   CHECKING:'Ödeme kaydı kontrol ediliyor…',
+   NOT_STARTED:'Bu sepet için ödeme kaydı yok. Aynı sepetten devam edebilirsiniz.',
+   FAILED:'Ödeme başarısız oldu. Yeni bir sepet hazırlayabilirsiniz.',
+   EXPIRED:'Ödeme başlamadan sepetin süresi doldu.',
+   PENDING:'PayTR sonucu bekleniyor. Tekrar ödeme yapmayın.',
+   REVIEW:'Ödemeniz için destek ekibiyle görüşün. Tekrar ödeme yapmayın.'
+ } as Record<string,string>)[recovery]||'Ödeme bilgisi alınamadı. Yeni sipariş vermeden tekrar kontrol edin.'}</p>
+ {['FAILED','EXPIRED'].includes(recovery)?
+ <button type="button" onClick={()=>{forget();location.reload()}}>Ürünlere dön</button>:
+ recovery==='NOT_STARTED'?<button type="button" disabled={busy} onClick={openCard}>Aynı sepetle PayTR’ye geç</button>:
+ <button type="button" disabled={busy} onClick={inspect}>Ödeme durumunu kontrol et</button>}
+ </section>:catalog?<>
  <h1>Ürün seçimi</h1><p>Bu sipariş {catalog.code} kodlu bayinin yönlendirmesiyle kaydedilir.</p>
  <fieldset disabled={busy||!!attempt.current||!!pending.current}>
  {products.length===0&&<p>Şu an satışta ürün yok.</p>}
