@@ -16,7 +16,7 @@ import { AdminOrderService } from '../orders/admin-order.service';
 import { CreateAdminOrderDto } from '../orders/dto/create-admin-order.dto';
 import { dealerWallet } from '../commissions/dealer-wallet';
 
-import { dealerOwnsOrder } from './dealer-ownership';
+import { dealerOwnsOrder, dealerInvoiceSource } from './dealer-ownership';
 import { DealersService } from './dealers.service';
 import { CreateDealerBankAccountDto } from './dto/dealer-commercial.dto';
 
@@ -83,21 +83,13 @@ export class DealerPortalController {
 
   @Get('orders/:id/invoice/pdf') @Header('Cache-Control','private, no-store')
   async dealerInvoice(@Req() req:UserRequest,@Param('id',ParseUUIDPipe) id:string){
-    const result=await this.db.query(`SELECT inv.provider_invoice_id FROM orders o JOIN LATERAL (SELECT inv.provider_invoice_id FROM order_invoices inv JOIN dealer_user_accounts ua ON ua.user_id=$1 JOIN dealers billed ON billed.id=ua.dealer_id
- WHERE inv.order_id=o.id AND inv.provider_status='ISSUED' AND inv.provider_invoice_id IS NOT NULL
- AND billed.status='ACTIVE' AND billed.archived_at IS NULL AND trim(billed.tax_number) ~ '^[0-9]{10,11}$'
- AND trim(billed.tax_number)=trim(CASE WHEN inv.customer_type='INDIVIDUAL' THEN inv.identity_number ELSE inv.tax_number END)
- AND EXISTS(SELECT 1 FROM audit_logs al WHERE al.entity_id=o.id::text AND al.entity_type='order' AND al.action='order.dealer.created' AND lower(al.metadata->>'dealerId')=ua.dealer_id::text)) inv ON true WHERE o.id=$2 AND o.archived_at IS NULL AND ${dealerOwnsOrder}`,[req.user.id,id]);
-    if(!result.rows[0])throw new NotFoundException('Bayi faturası bulunamadı.');
+    const result=await this.db.query(`SELECT inv.provider_invoice_id FROM orders o JOIN LATERAL (SELECT inv.provider_invoice_id ${dealerInvoiceSource}) inv ON true WHERE o.id=$2 AND o.archived_at IS NULL AND ${dealerOwnsOrder}`,[req.user.id,id]);
+    if(result.rows.length!==1||!result.rows[0]?.provider_invoice_id)throw new NotFoundException('Bayi faturası bulunamadı.');
     return this.orders.invoicePdf(id,result.rows[0].provider_invoice_id);
   }
   @Get('orders')
   async listOrders(@Req() req: UserRequest) {
-    const result = await this.db.query(`SELECT o.id,o.order_number,EXISTS(SELECT 1 FROM order_invoices inv JOIN dealer_user_accounts ua ON ua.user_id=$1 JOIN dealers billed ON billed.id=ua.dealer_id
- WHERE inv.order_id=o.id AND inv.provider_status='ISSUED' AND inv.provider_invoice_id IS NOT NULL
- AND billed.status='ACTIVE' AND billed.archived_at IS NULL AND trim(billed.tax_number) ~ '^[0-9]{10,11}$'
- AND trim(billed.tax_number)=trim(CASE WHEN inv.customer_type='INDIVIDUAL' THEN inv.identity_number ELSE inv.tax_number END)
- AND EXISTS(SELECT 1 FROM audit_logs al WHERE al.entity_id=o.id::text AND al.entity_type='order' AND al.action='order.dealer.created' AND lower(al.metadata->>'dealerId')=ua.dealer_id::text)) AS dealer_invoice,${orderQueueStatusSql} AS status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${pendingRefundQuantity('order')} AS pending_refund_quantity,o.total_amount,
+    const result = await this.db.query(`SELECT o.id,o.order_number,EXISTS(SELECT 1 ${dealerInvoiceSource}) AS dealer_invoice,${orderQueueStatusSql} AS status,${hasOpenFulfillmentReturn} AS fulfillment_hold,${pendingRefundQuantity('order')} AS pending_refund_quantity,o.total_amount,
       (${canCancelOrder} AND EXISTS (SELECT 1 FROM audit_logs a WHERE a.entity_id=o.id::text AND a.entity_type='order'
         AND a.actor_user_id=$1 AND a.action='order.dealer.created')) AS can_cancel,
       ${completedRefundAmount}::text AS refunded_amount,${netOrderAmount}::text AS net_amount,o.cod_service_fee,o.currency,o.created_at,

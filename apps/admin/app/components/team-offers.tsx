@@ -53,7 +53,7 @@ export function TeamOffers({data,busy,run}:Props) {
       <h3>{title}</h3>
       <p>Her ürün için tek adet üzerinden TL girin. Boş bıraktığınız satırlar korunur. Kabul edilene kadar önceki pay geçerlidir.</p>
       {!options.length?<p className={s.muted}>Teklif verebileceğiniz aktif bayi yok.</p>:
-        !data.products.length?<p className={s.muted}>Paylaşım için önce size tanımlanan ürün payını kabul edin.</p>:
+        !data.products.length?<p className={s.muted}>Teklif verilebilecek aktif ürün bulunamadı.</p>:
         <>
           <label>Bayi seçin<select value={child} disabled={busy} onChange={e=>{setChild(e.target.value);setEntries({});setConfirm('');}}>
             <option value="">Bayi seçin</option>
