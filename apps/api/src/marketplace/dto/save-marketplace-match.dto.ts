@@ -1,4 +1,4 @@
-import { IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class SaveMarketplaceMatchDto {
   @IsString() @MinLength(1) @MaxLength(200)
@@ -9,4 +9,7 @@ export class SaveMarketplaceMatchDto {
 
   @Matches(/^[a-f0-9]{64}$/)
   revision!: string;
+
+  @IsOptional() @IsUUID()
+  previousProductId?: string;
 }

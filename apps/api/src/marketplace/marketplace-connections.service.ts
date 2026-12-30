@@ -292,22 +292,28 @@ export class MarketplaceConnectionsService {
     return {environment: connection.environment, revision: connection.revision, matches: rows.slice(0,pageSize), hasNext: rows.length > pageSize};
   }
 
-  async saveMatch(provider: string, sku: string, productId: string, revision: string, user: RequestUser, listing=false) {
+  async saveMatch(provider: string, sku: string, productId: string, revision: string, user: RequestUser, listing=false, previousProductId?:string) {
     const connection = await this.getConnection(provider);
     if (revision !== connection.revision) throw new ConflictException('Mağaza ayarları değişti. Ürün listesini yeniden yükleyin.');
     const result = listing&&connection.provider==='HEPSIBURADA' ? await this.fetchProductPage(connection,0,50,AbortSignal.timeout(8000),sku,true) : await this.fetchProducts(connection, 0, 50, sku);
     this.requireProducts(result, connection.environment);
-    const external = result.products.find(product => product.sku === sku);
+    const candidates=result.products.filter(product=>product.sku===sku);
+    if(candidates.length>1)throw new ConflictException('Mağazada bu stok kodu birden fazla ürün için kullanılıyor. Eşleştirme yapılmadı.');
+    const external=candidates[0];
     if (!external) throw new BadRequestException('Bu stok kodu seçili mağazanın ürün listesinde bulunamadı.');
     return this.db.transaction(async client => {
       await this.assertCurrentConnection(client, connection);
       const product = await client.query("SELECT 1 FROM products WHERE id=$1 AND status='ACTIVE' FOR SHARE", [productId]);
       if (!product.rowCount) throw new BadRequestException('Aktif TREX ürünü bulunamadı.');
-      await client.query(`INSERT INTO marketplace_product_matches(provider,environment,account_key,external_sku,product_id)
-        VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,environment,account_key,external_sku)
-        DO UPDATE SET product_id=EXCLUDED.product_id,updated_at=now()`,[connection.provider,connection.environment,connection.accountKey,external.sku,productId]);
+      const args=[connection.provider,connection.environment,connection.accountKey,external.sku,productId];
+      const saved=previousProductId
+        ? await client.query(`UPDATE marketplace_product_matches SET product_id=$5,updated_at=now()
+            WHERE provider=$1 AND environment=$2 AND account_key=$3 AND external_sku=$4 AND product_id=$6`,[...args,previousProductId])
+        : await client.query(`INSERT INTO marketplace_product_matches(provider,environment,account_key,external_sku,product_id)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,environment,account_key,external_sku) DO NOTHING`,args);
+      if(saved.rowCount!==1)throw new ConflictException('Eşleştirme başka bir oturumda değişti. Listeyi yenileyip tekrar kontrol edin.');
       await this.audit(client, user, 'marketplace.product.matched', connection.provider,
-        { environment: connection.environment, sku: external.sku, productId });
+        { environment: connection.environment, sku: external.sku, productId,previousProductId:previousProductId??null });
       return {sku: external.sku, productId};
     });
   }

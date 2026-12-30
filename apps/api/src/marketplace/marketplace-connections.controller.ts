@@ -106,7 +106,7 @@ export class MarketplaceConnectionsController {
 
   @Put(':provider/matches')
   match(@Query('source') source:string|undefined,@Param('provider') provider: string, @Body() dto: SaveMarketplaceMatchDto, @Req() req: UserRequest) {
-    return this.connections.saveMatch(provider, dto.sku.trim(), dto.productId, dto.revision, req.user, source==='listing');
+    return this.connections.saveMatch(provider, dto.sku.trim(), dto.productId, dto.revision, req.user, source==='listing',dto.previousProductId);
   }
 
   @Delete(':provider/matches')

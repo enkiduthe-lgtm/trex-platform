@@ -97,6 +97,21 @@ describe('Marketplace product matches', () => {
     await expect(service.removeMatch('HEPSIBURADA','TEA-01','trex-id','stale-revision',actor)).rejects.toThrow('Mağaza ayarları değişti');
   });
 
+  it.each([undefined,'old-id'])('rejects stale mappings without audit writes (%s)',async previous=>{
+    const {service,query}=setup('sandbox',{merchantId:'shop-id',username:'test-user',password:'test-password'});
+    global.fetch=jest.fn().mockImplementation(async()=>new Response(JSON.stringify({listings:[{merchantSku:'TEA'}]})));
+    const {revision}=await service.catalog('HEPSIBURADA',0,undefined,true);
+    const original=query.getMockImplementation()!;
+    query.mockImplementation(async(sql:string)=>/^(INSERT INTO|UPDATE) marketplace_product_matches/.test(sql)?{rows:[],rowCount:0}:original(sql));
+    await expect(service.saveMatch('HEPSIBURADA','TEA','new-id',revision,{} as never,true,previous)).rejects.toThrow('başka bir oturumda');
+    expect(query.mock.calls.some(([sql])=>sql.includes('INSERT INTO audit_logs'))).toBe(false);
+  });
+  it('blocks ambiguous merchant SKUs before saving a listing',async()=>{
+    const {service}=setup('sandbox',{merchantId:'shop-id',username:'test-user',password:'test-password'});
+    global.fetch=jest.fn().mockImplementation(async()=>new Response(JSON.stringify({listings:[{merchantSku:'TEA'},{merchantSku:'TEA'}]})));
+    const {revision}=await service.catalog('HEPSIBURADA',0,undefined,true);
+    await expect(service.saveMatch('HEPSIBURADA','TEA','new-id',revision,{} as never,true)).rejects.toThrow('birden fazla');
+  });
   it('shows stored matches during a marketplace outage', async () => {
     const {service,query} = setup('sandbox',{merchantId:'shop-id',username:'test-user',password:'test-password'});
     const match = {sku:'TEA-01',productId:'trex-id',name:'Trex Tea',localSku:'TEA',status:'ACTIVE'};

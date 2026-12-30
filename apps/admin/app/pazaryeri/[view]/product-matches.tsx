@@ -78,7 +78,8 @@ export function ProductMatches() {
     setError('');
     setMessage('');
     try {
-      await api(`/admin/marketplace-connections/${provider}/matches${listing&&provider==='HEPSIBURADA'&&method==='PUT'?'?source=listing':''}`, {method,body:JSON.stringify({sku,productId,revision:catalog.revision})});
+      await api(`/admin/marketplace-connections/${provider}/matches${listing&&provider==='HEPSIBURADA'&&method==='PUT'?'?source=listing':''}`, {method,body:JSON.stringify({sku,productId,revision:catalog.revision,
+        previousProductId:method==='PUT'&&Object.hasOwn(catalog.matches,sku)?catalog.matches[sku]:undefined})});
       setCatalog(current => {
         if (!current) return current;
         const matches = {...current.matches};
