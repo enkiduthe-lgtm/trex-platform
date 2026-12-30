@@ -1,6 +1,7 @@
 'use client';
 import {useParams} from 'next/navigation';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {ShopPhoto} from '../../components/shop-photo';
 import s from '../../components/shop.module.css';
 
 type Catalog={products:{id:string;name:string;amount:string}[];code:string;legal:{code:string;title:string;version:string;body:string}[];warehouse:string;cod:string;card:boolean};
@@ -124,8 +125,8 @@ function Shop({token}:{token:string}){
  <h1>Ürün seçimi</h1><p>Bu sipariş {catalog.code} kodlu bayinin yönlendirmesiyle kaydedilir.</p>
  <fieldset disabled={busy||!!attempt.current||!!pending.current}>
  {products.length===0&&<p>Şu an satışta ürün yok.</p>}
- {products.map(p=><article key={p.id}><img src={'/v1/assets/product/'+p.id} alt={p.name} loading="lazy" width="132" height="132" style={{objectFit:'contain',background:'#fff',borderRadius:14,maxWidth:'100%'}} onError={e=>{e.currentTarget.hidden=true}}/><label>{p.name} · {money(Math.round(Number(p.amount)*100))} / adet
- <input type="number" min={0} max={99} step={1} aria-label={p.name+' adet'} value={qty[p.id]||''} placeholder="0" onChange={e=>change({...qty,[p.id]:Number(e.target.value)})}/></label></article>)}
+ <div className={s.shopGrid}>{products.map(p=><article key={p.id}><ShopPhoto product={p}/><label>{p.name} · {money(Math.round(Number(p.amount)*100))} / adet
+ <input type="number" min={0} max={99} step={1} aria-label={p.name+' adet'} value={qty[p.id]||''} placeholder="0" onChange={e=>change({...qty,[p.id]:Number(e.target.value)})}/></label></article>)}</div>
  <h2>Teslimat</h2>
  {Object.entries({recipientName:'Ad soyad',contactEmail:'E-posta',phone:'Telefon',city:'İl',district:'İlçe'}).map(([k,label])=><label key={k}>{label}<input name={k} required pattern={k==='contactEmail'?undefined:'.*\\S.*'} maxLength={k==='phone'?40:100} type={k==='contactEmail'?'email':k==='phone'?'tel':'text'}/></label>)}
  <label>Adres<textarea name="addressLine" required minLength={6} maxLength={500}/></label>

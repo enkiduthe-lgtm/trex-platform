@@ -2,6 +2,7 @@
 import {useEffect,useState} from 'react';
 import {apiInView} from '../lib/api';
 import {InvitationCode} from './team-invitation';
+import {ShopPhoto} from './shop-photo';
 import s from './shop.module.css';
 
 type Info={accepted:boolean;token:string|null;visits:string;orders:number;delivered:number;products:{id:string;name:string}[];sales:{order_number:string;status:string;created_at:string}[]};
@@ -47,6 +48,12 @@ export function TeamStore(){
          {!info.accepted&&<p>Yeni Sipariş bölümünden bayilik sözleşmesini onaylayın.</p>}
          {url&&info.accepted&&<>
            <label>Paylaşılacak ürün<select disabled={busy} value={selected} onChange={e=>{choose(e.target.value);show('')}}><option value="">Tüm ürünler</option>{info.products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+           <div className={s.gallery} aria-label="Ürün görselleri">
+             {info.products.map(p=><article key={p.id}>
+               <ShopPhoto product={p}/>
+               <button type="button" aria-pressed={selected===p.id} disabled={busy} onClick={()=>{choose(selected===p.id?'':p.id);show('')}}>{p.name}{selected===p.id?' ✓':''}</button>
+             </article>)}
+           </div>
            <input readOnly aria-label="Mağaza adresi" value={url} onFocus={e=>e.target.select()}/>
            <div className={s.actions}>
              <button type="button" disabled={busy} onClick={async()=>{try{await navigator.clipboard.writeText(url);show('Bağlantı kopyalandı.')}catch{show('Adresi seçip kopyalayın.')}}}>Bağlantıyı kopyala</button>
