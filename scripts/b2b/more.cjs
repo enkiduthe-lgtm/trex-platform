@@ -99,7 +99,12 @@ module.exports=async function networkTest({db,me,another,manager,director,user,d
  assert.equal((await network.overview(manager,true)).terms.length,0);
  await query("UPDATE staff_access_profiles SET grants='{DEALERS.VIEW,COMMISSIONS.VIEW}' WHERE user_id=$1",[manager.id]);
  assert.equal((await network.overview(manager,true)).terms.length,1);
- assert.equal((await network.overview(me)).products.length,1);
+ const visibleProducts=(await network.overview(me)).products;
+ const activeProducts=await db.query("SELECT id FROM products WHERE status='ACTIVE'");
+ assert.deepEqual(visibleProducts.map(p=>p.id).sort(),activeProducts.rows.map(p=>p.id).sort());
+ const unallocated=visibleProducts.find(p=>p.id!==productId);
+ assert.ok(unallocated);
+ await assert.rejects(propose(me,child,'1',unallocated.id),/Kabul edilmiş ürün payınız/);
  await assert.rejects(propose(me,child,'300.01'));
  await assert.rejects(propose(me,shop2,'100'));
  await assert.rejects(propose(director,child,'200'));

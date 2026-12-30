@@ -94,7 +94,7 @@ describe('PaymentsService', () => {
     process.env.PAYTR_MERCHANT_SALT='panel-salt';
     const query=jest.fn().mockResolvedValue({rows:[],rowCount:1})
       .mockResolvedValueOnce({rowCount:1})
-      .mockResolvedValueOnce({rowCount:1,rows:[{id:'existing-order',status:'PENDING_PAYMENT',amount:'125.00',archived_at:null}]})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'existing-order',status:'PENDING_PAYMENT',total_amount:'125.00',currency:'TRY',archived_at:null}]})
       .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING',amount:'125.00',currency:'TRY'}]});
     const service=new PaymentsService({transaction:(work:Function)=>work({query})} as never,{} as never);
     const hash=createHmac('sha256','panel-key').update('panel-orderpanel-saltsuccess'+amount).digest('base64');

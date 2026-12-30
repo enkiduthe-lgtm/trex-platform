@@ -18,6 +18,35 @@ describe('PayTR terminal payment safeguards',()=>{
   function payload(status:'success'|'failed'){
     return {merchant_oid:'reference',status,total_amount:'1000',hash:createHmac('sha256','test-key').update(`referencetest-salt${status}1000`).digest('base64')};
   }
+  it.each([
+    ['CANCELLED','10.00','TRY',null],
+    ['PENDING_PAYMENT','10.00','TRY',new Date()],
+    ['PENDING_PAYMENT','10.01','TRY',null],
+    ['PENDING_PAYMENT','9.99','TRY',null],
+    ['PENDING_PAYMENT','10.00','EUR',null],
+  ] as const)('blocks late or mismatched PayTR success for %s %s %s',async(status,total_amount,currency,archived_at)=>{
+    const query=jest.fn().mockResolvedValueOnce({rowCount:1})
+      .mockResolvedValueOnce({rows:[{id:'order',status,total_amount,currency,archived_at}]})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'payment',status:'PENDING',amount:'10.00',currency:'TRY'}]});
+    const service=new PaymentsService({transaction:async(work:any)=>work({query})} as never,{} as never);
+    await expect(service.receivePaytrCallback(payload('success'))).rejects.toThrow(/sipariş durumu|Sipariş tutarı/);
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+  it('applies two matching notifications to a panel order only once',async()=>{
+    let paid=false;
+    const query=jest.fn(async(sql:string)=>{
+      if(sql.includes('FOR UPDATE OF o'))return {rows:[{id:'order',status:paid?'PAID':'PENDING_PAYMENT',total_amount:'10.00',currency:'TRY',archived_at:null}]};
+      if(sql.includes('SELECT id,status,amount'))return {rowCount:1,rows:[{id:'payment',status:paid?'SUCCEEDED':'PENDING',amount:'10.00',currency:'TRY'}]};
+      if(sql.includes("UPDATE payments SET status='SUCCEEDED'"))paid=true;
+      return {rowCount:1,rows:[]};
+    });
+    const service=new PaymentsService({transaction:async(work:any)=>work({query})} as never,{} as never);
+    await expect(service.receivePaytrCallback(payload('success'))).resolves.toMatchObject({orderId:'order'});
+    await expect(service.receivePaytrCallback(payload('success'))).resolves.toMatchObject({replayed:true});
+    for(const statement of ['UPDATE payments SET','UPDATE orders SET','INSERT INTO order_status_history'])
+      expect(query.mock.calls.filter(([sql])=>sql.includes(statement))).toHaveLength(1);
+    expect(query.mock.calls.some(([sql])=>/UPDATE inventory|INSERT INTO commission_entries/.test(sql))).toBe(false);
+  });
   it.each(['SUCCEEDED','FAILED','REFUNDED'])('does not overwrite %s on a later success',async status=>{
     const {service,query,complete}=setup(status);
     const result=service.receivePaytrCallback(payload('success'));

@@ -166,8 +166,8 @@ export class PaymentsService {
     return this.db.transaction(async client => {
       await client.query(`INSERT INTO payment_callbacks(provider,event_id,payload) VALUES ('paytr',$1,$2) ON CONFLICT (provider,event_id) DO NOTHING`, [dto.merchant_oid, JSON.stringify(dto)]);
       // Panel operations lock the order before its payment. Use the same order here for retries and cancellation.
-      const order = (await client.query<{id:string;status:string;archived_at:Date|null}>(`
-        SELECT o.id,o.status,o.archived_at FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id
+      const order = (await client.query<{id:string;status:string;archived_at:Date|null;total_amount:string;currency:string}>(`
+        SELECT o.id,o.status,o.archived_at,o.total_amount,o.currency FROM orders o JOIN payments p ON p.checkout_id=o.checkout_id
         WHERE p.provider='paytr' AND p.provider_reference=$1 FOR UPDATE OF o`,[dto.merchant_oid])).rows[0];
       const payment = await client.query<{id:string;status:string;amount:string;currency:string;verified_at:Date|null}>(
         "SELECT id,status,amount,currency,verified_at FROM payments WHERE provider='paytr' AND provider_reference=$1 FOR UPDATE", [dto.merchant_oid]);
@@ -199,6 +199,9 @@ export class PaymentsService {
       if (recorded.status !== 'PENDING') throw new ConflictException('PayTR ödeme durumu ile bildirim uyuşmuyor.');
       if(order){
         if(order.archived_at || order.status!=='PENDING_PAYMENT')throw new ConflictException('PayTR sipariş durumu doğrulanamadı.');
+        if(cents(order.total_amount)!==expectedAmount||order.currency.trim()!==recorded.currency.trim()){
+          throw new ConflictException('Sipariş tutarı veya para birimi PayTR ödeme kaydıyla uyuşmuyor. Tahsilatı kontrol edin.');
+        }
         await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);
         await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND provider_request_id=$2",[payment.rows[0].id,dto.merchant_oid]);
         await client.query("UPDATE orders SET status='PAID' WHERE id=$1",[order.id]);
