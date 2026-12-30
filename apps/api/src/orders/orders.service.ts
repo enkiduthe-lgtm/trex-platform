@@ -501,7 +501,7 @@ export class OrdersService {
       }
       if (!failedPaytr) {
         await client.query('UPDATE payments SET status=$1 WHERE id=$2',[isCommission?'REFUNDED':'FAILED',payment.id]);
-        await client.query('UPDATE payment_attempts SET status=$1 WHERE payment_id=$2',[isCommission?'REFUNDED':'FAILED',payment.id]);
+        await client.query("UPDATE payment_attempts SET status=$1 WHERE payment_id=$2 AND status IN ('PENDING','SUCCEEDED') AND provider_request_id=(SELECT provider_reference FROM payments WHERE id=$2)",[isCommission?'REFUNDED':'FAILED',payment.id]);
       }
       await client.query("UPDATE checkout_sessions SET status='EXPIRED' WHERE id=$1",[order.checkout_id]);
       await client.query("UPDATE orders SET status='CANCELLED' WHERE id=$1",[id]);

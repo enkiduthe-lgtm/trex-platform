@@ -190,7 +190,7 @@ export class PaymentsService {
         if (recorded.status === 'FAILED') return { response: 'OK', accepted: true, matched: true, replayed: true };
         if (recorded.status !== 'PENDING') throw new ConflictException('PayTR ödeme durumu ile bildirim uyuşmuyor.');
         await client.query(`UPDATE payments SET status='FAILED' WHERE id=$1 AND status='PENDING'`, [payment.rows[0].id]);
-        await client.query(`UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1 AND status='PENDING'`, [payment.rows[0].id]);
+        await client.query(`UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1 AND status='PENDING' AND provider_request_id=(SELECT provider_reference FROM payments WHERE id=$1)`, [payment.rows[0].id]);
         if(!order)await this.releaseFailedStoreCart(client,payment.rows[0].id);
         await client.query('INSERT INTO audit_logs(action,entity_type,entity_id) VALUES ($1,$2,$3)', ['payment.failed','payment',payment.rows[0].id]);
         return { response: 'OK', accepted: true, matched: true };
@@ -212,7 +212,7 @@ export class PaymentsService {
           throw new ConflictException('Sipariş tutarı veya para birimi PayTR ödeme kaydıyla uyuşmuyor. Tahsilatı kontrol edin.');
         }
         await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1",[payment.rows[0].id]);
-        await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND provider_request_id=$2",[payment.rows[0].id,dto.merchant_oid]);
+        await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND status='PENDING' AND provider_request_id=$2",[payment.rows[0].id,dto.merchant_oid]);
         await client.query("UPDATE orders SET status='PAID' WHERE id=$1",[order.id]);
         await client.query("INSERT INTO order_status_history(order_id,status) VALUES ($1,'PAID')",[order.id]);
         return { response:'OK', accepted:true, matched:true, orderId:order.id };
@@ -272,7 +272,7 @@ export class PaymentsService {
           if (orderItem.rows[0]) await client.query('INSERT INTO picking_items(picking_session_id,order_item_id,expected_quantity) VALUES ($1,$2,$3)', [pick.rows[0].id, orderItem.rows[0].id, item.quantity]);
         }
       }
-      if (options.markPaymentSucceeded !== false) { await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1", [paymentId]); await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1", [paymentId]); }
+      if (options.markPaymentSucceeded !== false) { await client.query("UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1", [paymentId]); await client.query("UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND status='PENDING' AND provider_request_id=(SELECT provider_reference FROM payments WHERE id=$1)", [paymentId]); }
       await client.query("UPDATE checkout_sessions SET status='COMPLETED',completed_at=now() WHERE id=$1", [payment.checkout_id]); await client.query('INSERT INTO order_status_history (order_id,status) VALUES ($1,$2)', [order.rows[0].id, orderStatus]);
       await client.query('INSERT INTO audit_logs(action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4)', [options.markPaymentSucceeded === false ? 'order.created.pending_payment' : 'payment.completed', 'order', order.rows[0].id, JSON.stringify({ paymentId, checkoutId: payment.checkout_id, orderStatus, totalAmount: checkout.rows[0].total_amount, currency: checkout.rows[0].currency })]);
       return { status: options.markPaymentSucceeded === false ? 'PENDING' : 'SUCCEEDED', orderId: order.rows[0].id, orderNumber: order.rows[0].order_number, replayed: false };

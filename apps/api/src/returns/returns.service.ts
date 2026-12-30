@@ -249,7 +249,7 @@ export class ReturnsService {
       await client.query("UPDATE picking_sessions SET status='CANCELLED' WHERE order_id=$1 AND status IN ('OPEN','IN_PROGRESS','COMPLETED')",[returned.order_id]);
       if(!collected){
         await client.query("UPDATE payments SET status='FAILED' WHERE id=$1",[payment.id]);
-        await client.query("UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1",[payment.id]);
+        await client.query("UPDATE payment_attempts SET status='FAILED' WHERE payment_id=$1 AND status='PENDING' AND provider_request_id=(SELECT provider_reference FROM payments WHERE id=$1)",[payment.id]);
         await client.query("UPDATE checkout_sessions SET status='EXPIRED' WHERE id=$1",[returned.checkout_id]);
         await client.query("UPDATE orders SET status='CANCELLED' WHERE id=$1",[returned.order_id]);
         await client.query("INSERT INTO order_status_history(order_id,status,actor_user_id) VALUES($1,'CANCELLED',$2)",[returned.order_id,actorId]);
@@ -388,7 +388,7 @@ export class ReturnsService {
         await client.query('INSERT INTO return_refunds(return_id,payment_id,amount,currency,created_by) VALUES($1,$2,$3,$4,$5)',[returnId,walletPayment.id,dto.amount,order.currency,actorId]);
         if(totalRefunded===cents(spend.amount)){
           await client.query("UPDATE payments SET status='REFUNDED' WHERE id=$1",[walletPayment.id]);
-          await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1",[walletPayment.id]);
+          await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1 AND status IN ('PENDING','SUCCEEDED') AND provider_request_id=(SELECT provider_reference FROM payments WHERE id=$1)",[walletPayment.id]);
         }
         await client.query("UPDATE returns SET status='REFUNDED',completed_at=now() WHERE id=$1",[returnId]);
         await this.commissions.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);
@@ -408,7 +408,7 @@ export class ReturnsService {
       await client.query(`INSERT INTO return_refunds(return_id,payment_id,finance_transaction_id,amount,currency,created_by) VALUES($1,$2,$3,$4,$5,$6)`,[returnId,payment?.id??null,transaction.rows[0].id,dto.amount,order.currency,actorId]);
       if(payment && totalRefunded===confirmed){
         await client.query("UPDATE payments SET status='REFUNDED' WHERE id=$1",[payment.id]);
-        await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1",[payment.id]);
+        await client.query("UPDATE payment_attempts SET status='REFUNDED' WHERE payment_id=$1 AND status IN ('PENDING','SUCCEEDED') AND provider_request_id=(SELECT provider_reference FROM payments WHERE id=$1)",[payment.id]);
       }
       await client.query("UPDATE returns SET status='REFUNDED',completed_at=now() WHERE id=$1",[returnId]);
       await this.commissions.reverseForOrder(order.order_id,actorId,'İade Finansal Olarak Tamamlandı',client,returnId);

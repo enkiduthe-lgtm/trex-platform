@@ -446,7 +446,7 @@ export class FinanceService {
       let orderStatus = order.rows[0].status;
       if (outstandingAmount === 0) {
         await client.query(`UPDATE payments SET status='SUCCEEDED',verified_at=now() WHERE id=$1 AND status='PENDING'`, [payment.id]);
-        await client.query(`UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND status='PENDING'`, [payment.id]);
+        await client.query(`UPDATE payment_attempts SET status='SUCCEEDED' WHERE payment_id=$1 AND status='PENDING' AND provider_request_id=(SELECT provider_reference FROM payments WHERE id=$1)`, [payment.id]);
       }
       if (outstandingAmount === 0 && orderStatus === 'PENDING_PAYMENT') {
         await client.query(`UPDATE orders SET status='PAID' WHERE id=$1`, [orderId]);

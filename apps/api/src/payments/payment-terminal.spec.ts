@@ -43,7 +43,7 @@ describe('PayTR terminal payment safeguards',()=>{
     const service=new PaymentsService({transaction:async(work:any)=>work({query})} as never,{} as never);
     await expect(service.receivePaytrCallback(payload('success'))).resolves.toMatchObject({orderId:'order'});
     await expect(service.receivePaytrCallback(payload('success'))).resolves.toMatchObject({replayed:true});
-    for(const statement of ['UPDATE payments SET','UPDATE orders SET','INSERT INTO order_status_history'])
+    for(const statement of ['UPDATE payments SET','UPDATE payment_attempts SET','UPDATE orders SET','INSERT INTO order_status_history'])
       expect(query.mock.calls.filter(([sql])=>sql.includes(statement))).toHaveLength(1);
     expect(query.mock.calls.some(([sql])=>/UPDATE inventory|INSERT INTO commission_entries/.test(sql))).toBe(false);
   });
@@ -66,6 +66,7 @@ describe('PayTR terminal payment safeguards',()=>{
     await expect(service.receivePaytrCallback(payload('failed'))).resolves.toMatchObject({response:'OK',matched:true});
     expect(complete).not.toHaveBeenCalled();
     expect(query.mock.calls[3][0]).toContain("UPDATE payments SET status='FAILED'");
+    expect(query.mock.calls[4][0]).toContain("provider_request_id=(SELECT provider_reference FROM payments WHERE id=$1)");
     expect(query.mock.calls[4][0]).toContain("UPDATE payment_attempts SET status='FAILED'");
     expect(query).toHaveBeenCalledWith(expect.stringContaining('s.referral_dealer_id IS NOT NULL'),['payment']);
     expect(query).not.toHaveBeenCalledWith(expect.stringContaining('UPDATE inventory'),expect.anything());
