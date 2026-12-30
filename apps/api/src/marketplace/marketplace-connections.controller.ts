@@ -95,8 +95,8 @@ export class MarketplaceConnectionsController {
   }
 
   @Get(':provider/products')
-  products(@Param('provider') provider: string, @Query('page', new DefaultValuePipe(0), ParseIntPipe) page: number, @Query('sku') sku?: string) {
-    return this.connections.catalog(provider, page, sku);
+  products(@Param('provider') provider: string, @Query('page', new DefaultValuePipe(0), ParseIntPipe) page: number, @Query('sku') sku?: string, @Query('source') source?:string) {
+    return this.connections.catalog(provider, page, sku, source==='listing');
   }
 
   @Get(':provider/matches')
@@ -105,8 +105,8 @@ export class MarketplaceConnectionsController {
   }
 
   @Put(':provider/matches')
-  match(@Param('provider') provider: string, @Body() dto: SaveMarketplaceMatchDto, @Req() req: UserRequest) {
-    return this.connections.saveMatch(provider, dto.sku.trim(), dto.productId, dto.revision, req.user);
+  match(@Query('source') source:string|undefined,@Param('provider') provider: string, @Body() dto: SaveMarketplaceMatchDto, @Req() req: UserRequest) {
+    return this.connections.saveMatch(provider, dto.sku.trim(), dto.productId, dto.revision, req.user, source==='listing');
   }
 
   @Delete(':provider/matches')

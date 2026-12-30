@@ -12,6 +12,16 @@ describe('Marketplace product matches', () => {
     return {service,query};
   }
 
+  it.each(['sandbox','production'] as const)('reads listings with exact SKU in %s',async environment=>{
+    const {service}=setup(environment,{merchantId:'shop-id',username:'shop-id',password:'test-password',userAgent:'trex_dev'});
+    const mock=jest.fn().mockResolvedValue(new Response(JSON.stringify({listings:[{merchantSku:'A+B',availableStock:0,price:123.5},{merchantSku:'B'}]})));
+    global.fetch=mock;
+    const result=await service.catalog('HEPSIBURADA',0,'A+B',true);
+    const url=new URL(mock.mock.calls[0][0]);
+    expect(url.host).toBe(environment==='sandbox'?'listing-external-sit.hepsiburada.com':'listing-external.hepsiburada.com');
+    expect(url.searchParams.get('merchantSkuList')).toBe('A+B');
+    expect(result.products).toMatchObject([{sku:'A+B',storeListing:{stock:0,price:123.5}}]);
+  });
   it('uses the Hepsiburada test catalog endpoint and the saved developer username', async () => {
     const {service} = setup('sandbox',{merchantId:'shop-id',username:'test-user',password:'test-password',userAgent:'trex_dev'});
     const fetchMock = jest.fn().mockResolvedValue(new Response(JSON.stringify({

@@ -178,10 +178,10 @@ export class MarketplaceConnectionsService {
     }
   }
 
-  private async fetchProductPage(connection: Awaited<ReturnType<MarketplaceConnectionsService['getConnection']>>, page: number, size: number, signal: AbortSignal, sku?: string) {
+  private async fetchProductPage(connection: Awaited<ReturnType<MarketplaceConnectionsService['getConnection']>>, page: number, size: number, signal: AbortSignal, sku?: string, listing=false) {
     const {provider, environment, credentials} = connection;
     const hb = provider === 'HEPSIBURADA';
-    const testCatalog = hb && environment === 'sandbox';
+    const testCatalog = hb && environment === 'sandbox' && !listing;
     const headers: Record<string, string> = { Accept: 'application/json' };
     let url: URL;
     if (hb) {
@@ -190,10 +190,10 @@ export class MarketplaceConnectionsService {
         url=new URL('https://mpop-sit.hepsiburada.com/product/api/products/products-by-merchant-and-status');
         url.search=new URLSearchParams({merchantId,productStatus:'MATCHED',version:'1',page:String(page),size:String(size)}).toString();
       } else {
-        url=new URL(`https://listing-external.hepsiburada.com/listings/merchantid/${encodeURIComponent(merchantId)}`);
+        url=new URL(`https://listing-external${environment==='sandbox'?'-sit':''}.hepsiburada.com/listings/merchantid/${encodeURIComponent(merchantId)}`);
         url.searchParams.set('limit',String(size));
         url.searchParams.set('offset',String(page*size));
-        if (sku) url.searchParams.set('merchantSku',sku);
+        if (sku) url.searchParams.set('merchantSkuList',sku);
       }
       headers.Authorization = 'Basic ' + Buffer.from(`${credentials.username.trim()}:${credentials.password}`).toString('base64');
       headers['User-Agent'] = credentials.userAgent?.trim() || 'TREX-Admin/1.0 marketplace-connection-check';
@@ -255,12 +255,13 @@ export class MarketplaceConnectionsService {
     throw new ServiceUnavailableException(`${reasons[result.status]} (${details})`);
   }
 
-  async catalog(provider: string, page: number, sku?: string) {
+  async catalog(provider: string, page: number, sku?: string, listing=false) {
     if (page < 0 || page > 100000) throw new BadRequestException('Sayfa numarası geçersiz.');
     const connection = await this.getConnection(provider);
     const lookup = typeof sku === 'string' ? sku.trim() : undefined;
     if (sku !== undefined && (!lookup || lookup.length > 200)) throw new BadRequestException('Geçerli bir satıcı stok kodu girin.');
-    const result = await this.fetchProducts(connection, page, 50, lookup);
+    if(listing&&connection.provider!=='HEPSIBURADA')throw new BadRequestException('Listeleme yalnız Hepsiburada için kullanılabilir.');
+    const result = listing ? await this.fetchProductPage(connection,page,50,AbortSignal.timeout(8000),lookup,true) : await this.fetchProducts(connection, page, 50, lookup);
     this.requireProducts(result, connection.environment);
     const storeProducts = lookup ? result.products.filter(product => product.sku === lookup) : result.products;
     const [products, matches] = await Promise.all([
@@ -291,10 +292,10 @@ export class MarketplaceConnectionsService {
     return {environment: connection.environment, revision: connection.revision, matches: rows.slice(0,pageSize), hasNext: rows.length > pageSize};
   }
 
-  async saveMatch(provider: string, sku: string, productId: string, revision: string, user: RequestUser) {
+  async saveMatch(provider: string, sku: string, productId: string, revision: string, user: RequestUser, listing=false) {
     const connection = await this.getConnection(provider);
     if (revision !== connection.revision) throw new ConflictException('Mağaza ayarları değişti. Ürün listesini yeniden yükleyin.');
-    const result = await this.fetchProducts(connection, 0, 50, sku);
+    const result = listing&&connection.provider==='HEPSIBURADA' ? await this.fetchProductPage(connection,0,50,AbortSignal.timeout(8000),sku,true) : await this.fetchProducts(connection, 0, 50, sku);
     this.requireProducts(result, connection.environment);
     const external = result.products.find(product => product.sku === sku);
     if (!external) throw new BadRequestException('Bu stok kodu seçili mağazanın ürün listesinde bulunamadı.');

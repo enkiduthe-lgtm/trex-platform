@@ -27,7 +27,8 @@ export function ProductMatches() {
   const [saving, setSaving] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const showListing=provider==='HEPSIBURADA'&&catalog?.environment==='production';
+  const [listing,setListing]=useState(false);
+  const showListing=provider==='HEPSIBURADA'&&(listing||catalog?.environment==='production');
   const [initialized,setInitialized] = useState(false);
 
   useEffect(()=>{
@@ -48,6 +49,7 @@ export function ProductMatches() {
     setError('');
     setMessage('');
     const query = new URLSearchParams({page: String(page)});
+    if(listing&&provider==='HEPSIBURADA') query.set('source','listing');
     if (searchSku) query.set('sku', searchSku);
     void api<Catalog>(`/admin/marketplace-connections/${provider}/products?${query}`)
       .then(result => {
@@ -67,7 +69,7 @@ export function ProductMatches() {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [initialized,provider,page,attempt,searchSku,view]);
+  }, [initialized,provider,page,attempt,searchSku,view,listing]);
 
   async function changeMatch(sku: string, method: 'PUT' | 'DELETE') {
     const productId = method === 'DELETE' ? catalog?.matches[sku] : choices[sku];
@@ -76,7 +78,7 @@ export function ProductMatches() {
     setError('');
     setMessage('');
     try {
-      await api(`/admin/marketplace-connections/${provider}/matches`, {method,body:JSON.stringify({sku,productId,revision:catalog.revision})});
+      await api(`/admin/marketplace-connections/${provider}/matches${listing&&provider==='HEPSIBURADA'&&method==='PUT'?'?source=listing':''}`, {method,body:JSON.stringify({sku,productId,revision:catalog.revision})});
       setCatalog(current => {
         if (!current) return current;
         const matches = {...current.matches};
@@ -99,12 +101,13 @@ export function ProductMatches() {
       <Link href="/pazaryeri">Mağaza bağlantı ayarları</Link>
     </div>
     <div className={styles.matchToolbar}>
-      <label>Mağaza <select value={provider} disabled={!!saving} onChange={event=>{setCatalog(null);setProvider(event.target.value as Provider);setPage(0);setDraftSku('');setSearchSku('');}}>
+      <label>Mağaza <select value={provider} disabled={!!saving} onChange={event=>{setCatalog(null);setListing(false);setProvider(event.target.value as Provider);setPage(0);setDraftSku('');setSearchSku('');}}>
         <option value="HEPSIBURADA">Hepsiburada</option><option value="N11">n11</option>
       </select></label>
       {view === 'catalog' && catalog && <span className={styles.storeStatus}>{catalog.environment === 'sandbox' ? 'Test ortamı' : 'Canlı ortam'} · Bağlı</span>}
       <div className={styles.matchActions} role="group" aria-label="Ürün kaynağı">
-        <button type="button" aria-pressed={view==='catalog'} disabled={!!saving} onClick={()=>setView('catalog')}>Mağaza ürünleri</button>
+        <button type="button" aria-pressed={view==='catalog'&&!listing} disabled={!!saving} onClick={()=>{setListing(false);setCatalog(null);setPage(0);setView('catalog');setAttempt(x=>x+1)}}>Mağaza ürünleri</button>
+        {provider==='HEPSIBURADA'&&<button type="button" aria-pressed={view==='catalog'&&listing} disabled={!!saving} onClick={()=>{setListing(true);setCatalog(null);setPage(0);setView('catalog');setAttempt(x=>x+1)}}>Hepsiburada listeleme · Stok ve fiyat</button>}
         <button type="button" aria-pressed={view==='saved'} disabled={!!saving} onClick={()=>setView('saved')}>Kayıtlı eşleştirmeler</button>
       </div>
       {view==='catalog' && <button type="button" disabled={loading || !!saving} onClick={()=>setAttempt(value=>value+1)}>Listeyi yenile</button>}
