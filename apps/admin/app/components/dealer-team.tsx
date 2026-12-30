@@ -102,6 +102,11 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
     {data&&<>
       {!manager&&!data.canAct&&<p className={s.warning}>Davet oluşturmak veya pay kabul etmek için Yeni Sipariş bölümünden güncel bayilik sözleşmesini onaylayın.</p>}
       {section==='members'&&<section className={s.card}>
+        {!director&&<div className={s.quick} aria-label="Hızlı işlemler">
+          <button type="button" disabled={busy} onClick={()=>{setFilter('WAITING');setSearch('')}}>Bekleyen başvurular · {people.filter(m=>waiting.has(m.status)).length}</button>
+          <button type="button" disabled={busy} onClick={()=>{setFilter('ALL');setSearch('')}}>Tüm bayiler · {people.length}</button>
+          <button type="button" disabled={busy} onClick={()=>{setSection('invite');setError('');setMessage('')}}>Davetleri yönet · {data.invites.length}</button>
+        </div>}
         <h3>{director?'Ekip yapısı':'Bana bağlı bayiler'}</h3>
         {people.length>0&&<>
           <div className={s.fields}>

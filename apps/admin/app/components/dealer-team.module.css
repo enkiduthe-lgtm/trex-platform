@@ -81,3 +81,9 @@
   .team .card .row {padding:10px}
   .team .offer {padding:10px}
 }
+
+.team .quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(178px,100%),1fr));gap:10px;margin-bottom:16px}
+.team .quick button{background:#ecf8f0;color:#145338;border:1px solid #acd5bd;min-height:52px;white-space:normal}
+.team .tabbar{padding:10px;border:1px solid var(--line);border-radius:16px;background:var(--tint)}
+.team .tabbar button{min-height:46px;white-space:normal}
+.team .card{box-shadow:0 6px 20px #15493609}

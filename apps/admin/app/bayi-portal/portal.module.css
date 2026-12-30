@@ -136,3 +136,11 @@
 @media (max-width: 360px) {
   .profileFacts { grid-template-columns: 1fr; }
 }
+
+.page .box,.page .cards article,.page .tabs{border:1px solid #c8dfd1;border-radius:16px;box-shadow:0 5px 18px #173d3209;background:white}
+.page .box>h2,.page .box>h3{padding:12px 14px;background:#eff8f2;color:#184c36;border-radius:10px;margin-top:0}
+.page .tabs{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));padding:10px;gap:8px;scroll-margin-top:90px;margin:16px 0}
+.page .tabs button{border:1px solid #c8dfd1;background:#f1f9f4;color:#194c37;min-height:48px;padding:8px 4px;border-radius:10px;line-height:1.25;font-size:14px;white-space:normal}
+.page .tabs button[aria-pressed=true]{background:#15583f;color:white;border-color:#15583f;box-shadow:0 3px 8px #15583f26}
+@media(max-width:1150px){.page .tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:620px){.page .tabs{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:8px}.page{padding:12px}.page .tabs button{font-size:13px;min-height:44px}}
