@@ -1,4 +1,5 @@
 import './style.css';
+import './panel-cards.css';
 import { PanelFeedback } from './components/panel-feedback';
 import { LiveSupportWidget } from './components/live-support-widget';
 import { Suspense } from 'react';

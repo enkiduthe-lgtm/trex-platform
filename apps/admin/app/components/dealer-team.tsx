@@ -6,16 +6,19 @@ import {apiInView} from '../lib/api';
 import {TeamInvitation} from './team-invitation';
 import {TeamOffers} from './team-offers';
 import {TeamOrderCheck} from './team-order-check';
+import {DealerChat,useDealerInbox,type ChatState} from './dealer-chat';
 import {TeamStore} from './team-store';
 import {TeamStatement} from './team-statement';
 import {TeamPreview} from './team-preview';
 import {dateTime,stateLabel,type TeamData,type TeamRequest} from './team-model';
 import s from './dealer-team.module.css';
 
-const sections={members:'Bayi ağı',invite:'Davetler',shares:'Ürün payları',store:'Mağazam',statement:'Aylık paylarım',preview:'Prim denemesi'};
+const sections={members:'Bayi ağı',chat:'Mesajlar',invite:'Davetler',shares:'Ürün payları',store:'Mağazam',statement:'Aylık paylarım',preview:'Prim denemesi'};
 type Section=keyof typeof sections;
 
-export function DealerTeam({director=false,manager=false,showShares=true}:{director?:boolean;manager?:boolean;showShares?:boolean}) {
+export function DealerTeam({director=false,manager=false,showShares=true,inbox,canChat=true}:{director?:boolean;manager?:boolean;showShares?:boolean;inbox?:ChatState;canChat?:boolean}) {
+  const localChat=useDealerInbox(!inbox&&canChat,true);
+  const chat=inbox??localChat;
   const base=director?'/admin/dealer-network':'/dealer-portal/network';
   const [data,setData]=useState<TeamData>();
   const [section,setSection]=useState<Section>('members');
@@ -89,9 +92,9 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
       </div>}
     </div>
     {data&&<div className={s.tabbar} role="group" aria-label="Ekip bölümleri">
-      {(Object.keys(sections) as Section[]).filter(k=>(!director||(k!=='statement'&&k!=='store'))&&k!==(director?'invite':'preview')&&(!manager||k!=='preview')&&(showShares||k!=='shares')).map(k=>
+      {(Object.keys(sections) as Section[]).filter(k=>(canChat||k!=='chat')&&(!director||(k!=='statement'&&k!=='store'))&&k!==(director?'invite':'preview')&&(!manager||k!=='preview')&&(showShares||k!=='shares')).map(k=>
         <button type="button" key={k} aria-pressed={section===k} disabled={busy} onClick={()=>{setSection(k);setMessage('');setError('');}}>
-          {sections[k]}{k==='shares'&&pending>0?' ('+pending+')':''}
+          {sections[k]}{k==='chat'&&chat.count>0?' ('+chat.count+')':''}{k==='shares'&&pending>0?' ('+pending+')':''}
         </button>)}
     </div>}
     <div ref={feedback} tabIndex={-1} className={s.feedback}>
@@ -101,6 +104,7 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
     </div>
     {data&&<>
       {!manager&&!data.canAct&&<p className={s.warning}>Davet oluşturmak veya pay kabul etmek için Yeni Sipariş bölümünden güncel bayilik sözleşmesini onaylayın.</p>}
+      {section==='chat'&&canChat&&<DealerChat chat={chat}/>}
       {section==='members'&&<section className={s.card}>
         {!director&&<div className={s.quick} aria-label="Hızlı işlemler">
           <button type="button" disabled={busy} onClick={()=>{setFilter('WAITING');setSearch('')}}>Bekleyen başvurular · {people.filter(m=>waiting.has(m.status)).length}</button>
