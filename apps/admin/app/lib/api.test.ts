@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { api, ApiError, tokenKey } from './api';
+import { api, apiInView, ApiError, tokenKey } from './api';
 
 const gatewayError=()=>new Response('Bad gateway',{status:502});
 const json=(value:unknown,status=200)=>Response.json(value,{status});
@@ -51,4 +51,23 @@ test('retains the active session if refresh is temporarily unavailable',async t=
   assert.equal(request.mock.callCount(),2);
   assert.equal(items.get(tokenKey),session);
   assert.equal(redirected,false);
+});
+
+test('does not replay a closed view action after session renewal',async t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'window');
+  const token='header.'+Buffer.from(JSON.stringify({sub:'account'})).toString('base64url');
+  const items=new Map([[tokenKey,token+'.first']]);
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{
+    localStorage:{getItem:(k:string)=>items.get(k),setItem:(k:string,v:string)=>items.set(k,v)},
+    location:{pathname:'/siparisler',search:''}
+  }});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'window',previous);else Reflect.deleteProperty(globalThis,'window')});
+  let active=true;
+  const req=t.mock.method(globalThis,'fetch',async (url:RequestInfo|URL)=>{
+    if(String(url)==='/v1/auth/refresh'){active=false;return json({accessToken:token+'.second'})}
+    return json({},401);
+  });
+  await assert.rejects(apiInView(()=>active,'/admin/orders/example/note',{method:'PATCH',body:'{}'}),{name:'AbortError'});
+  assert.equal(req.mock.callCount(),2);
+  assert.equal(items.get(tokenKey),token+'.second');
 });

@@ -1,7 +1,7 @@
 'use client';
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {NetworkOffsets} from './network-offsets';
-import {api} from '../lib/api';
+import {apiInView} from '../lib/api';
 import {dateTime,tl} from './team-model';
 import s from './dealer-team.module.css';
 
@@ -15,9 +15,11 @@ export function TeamOrderCheck(){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const [result,setResult]=useState<Result>();
   const [queue,setQueue]=useState<{enabled:boolean;numbers:string[]}>();
+ const mounted=useRef(false);
+ useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false}},[]);
   async function list(){
     setBusy(true);setError('');
-    try{setQueue(await api<{enabled:boolean;numbers:string[]}>('/admin/dealer-network/award-queue'));}
+    try{setQueue(await apiInView<{enabled:boolean;numbers:string[]}>(()=>mounted.current,'/admin/dealer-network/award-queue'));}
     catch{setQueue(undefined);setError('Bekleyen siparişler alınamadı.');}
     finally{setBusy(false);}
   }
@@ -26,16 +28,16 @@ export function TeamOrderCheck(){
     if(!confirm(result.number+' için '+tl(result.funding.required)+' bayi bakiyelerine işlensin mi? Şirket katkısı '+tl(result.funding.used)+'.'))return;
     setBusy(true);setError('');
     try{
-      await api('/admin/dealer-network/award',{method:'POST',body:JSON.stringify({number:result.number,required:result.funding.required,available:available.trim(),company:company.trim()||'0'})});
+      await apiInView(()=>mounted.current,'/admin/dealer-network/award',{method:'POST',body:JSON.stringify({number:result.number,required:result.funding.required,available:available.trim(),company:company.trim()||'0'})});
       setResult({...result,posted:true});setQueue(undefined);
-    }catch(e){setResult(undefined);setError(e instanceof Error?e.message:'Onay sonucu alınamadı. Siparişi yeniden kontrol edin.');}
+    }catch(e){setQueue(undefined);setResult(undefined);setError(e instanceof Error?e.message:'Onay sonucu alınamadı. Siparişi yeniden kontrol edin.');}
     finally{setBusy(false);}
   }
   function clear(){setResult(undefined);setError('');}
   async function load(){
     if(busy)return;
     clear();setBusy(true);
-    try {setResult(await api<Result>('/admin/dealer-network/order-preview',{method:'POST',body:JSON.stringify({
+    try {setResult(await apiInView<Result>(()=>mounted.current,'/admin/dealer-network/order-preview',{method:'POST',body:JSON.stringify({
       number:number.trim(),purpose,...(purpose==='CUSTOMER'?{available:available.trim()||undefined,company:company.trim()||undefined}:{})
     })}));}
     catch(e){setError(e instanceof Error?e.message:'Sipariş kontrol edilemedi.');}
@@ -53,7 +55,7 @@ export function TeamOrderCheck(){
     <p>Satış türünü deneme için seçin. Hesap, sipariş sırasında kaydedilen payları ve tamamlanan iadeleri kullanır. Ödeme oluşturmaz.</p>
     <form onSubmit={e=>{e.preventDefault();void load();}}><fieldset className={s.fields} disabled={busy}>
       <label>Sipariş numarası<input required maxLength={80} value={number} onChange={e=>{clear();setAvailable('');setCompany('');setNumber(e.target.value);}}/></label>
-      <label>Deneme türü<select required value={purpose} onChange={e=>{clear();setPurpose(e.target.value);}}>
+      <label>Deneme türü<select required value={purpose} onChange={e=>{clear();setAvailable('');setCompany('');setPurpose(e.target.value);}}>
         <option value="">Seçin</option><option value="CUSTOMER">Müşteriye satış</option><option value="OWN_STOCK">Bayi stok alımı</option>
       </select></label>
       {purpose==='CUSTOMER'&&<>

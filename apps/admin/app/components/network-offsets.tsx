@@ -1,5 +1,5 @@
 'use client';
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {apiInView} from '../lib/api';
 import s from './dealer-team.module.css';
 
@@ -10,15 +10,27 @@ export function NetworkOffsets({director=false}:{director?:boolean}){
  const path=director?'/admin/dealer-payouts/offsets':'/dealer-portal/offsets';
  const [data,set]=useState<Result>(),[error,warn]=useState(''),[busy,lock]=useState(false);
  const [chosen,select]=useState(''),[note,write]=useState('');
+ const mounted=useRef(false);
+ useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false}},[]);
  const pending=useRef(false);
  async function refresh(item?:Item,decision?:string){
    if(pending.current)return;
    if(item&&decision&&!confirm(item.order_number+' · '+money(item.amount)+' kesinti için '+(decision==='ACCEPTED'?'itiraz kabul edilerek tutar bakiyeye eklensin mi?':'itiraz reddedilsin mi?')))return;
    pending.current=true;lock(true);warn('');
+   let saved=false;
    try{
-    if(item)await apiInView(()=>true,path+'/'+item.id,{method:'POST',body:JSON.stringify({note:note.trim(),decision})});
-    set(await apiInView<Result>(()=>true,path));select('');write('');
-   }catch(e){warn(e instanceof Error?e.message:'İşlem doğrulanamadı. Listeyi yenileyin.');}
+    if(item)await apiInView(()=>mounted.current,path+'/'+item.id,{method:'POST',body:JSON.stringify({note:note.trim(),decision})});
+    saved=!!item;
+    if(!mounted.current)return;
+    const next=await apiInView<Result>(()=>mounted.current,path);
+    if(!mounted.current)return;
+    set(next);select('');write('');
+   }catch(e){
+     if(!mounted.current)return;
+     set(undefined);select('');
+     warn(saved?'İşlem kaydedildi. Güncel bakiyeyi görmek için listeyi yenileyin.':
+       (e instanceof Error?e.message:'İşlem doğrulanamadı.')+' Devam etmeden önce listeyi yenileyin.');
+   }
    finally{pending.current=false;lock(false)}
  }
  return <details className={s.card} onToggle={e=>{if(e.currentTarget.open&&!data)void refresh()}}>

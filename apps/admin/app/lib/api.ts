@@ -167,6 +167,11 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
   assertSession();
   // Access tokens are intentionally short-lived. Renew once through the secure
   // refresh-cookie flow so an active panel session does not appear empty.
+  const assertRetryAllowed=()=>{
+    init.signal?.throwIfAborted();
+    if(!isFeedbackCurrent())throw new DOMException('Ekran değişti.','AbortError');
+  };
+  if(response.status===401)assertRetryAllowed();
   if(response.status===401&&getToken()!==token){
     if(!retried&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent,binary);
     throw new SessionChangedError();
@@ -174,6 +179,7 @@ async function performApi<T>(path: string, init: RequestInit, retried: boolean, 
   if(response.status===401&&!retried&&!['/auth/refresh','/auth/login','/auth/login-challenge'].includes(path)){
     let refreshed:boolean;
     try{refreshed=await refreshAccessToken();}finally{assertSession();}
+    assertRetryAllowed();
     if(refreshed||getToken()!==token&&getToken())return performApi<T>(path,init,true,feedbackScope,isFeedbackCurrent,binary);
   }
   if (response.status === 401 && !['/auth/login','/auth/login-challenge','/auth/refresh','/auth/logout'].includes(path)) {

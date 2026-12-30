@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {apiInView} from '../lib/api';
 import {InvitationCode} from './team-invitation';
 import {ShopPhoto} from './shop-photo';
@@ -10,6 +10,8 @@ const path='/dealer-portal/shop';
 export function TeamStore(){
  const [info,set]=useState<Info>(),[selected,choose]=useState(''),[message,show]=useState(''),[busy,lock]=useState(false);
  const [query,search]=useState(''),[status,filter]=useState(''),[revision,reload]=useState(0);
+ const mounted=useRef(false);
+ useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false}},[]);
  useEffect(()=>{
    let here=true;
    void apiInView<Info>(()=>here,path).then(v=>{if(here)set(v)}).catch(()=>{if(here)show('Mağaza bilgileri alınamadı.')});
@@ -20,8 +22,9 @@ export function TeamStore(){
    if(info.token&&!confirm('Paylaşılan bağlantılar kalıcı olarak kapatılsın mı?'))return;
    lock(true);show('');
    try{
-    await apiInView(()=>true,path,{method:'POST',body:JSON.stringify({enabled:!info.token})});
-    choose('');set(await apiInView<Info>(()=>true,path));
+    await apiInView(()=>mounted.current,path,{method:'POST',body:JSON.stringify({enabled:!info.token})});
+    if(!mounted.current)return;
+    choose('');set(await apiInView<Info>(()=>mounted.current,path));
    }catch{set(undefined);show('Durum doğrulanamadı. Yeniden paylaşmadan önce sayfayı yenileyin.')}
    finally{lock(false)}
  }
@@ -46,7 +49,8 @@ export function TeamStore(){
        <section className={s.card}>
          <h3>{!info.accepted?'Sözleşme bekleniyor':info.token?'Mağaza açık':'Mağaza kapalı'}</h3>
          {!info.accepted&&<p>Yeni Sipariş bölümünden bayilik sözleşmesini onaylayın.</p>}
-         {url&&info.accepted&&<>
+         {busy&&<p role="status">Mağaza durumu güncelleniyor…</p>}
+         {url&&info.accepted&&!busy&&<>
            <label>Paylaşılacak ürün<select disabled={busy} value={selected} onChange={e=>{choose(e.target.value);show('')}}><option value="">Tüm ürünler</option>{info.products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
            <div className={s.gallery} aria-label="Ürün görselleri">
              {info.products.map(p=><article key={p.id}>
