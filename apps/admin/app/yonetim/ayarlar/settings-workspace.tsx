@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
 import { api } from '../../lib/api';
@@ -111,7 +112,7 @@ export function SettingsWorkspace({ tab, groups, defaults }: Props) {
 
   const message = receipt?.tab === tab ? receipt : null;
   return <main><AdminNav /><section className={styles.workspace}>
-    <p>AYARLAR / YÖNETİM</p><h1>Ayarlar</h1>
+    <p>AYARLAR / YÖNETİM</p><h1><PanelSymbol name="tools"/>Ayarlar</h1>
     {loading && <p className={`${styles.notice} ${styles.loading}`} role="status">Ayarlar ve Müdür yetkisi kontrol ediliyor…</p>}
     {loadError && <div className={`${styles.notice} ${styles.error}`} role="alert"><p>{loadError}</p><button type="button" disabled={loading || saving} onClick={() => void load()}>Ayarları Yeniden Yükle</button></div>}
     {!loading && role && role !== 'SUPER_ADMIN' && <p className={`${styles.notice} ${styles.warning}`} role="alert">Bu ayarları yalnızca Müdür görüntüleyebilir ve değiştirebilir.</p>}

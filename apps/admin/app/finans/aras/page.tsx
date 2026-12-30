@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../../components/panel-symbol";
 import {useEffect,useState} from 'react';
 import Link from 'next/link';
 import {AdminNav} from '../../components/admin-nav';
@@ -79,7 +80,7 @@ export default function ArasFinance(){
      d?.method==='1'?'Nakit':d?.method==='6'?'Kart':d?.method||'—',d?.payer||'—',value(d?.gross),value(d?.fee),value(d?.paid),value(diff(d)),r.bank_ref,r.issue||(r.changed?'Eşleşme sonrası veri değişti':'')];
  }
  return <main><AdminNav/><div className={s.wrap}>
- <header><small>FİNANS / ARAS KARGO</small><h1>Finans ve mutabakat</h1>
+ <header><small>FİNANS / ARAS KARGO</small><h1><PanelSymbol name="bank"/>Finans ve mutabakat</h1>
  <p>Aras ödeme bildirimi bankaya para girdiğini doğrulamaz. Bankada gördüğünüz ödemeyi <Link href="/finans/kargo-tahsilat">Kargo Tahsilat Planı</Link> üzerinden kaydedin.</p>
  <b>{!data?'':!data.configured?'Aras bağlantı ayarları eksik':data.automatic?'Otomatik sorgu açık':'Manuel sorgu'}</b></header>
  <section className={s.filters}>
@@ -106,7 +107,7 @@ export default function ArasFinance(){
  <button disabled={busy} onClick={()=>action('load')}>Raporu yenile</button>
  <button disabled={busy||!rows.length} onClick={()=>pick(rows.slice(0,20).map(r=>r.id))}>İlk 20 kaydı seç</button>
  <button disabled={busy||!data?.configured||!chosen.length||chosen.length>20} onClick={()=>action('refresh')}>Aras’tan sorgula ({chosen.length}/20)</button>
- <button disabled={!rows.length} onClick={()=>downloadXlsx('aras-finans.xlsx','Aras Finans',[fields,...rows.map(cells)])}>Excel indir</button>
+ <button disabled={!rows.length} onClick={()=>downloadXlsx('aras-finans.xlsx','Aras Finans',[fields,...rows.map(cells)])}><PanelSymbol name="download"/>Excel indir</button>
  <button onClick={()=>window.print()}>Yazdır / PDF</button>
  </div>
  {msg&&<p role="status">{msg}</p>}

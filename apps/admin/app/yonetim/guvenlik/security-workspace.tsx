@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
 import { api } from '../../lib/api';
@@ -84,7 +85,7 @@ export default function SecurityWorkspace(){
   }
   const blocked=busy||loading;
   return <main><AdminNav/><section className={styles.workspace}>
-    <header className={styles.heading}><div><p className={styles.eyebrow}>AYARLAR / HESAP GÜVENLİĞİ</p><h1>Hesap Güvenliği</h1><p>Doğrulama uygulamanızı ve hesabınızın açık olduğu cihazları yönetin.</p></div><button type="button" disabled={blocked} onClick={()=>void load()}>{loading?'Bilgiler Yenileniyor…':'Güvenlik Bilgilerini Yenile'}</button></header>
+    <header data-panel-box="heading" className={styles.heading}><div><p className={styles.eyebrow}>AYARLAR / HESAP GÜVENLİĞİ</p><h1><PanelSymbol name="shield"/>Hesap Güvenliği</h1><p>Doğrulama uygulamanızı ve hesabınızın açık olduğu cihazları yönetin.</p></div><button type="button" disabled={blocked} onClick={()=>void load()}>{loading?'Bilgiler Yenileniyor…':'Güvenlik Bilgilerini Yenile'}</button></header>
     {message&&<div className={styles.notice} role="status">{message}</div>}
     <div className={styles.summary}><div><span>İki Aşamalı Doğrulama</span><strong>{!mfaReady?'Durum doğrulanmadı':status?.enabled?'Etkin':'Kapalı'}</strong></div><div><span>Açık Oturumlar</span><strong>{sessionsReady?`${sessions.length} cihaz`:'Durum doğrulanmadı'}</strong></div><div><span>Oturum Süresi</span><strong>En fazla 2 saat</strong></div></div>
     <div className={styles.panels}>

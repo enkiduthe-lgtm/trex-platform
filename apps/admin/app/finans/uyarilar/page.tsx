@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
@@ -26,9 +27,9 @@ export default function FinanceAlerts(){
   useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;gate.current.invalidate();};},[]);
   const shown=alerts.filter(item=>filter==='ALL'||item.severity===filter);
   return <main><AdminNav/><section className={styles.workspace}>
-    <header className={styles.header}><div><p>FİNANS / OPERASYON UYARILARI</p><h1>Finans Kontrol Merkezi</h1></div><button type='button' className='secondary' disabled={loading} onClick={()=>void load()}>{loading?'Kontrol Ediliyor…':'Uyarıları Yenile'}</button></header>
+    <header className={styles.header}><div><p>FİNANS / OPERASYON UYARILARI</p><h1><PanelSymbol name="wallet"/>Finans Kontrol Merkezi</h1></div><button type='button' className='secondary' disabled={loading} onClick={()=>void load()}>{loading?'Kontrol Ediliyor…':'Uyarıları Yenile'}</button></header>
     <p>Öncelik sırasına göre en fazla {limit} uyarı listelenir. Bu ekran otomatik düzeltme yapmaz; ilgili kaydı inceleyerek işlem yapın.</p>
-    <nav className={styles.links} aria-label='Finans İşlemleri'><Link href='/finans'>Finans Özeti</Link><Link href='/finans/havaleler'>Bekleyen Havaleler</Link><Link href='/finans/masraflar'>Masraflar</Link></nav>
+    <nav data-panel-box="tabs" className={styles.links} aria-label='Finans İşlemleri'><Link href='/finans'><PanelSymbol name="wallet"/>Finans Özeti</Link><Link href='/finans/havaleler'><PanelSymbol name="bank"/>Bekleyen Havaleler</Link><Link href='/finans/masraflar'><PanelSymbol name="wallet"/>Masraflar</Link></nav>
     {error&&<p className='notice' role='alert'>{error} Güncel durum doğrulanamadı. Önceki kayıtlar varsa aşağıda korunuyor; açık uyarı olmadığı sonucu çıkarılmamalı.</p>}
     {loading&&<p role='status'>Finans uyarıları kontrol ediliyor…</p>}
     <div className={styles.metrics}><article><p>Yüklenen Uyarı</p><h2>{ready?alerts.length:'—'}</h2></article><article><p>Yüklenen Yüksek Öncelik</p><h2>{ready?alerts.filter(item=>item.severity==='HIGH').length:'—'}</h2></article><article><p>Filtrede Görünen</p><h2>{ready?shown.length:'—'}</h2></article></div>

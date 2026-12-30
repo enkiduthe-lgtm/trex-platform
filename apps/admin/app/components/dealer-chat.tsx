@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "./panel-symbol";
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {apiFile,apiInView} from '../lib/api';
 import {ProfileAvatar} from './profile-avatar';
@@ -73,7 +74,7 @@ export function DealerChat({chat}:{chat:ChatState}){
    }catch(e){warn(errorText(e))}finally{lock(false)}
  }
  return <section className={s.chat} aria-label="Bayi mesajları">
-   <div className={s.bar}><h3>Mesajlar · {chat.count} okunmamış</h3>
+   <div className={s.bar}><h3><PanelSymbol name="chat"/>Mesajlar · {chat.count} okunmamış</h3>
    <button type="button" aria-pressed={chat.sound} onClick={chat.toggle}>Ses {chat.sound?'açık':'kapalı'}</button>
    <button type="button" onClick={chat.refresh}>Yenile</button></div>
    {(chat.error||error)&&<p role="alert">{chat.error||error}</p>}

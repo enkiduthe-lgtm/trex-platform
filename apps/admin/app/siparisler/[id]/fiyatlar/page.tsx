@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../../../components/panel-symbol";
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useRef, useState } from 'react';
@@ -66,7 +67,7 @@ export default function EditOrderPrices() {
   const money = (amount: number) => amount.toLocaleString('tr-TR', { style: 'currency', currency: data?.currency ?? 'TRY' });
   return <main><AdminNav/><section className={styles.page}>
     <Link href={`/siparisler/${id}`}>← Sipariş detayı</Link>
-    <h1>Sipariş fiyatlarını değiştir {data?.order_number}</h1>
+    <h1><PanelSymbol name="tag"/>Sipariş fiyatlarını değiştir {data?.order_number}</h1>
     <p className={styles.notice}>Yönetici ve Müdür, ödeme veya sevkiyat işlemi başlamamış uygun siparişlerde fiyatı değiştirebilir. Tahsil edilmiş, paketlenmiş, faturası başlatılmış veya iade sürecindeki siparişler korunur.</p>
     {accessLoading && <p role="status">İşlem yetkileri kontrol ediliyor…</p>}
     {accessChecking&&!accessLoading&&<p role="status">Güncel işlem yetkileri kontrol ediliyor…</p>}

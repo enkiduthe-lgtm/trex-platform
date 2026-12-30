@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "./panel-symbol";
 import {useEffect,useRef,useState} from 'react';
 import {apiInView} from '../lib/api';
 import {InvitationCode} from './team-invitation';
@@ -34,7 +35,7 @@ export function TeamStore(){
  function refresh(){set(undefined);show('');choose('');filter('');search('');reload(n=>n+1)}
  return <section className={s.store} aria-label="Perakende mağazam">
    <header className={s.hero}>
-     <div><small>TREX TEA · PERAKENDE</small><h2>Mağazam</h2>
+     <div><small>TREX TEA · PERAKENDE</small><h2><PanelSymbol name="store"/>Mağazam</h2>
        <p>Müşteriniz bağlantınızdan sipariş verir. Bu satışlar pilot pay hesabında izlenir.</p></div>
      <button type="button" disabled={busy||(!info&&!message)} onClick={refresh}>Yenile</button>
    </header>
@@ -60,7 +61,7 @@ export function TeamStore(){
            </div>
            <input readOnly aria-label="Mağaza adresi" value={url} onFocus={e=>e.target.select()}/>
            <div className={s.actions}>
-             <button type="button" disabled={busy} onClick={async()=>{try{await navigator.clipboard.writeText(url);show('Bağlantı kopyalandı.')}catch{show('Adresi seçip kopyalayın.')}}}>Bağlantıyı kopyala</button>
+             <button type="button" disabled={busy} onClick={async()=>{try{await navigator.clipboard.writeText(url);show('Bağlantı kopyalandı.')}catch{show('Adresi seçip kopyalayın.')}}}><PanelSymbol name="copy"/>Bağlantıyı kopyala</button>
              <a href={'https://wa.me/?text='+encodeURIComponent(url)} target="_blank" rel="noreferrer">WhatsApp ile paylaş</a>
            </div>
            <output>{message}</output>
@@ -70,7 +71,7 @@ export function TeamStore(){
          <button className={info.token?s.close:undefined} type="button" disabled={busy||(!info.accepted&&!info.token)} onClick={toggle}>{info.token?'Bağlantıyı kapat':'Mağazamı aç'}</button>
        </section>
        <section className={s.card}>
-         <h3>Son siparişler</h3>
+         <h3><PanelSymbol name="bag"/>Son siparişler</h3>
          {info.sales.length===0?<p>Mağaza bağlantınızdan henüz sipariş gelmedi.</p>:<>
            <div className={s.actions}>
              <label>Sipariş numarası<input type="search" value={query} onChange={e=>search(e.target.value)}/></label>

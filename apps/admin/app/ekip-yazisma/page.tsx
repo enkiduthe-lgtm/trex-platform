@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../components/panel-symbol";
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../components/admin-nav';
 import { api } from '../lib/api';
@@ -105,7 +106,7 @@ export default function StaffChatPage() {
   const title=peer==='team'?'Tüm Ekip':recipient?.name?.trim()||recipient?.email||'Özel konuşma';
   return <main><AdminNav/><section className={"dealer-workspace "+styles.workspace}>
     <header className={styles.intro}>
-      <h1>Ekip Yazışması</h1>
+      <h1><PanelSymbol name="chat"/>Ekip Yazışması</h1>
       <p>Müdür ve yöneticiler için ortak sohbet ve özel konuşmalar.</p>
     </header>
     <div className={styles.columns}>
@@ -129,13 +130,13 @@ export default function StaffChatPage() {
         </header>
         {error&&<p className={styles.error} role="alert">{error}</p>}
         {syncError&&<div className={styles.error} role="status"><p>Mesajlar güncellenemedi. {syncError}</p><button type="button" className="secondary" onClick={()=>setRevision(value=>value+1)}>Yeniden dene</button></div>}
-        {!syncError&&conversation?.id!==peer&&<p className={styles.empty} role="status">Konuşma yükleniyor…</p>}
+        {!syncError&&conversation?.id!==peer&&<p data-panel-box="empty" className={styles.empty} role="status">Konuşma yükleniyor…</p>}
         {conversation?.id===peer&&<>
           <section ref={feed} className={styles.feed} aria-label="Son 100 mesaj" role="log" onScroll={event=>{
             const panel=event.currentTarget;
             followLatest.current=panel.scrollHeight-panel.scrollTop-panel.clientHeight<48;
           }}>
-            {conversation.messages.length===0&&<p className={styles.empty}>Bu konuşmada henüz mesaj yok.</p>}
+            {conversation.messages.length===0&&<p data-panel-box="empty" className={styles.empty}>Bu konuşmada henüz mesaj yok.</p>}
             <ul>{conversation.messages.map(message=><li key={message.id} data-own={message.own}>
               <strong>{message.own?'Siz':message.sender??(recipient?.name?.trim()||recipient?.email||'Karşı taraf')}</strong> · <time dateTime={message.created_at}>{financeDateTime(message.created_at)}</time>
               <p>{message.body}</p>

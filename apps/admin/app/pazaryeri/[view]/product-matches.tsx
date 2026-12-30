@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../lib/api';
@@ -97,8 +98,8 @@ export function ProductMatches() {
   }
 
   return <>
-    <div className={styles.heading}>
-      <div><h1>Ürün eşleştirmeleri</h1><p>Mağazadaki satıcı stok kodunu bir TREX ürünüyle eşleştirin.</p></div>
+    <div data-panel-box="heading" className={styles.heading}>
+      <div><h1><PanelSymbol name="parcel"/>Ürün eşleştirmeleri</h1><p>Mağazadaki satıcı stok kodunu bir TREX ürünüyle eşleştirin.</p></div>
       <Link href="/pazaryeri">Mağaza bağlantı ayarları</Link>
     </div>
     <div className={styles.matchToolbar}>
@@ -127,7 +128,7 @@ export function ProductMatches() {
     {loading && <p role="status">Mağaza ürünleri yükleniyor…</p>}
     {error && <p className={styles.notice} role="alert">{error}</p>}
     {message && <p className={styles.notice} role="status">{message}</p>}
-    {catalog && !catalog.products.length && <p className={styles.empty}>{searchSku ? 'Bu stok koduyla mağaza ürünü bulunamadı.' : 'Bağlantı başarılı. Bu sayfada eşleştirilecek mağaza ürünü yok.'}</p>}
+    {catalog && !catalog.products.length && <p data-panel-box="empty" className={styles.empty}>{searchSku ? 'Bu stok koduyla mağaza ürünü bulunamadı.' : 'Bağlantı başarılı. Bu sayfada eşleştirilecek mağaza ürünü yok.'}</p>}
     {catalog && catalog.products.length > 0 && <div className={styles.tableWrap}>
       <table className={styles.matchTable}>
         <thead><tr><th scope="col">Mağaza ürünü</th><th scope="col">TREX ürünü</th>{showListing&&<th scope="col">Hepsiburada stok ve fiyatı</th>}<th scope="col">Eşleştirme</th></tr></thead>

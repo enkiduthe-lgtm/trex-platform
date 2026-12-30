@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../lib/api';
@@ -57,7 +58,7 @@ export function N11ListingSync() {
   }
 
   return <>
-    <div className={styles.heading}><div><h1>n11 stok ve fiyat</h1><p>Eşleştirilen bir ürünün sevk deposundaki satılabilir stoğunu ve seçtiğiniz TL fiyatlarını gönderin.</p></div><Link href="/pazaryeri/eslestirmeler">Ürün Eşleştir</Link></div>
+    <div data-panel-box="heading" className={styles.heading}><div><h1><PanelSymbol name="tag"/>n11 stok ve fiyat</h1><p>Eşleştirilen bir ürünün sevk deposundaki satılabilir stoğunu ve seçtiğiniz TL fiyatlarını gönderin.</p></div><Link href="/pazaryeri/eslestirmeler">Ürün Eşleştir</Link></div>
     <section className="form-card">
       {error&&<p className="notice" role="alert">{error}</p>}
       {message&&<p role="status">{message}</p>}

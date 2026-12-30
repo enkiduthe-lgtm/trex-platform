@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AdminNav } from '../components/admin-nav';
@@ -32,7 +33,7 @@ export default function StaffPage(){
   finally{actionLock.current.release();if(alive.current)setBusy(false);}
  }
  async function create(e:FormEvent){e.preventDefault();if(await act('/admin/staff',form)&&alive.current)setForm({email:'',password:'',role:'ADMIN'});}
- return <main><AdminNav/><section className="staff-workspace"><h1>Müdür Ve Yönetici Hesapları</h1>
+ return <main><AdminNav/><section className="staff-workspace"><h1><PanelSymbol name="users"/>Müdür Ve Yönetici Hesapları</h1>
  <RemovalLink href="/yonetim/hesap-sil?kind=staff">Yönetici Sil / Silinenler</RemovalLink>
  <div className="staff-actions"><Link href="/yonetim/guvenlik">İki Aşamalı Doğrulama Ve Oturumlar</Link><Link href="/primler/yonetim">Prim Ayarları</Link><button type="button" disabled={busy||loading} onClick={()=>void load()}>{loading?'Hesaplar Yükleniyor…':'Hesapları Yenile'}</button></div>
  {message&&<div className="notice" role="status">{message}</div>}

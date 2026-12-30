@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../components/admin-nav';
 import { api } from '../lib/api';
@@ -58,7 +59,7 @@ export default function AuditWorkspace(){
     ]);
   }
   return <main><AdminNav/><section className={styles.workspace}>
-    <header className={styles.heading}><div><p className={styles.eyebrow}>AYARLAR / İŞLEM GEÇMİŞİ</p><h1>İşlem Kayıtları</h1><p>Sipariş, ödeme, kargo ve hesap işlemlerini salt okunur kayıtlardan inceleyin.</p></div><div className={styles.actions}><button type="button" disabled={loading} onClick={()=>setRevision(value=>value+1)}>Kayıtları Yenile</button><button type="button" disabled={!ready||!result?.items.length} onClick={exportPage}>Bu Sayfayı Excel’e Aktar</button></div></header>
+    <header data-panel-box="heading" className={styles.heading}><div><p className={styles.eyebrow}>AYARLAR / İŞLEM GEÇMİŞİ</p><h1><PanelSymbol name="file"/>İşlem Kayıtları</h1><p>Sipariş, ödeme, kargo ve hesap işlemlerini salt okunur kayıtlardan inceleyin.</p></div><div className={styles.actions}><button type="button" disabled={loading} onClick={()=>setRevision(value=>value+1)}>Kayıtları Yenile</button><button type="button" disabled={!ready||!result?.items.length} onClick={exportPage}>Bu Sayfayı Excel’e Aktar</button></div></header>
     <div className={styles.presets} aria-label="Hızlı kayıt filtreleri">{['order','payment','inventory','return','shipment','commission_rule','commission_entry','user','session'].map(type=><button type="button" key={type} className={applied.entityType===type?styles.active:''} disabled={loading} onClick={()=>preset(type)}>{entities[type]}</button>)}</div>
     <form className={styles.filter} onSubmit={search}><div className={styles.fields}>
       <label>İşlem Kodu<input maxLength={120} placeholder="order.admin.updated" value={filter.action} onChange={e=>setFilter(value=>({...value,action:e.target.value}))}/></label>

@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelSymbol } from "../components/panel-symbol";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AdminNav } from "../components/admin-nav";
@@ -504,7 +505,7 @@ export default function Products() {
         <div className={styles.titleRow}>
           <div>
             <p>ÜRÜN YÖNETİMİ</p>
-            <h1>Ürünler</h1>
+            <h1><PanelSymbol name="parcel"/>Ürünler</h1>
           </div>
           <div className={styles.catalogLinks}>
             <Link href="/stok">▦ Stok girişi</Link>
@@ -516,7 +517,7 @@ export default function Products() {
             {message}
           </p>
         )}
-        <div className={styles.toolbar}>
+        <div data-panel-box="controls" className={styles.toolbar}>
           <label className={styles.search}>
             <span>⌕</span>
             <input
@@ -1013,7 +1014,7 @@ export default function Products() {
               <section className={styles.descriptionCard}><h3>Bayi Seviye Fiyatları</h3>{priceStatus==='ready'&&levelsReady?<table><thead><tr><th>Seviye Adı</th><th>Tekli Fiyat</th></tr></thead><tbody>{levels.map(level => {
                 const currentPrice = effectiveDealerPrice(prices,detailProduct.id,level.id,1);
                 return <tr key={level.id}><td>{level.name}</td><td>{currentPrice ? money(currentPrice.amount,currentPrice.currency) : 'Tanımlanmamış'}</td></tr>;
-              })}</tbody></table>:<div><p role="status">{priceStatus==='loading'?'Fiyat Bilgileri Yükleniyor…':'Fiyat Veya Seviye Bilgileri Alınamadı.'}</p><button type="button" disabled={priceStatus==='loading'} onClick={()=>void load()}>Bilgileri Yenile</button></div>}</section>
+              })}</tbody></table>:<div><p role="status">{priceStatus==='loading'?'Fiyat Bilgileri Yükleniyor…':'Fiyat Veya Seviye Bilgileri Alınamadı.'}</p><button type="button" disabled={priceStatus==='loading'} onClick={()=>void load()}><PanelSymbol name="refresh"/>Bilgileri Yenile</button></div>}</section>
               <footer>
                 <button type="button" onClick={() => { setEditError(''); setEditing(detailProduct); setDetailProduct(null); }}>Ürünü Düzenle</button>
                 <button type="button" className={styles.secondaryAction} onClick={() => setDetailProduct(null)}>

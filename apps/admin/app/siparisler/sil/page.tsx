@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../../components/panel-symbol";
 import {useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import {AdminNav} from '../../components/admin-nav';
@@ -67,7 +68,7 @@ async function action(target:string,restore=false,test=false){
  finally{lock.current=false;if(alive.current)setBusy(false);}
 }
 return <main className={removal.page}><AdminNav/><section className="dealer-workspace">
- <Link className={removal.back} href="/siparisler">← Siparişler</Link><h1>Sipariş Silme Ve Geri Alma</h1><p>Bu alanı yalnız Müdür kullanabilir. Kayıtlar arşivlenir; finans, stok, iade ve prim geçmişi korunur.</p>
+ <Link className={removal.back} href="/siparisler">← Siparişler</Link><h1><PanelSymbol name="bag"/>Sipariş Silme Ve Geri Alma</h1><p>Bu alanı yalnız Müdür kullanabilir. Kayıtlar arşivlenir; finans, stok, iade ve prim geçmişi korunur.</p>
  {message&&<p className="notice" role="status">{message}</p>}
  {loading&&<p role="status">Sipariş kayıtları yükleniyor…</p>}
  {allowed&&<>

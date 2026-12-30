@@ -1,4 +1,5 @@
 "use client";
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {useSearchParams} from 'next/navigation';
@@ -275,24 +276,24 @@ function CustomersContent() {
     if(exists!==selected.tags.some(row=>row.id===tag.id))return;
     await cardAction(selected,exists?'delete':'create','/admin/customers/'+selected.id+'/tags/'+tag.id,exists?'DELETE':'POST',undefined,exists?'Etiket müşteriden kaldırıldı.':'Etiket müşteriye eklendi.');
   }
-  if(!permissionsChecking&&!permissions.viewCustomer)return <main><AdminNav/><section className={styles.page}><h1>Müşteriler</h1><div className={styles.errorNotice} role="alert"><p>{permissionsError||'Bu müşteri ekranını görüntüleme yetkiniz bulunmuyor.'}</p><button type="button" onClick={()=>void refreshPermissions()}>Yetkileri Yeniden Kontrol Et</button></div></section></main>;
+  if(!permissionsChecking&&!permissions.viewCustomer)return <main><AdminNav/><section className={styles.page}><h1><PanelSymbol name="users"/>Müşteriler</h1><div className={styles.errorNotice} role="alert"><p>{permissionsError||'Bu müşteri ekranını görüntüleme yetkiniz bulunmuyor.'}</p><button type="button" onClick={()=>void refreshPermissions()}>Yetkileri Yeniden Kontrol Et</button></div></section></main>;
   return (
     <main>
       <AdminNav />
       <section className={styles.page}>
-        <nav className={styles.subnav}>
-          <span className={styles.current}>Üyeler</span>
-          <Link href="/bayiler">Bayiler</Link>
-          <Link href="/musteriler#etiketler">Müşteri grupları</Link>
-          <Link href="/cari">Bakiye yüklemeleri</Link>
-          <Link href="/finans/havaleler">Hızlı ödemeler</Link>
-          <Link href="/destek?tab=iletisim">İletişim talepleri</Link>
-          <Link href="/destek">Müşteri talepleri</Link>
+        <nav data-panel-box="tabs" className={styles.subnav}>
+          <span className={styles.current}><PanelSymbol name="users"/>Üyeler</span>
+          <Link href="/bayiler"><PanelSymbol name="users"/>Bayiler</Link>
+          <Link href="/musteriler#etiketler"><PanelSymbol name="users"/>Müşteri grupları</Link>
+          <Link href="/cari"><PanelSymbol name="wallet"/>Bakiye yüklemeleri</Link>
+          <Link href="/finans/havaleler"><PanelSymbol name="wallet"/>Hızlı ödemeler</Link>
+          <Link href="/destek?tab=iletisim"><PanelSymbol name="chat"/>İletişim talepleri</Link>
+          <Link href="/destek"><PanelSymbol name="chat"/>Müşteri talepleri</Link>
         </nav>
-        <div className={styles.heading}>
+        <div data-panel-box="heading" className={styles.heading}>
           <div>
             <p>MÜŞTERİ YÖNETİMİ</p>
-            <h1>Müşteriler</h1>
+            <h1><PanelSymbol name="users"/>Müşteriler</h1>
             <span>
               Tamamlanan kısmi iadeler sipariş tutarından düşülür. Toplamlar, ödeme bekleyen siparişleri içerir ve para birimine göre gösterilir.
             </span>
@@ -328,7 +329,7 @@ function CustomersContent() {
             {!listReady?<b>—</b>:!totals.length&&<b>{money('0')}</b>}
           </article>
         </div>
-        <div className={styles.toolbar}>
+        <div data-panel-box="controls" className={styles.toolbar}>
           <span>⌕</span>
           <input
             value={query}
@@ -398,7 +399,7 @@ function CustomersContent() {
             </tbody>
           </table>
           {!shown.length && (
-            <p className={styles.empty}>{listLoading?"Müşteri listesi yükleniyor…":listReady?"Gösterilecek müşteri bulunamadı.":"Müşteri listesi alınamadı. Yeniden yükleyin."}</p>
+            <p data-panel-box="empty" className={styles.empty}>{listLoading?"Müşteri listesi yükleniyor…":listReady?"Gösterilecek müşteri bulunamadı.":"Müşteri listesi alınamadı. Yeniden yükleyin."}</p>
           )}
         </div>
         {selected && (!linkedId||linkedCustomerOpened.current===linkedId) && (

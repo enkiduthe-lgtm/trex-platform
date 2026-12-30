@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
@@ -59,7 +60,7 @@ export default function PaytrCash(){
     ]);
   }
   return <main><AdminNav/><section className={styles.workspace}>
-    <header className={styles.header}><div><Link href='/finans'>Finans Özetine Dön</Link><h1>PayTR Kasası</h1></div><button type='button' className='secondary' disabled={loading||saving} onClick={()=>void load()}>{loading?'Kayıtlar Yükleniyor…':needsCheck?'Kayıtlı Oranı Kontrol Et':'Kayıtları Yenile'}</button></header>
+    <header className={styles.header}><div><Link href='/finans'>Finans Özetine Dön</Link><h1><PanelSymbol name="wallet"/>PayTR Kasası</h1></div><button type='button' className='secondary' disabled={loading||saving} onClick={()=>void load()}>{loading?'Kayıtlar Yükleniyor…':needsCheck?'Kayıtlı Oranı Kontrol Et':'Kayıtları Yenile'}</button></header>
     <p>Buradaki kayıtlar PayTR tahsilatlarını gösterir. Bankaya yapılan aktarım yerine geçmez. Gerçek ve test kayıtları ayrı gösterilir; en son 100 ödeme kaydı yüklenir.</p>
     {accessError&&<div className='notice' role='alert'>{accessError}<button type='button' onClick={()=>void refreshPermissions()}>Yetkileri Yenile</button></div>}
     {message&&<p className='notice' role='status'>{message}</p>}
@@ -70,7 +71,7 @@ export default function PaytrCash(){
     <section className={styles.records}><header><div className={styles.actions}><button type='button' aria-pressed={!showTests} className={!showTests?'':'secondary'} onClick={()=>setShowTests(false)}>Gerçek Tahsilatlar</button><button type='button' aria-pressed={showTests} className={showTests?'':'secondary'} onClick={()=>setShowTests(true)}>Test Kayıtları</button></div><button type='button' className='secondary' disabled={!ready||loading||saving||!shown.length} onClick={exportReceipts}>Görünenleri Excel&apos;e Aktar</button></header>
       <p>{showTests?'Test kayıtları kasa bakiyesine dahil değildir.':'Gerçek ödeme hareketleri gösteriliyor.'} Seçili türde {shown.length} kayıt{!ready&&data?' · Son alınan liste':''}.</p>{data?.receipts.length===100&&<p className='notice'>En son 100 ödeme kaydı yüklendi. Daha eski hareketler bu listede ve aktarımda yer almaz.</p>}
       <div className={styles.tableWrap}><table><thead><tr><th>Sipariş</th><th>Brüt</th><th>Oran</th><th>Komisyon</th><th>Net</th><th>Tarih · Türkiye Saati</th></tr></thead><tbody>{shown.map(row=><tr key={row.payment_id}><td>{permissions.viewOrders?<Link href={'/siparisler/'+row.order_id}>{row.order_number}</Link>:row.order_number}</td><td>{money(row.gross_amount,row.currency)}</td><td>%{Number(row.commission_rate).toLocaleString('tr-TR')}</td><td>{money(row.commission_amount,row.currency)}</td><td>{money(row.net_amount,row.currency)}</td><td>{financeDateTime(row.created_at)}</td></tr>)}</tbody></table></div>
-      {!shown.length&&<p className={styles.empty}>{loading?'PayTR kayıtları yükleniyor…':ready?'Yüklenen kayıtlarda seçili türe ait hareket yok.':'PayTR kayıtları henüz doğrulanmadı. Kayıtları yenileyin.'}</p>}
+      {!shown.length&&<p data-panel-box="empty" className={styles.empty}>{loading?'PayTR kayıtları yükleniyor…':ready?'Yüklenen kayıtlarda seçili türe ait hareket yok.':'PayTR kayıtları henüz doğrulanmadı. Kayıtları yenileyin.'}</p>}
     </section>
   </section></main>;
 }

@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "./panel-symbol";
 import {useEffect,useState} from 'react';
 import {apiInView} from '../lib/api';
 import {tl} from './team-model';
@@ -44,7 +45,7 @@ export function TeamStatement(){
     <div className={s.actions}>
       <label>Sipariş ayı<input type="month" min="2000-01" max={currentMonth()} value={month} onChange={e=>setMonth(e.target.value)}/></label>
       <button type="button" onClick={()=>setReload(x=>x+1)}>Özeti yenile</button>
-      {data&&data.month===month&&!error&&<button type="button" onClick={()=>exportMonth(data)}>Excel için indir (CSV)</button>}
+      {data&&data.month===month&&!error&&<button type="button" onClick={()=>exportMonth(data)}><PanelSymbol name="download"/>Excel için indir (CSV)</button>}
     </div>
     {error?<p role="alert" className={s.warning}>{error}</p>:!month?<p>Ay seçin.</p>:!data||month!==data.month?<p role="status">Paylar hesaplanıyor…</p>:
       (['own','team'] as const).map(key=>{

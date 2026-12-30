@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelSymbol, orderSymbol } from "../components/panel-symbol";
 import Link from "next/link";
 import actionStyles from './order-toolbar.module.css';
 import {
@@ -454,7 +455,7 @@ function OrdersContent() {
       <AdminNav />
       <section className={styles.page}>
 
-        <nav className={styles.orderTabs} aria-label="Sipariş durumları">
+        <nav data-panel-box="stages" className={styles.orderTabs} aria-label="Sipariş durumları">
           {tabs.map((tab) => (
             <button
               type="button"
@@ -462,7 +463,7 @@ function OrdersContent() {
               aria-pressed={statusFilter === tab.value}
               className={statusFilter === tab.value ? styles.currentTab : ""}
               onClick={() => setStatusFilter(tab.value)}
-            >
+            ><PanelSymbol name={orderSymbol(tab.value)}/>
               {tab.label}
               {tab.value !== "ALL" && stageCounts && <small>{stageCounts[tab.value] ?? 0}</small>}
             </button>
@@ -471,7 +472,7 @@ function OrdersContent() {
         <div className={styles.titleRow}>
           <div>
             <p>SİPARİŞ OPERASYONU</p>
-            <h1>Siparişler</h1>
+            <h1><PanelSymbol name="bag"/>Siparişler</h1>
           </div>
           <div className={actionStyles.bar} role="group" aria-label="Sipariş işlemleri">
             {isDirector && <Link href="/siparisler?view=pazaryeri">Pazaryeri siparişleri</Link>}
@@ -490,7 +491,7 @@ function OrdersContent() {
         {permissionsChecking&&<p role="status" className={styles.notice}>İşlem yetkileri kontrol ediliyor…</p>}
         {permissionsError&&<div className={styles.notice} role="alert"><p>{permissionsError}</p><button type="button" onClick={()=>void refreshPermissions()}>İşlem Yetkilerini Yenile</button></div>}
         {listFailed && <div className={styles.cardActions} role="alert"><span>{listError || 'Sipariş listesi güncel değil.'} Ekran açıkken bağlantı yeniden kontrol edilir.</span><button type="button" disabled={listLoading || !validDates} onClick={() => { void load(); }}>{listLoading ? 'Liste Yükleniyor…' : 'Sipariş Listesini Tekrar Yükle'}</button></div>}
-        <div className={styles.toolbar}>
+        <div data-panel-box="controls" className={styles.toolbar}>
           <button
             type="button"
             className={styles.filterButton}

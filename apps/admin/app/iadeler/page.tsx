@@ -1,4 +1,5 @@
 "use client";
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { AdminNav } from "../components/admin-nav";
 import { api } from "../lib/api";
@@ -269,7 +270,7 @@ export default function Returns() {
       <AdminNav />
       <section>
         <p>SİPARİŞ / İADE VE DEĞİŞİM</p>
-        <h1>İade operasyonları</h1>
+        <h1><PanelSymbol name="return"/>İade operasyonları</h1>
         <p>
           Akış: talep → onay → depoya kabul → inceleme/stok ayrımı → finans
           iadesi. Her işlem kayıt altına alınır.

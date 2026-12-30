@@ -1,4 +1,5 @@
 "use client";
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AdminNav } from "../components/admin-nav";
@@ -215,12 +216,12 @@ export default function Finance() {
       <AdminNav />
       <section className="finance-workspace">
         <p>FİNANS VE TAHSİLAT</p>
-        <h1>Hesap bazlı finans</h1>
-        <nav className="finance-nav" aria-label="Finans bölümleri">
-          <Link href="/finans">Finans özeti</Link>
-          <Link href="/siparisler/havaleler">Bekleyen havaleler</Link>
-          <Link href="/finans/masraflar">Masraflar</Link>
-          <Link href="/cari">Cari hesaplar</Link>
+        <h1><PanelSymbol name="wallet"/>Hesap bazlı finans</h1>
+        <nav data-panel-box="tabs" className="finance-nav" aria-label="Finans bölümleri">
+          <Link href="/finans"><PanelSymbol name="wallet"/>Finans özeti</Link>
+          <Link href="/siparisler/havaleler"><PanelSymbol name="bank"/>Bekleyen havaleler</Link>
+          <Link href="/finans/masraflar"><PanelSymbol name="wallet"/>Masraflar</Link>
+          <Link href="/cari"><PanelSymbol name="wallet"/>Cari hesaplar</Link>
         </nav>
         <p>
           <Link href="/finans/paytr">PayTR Kasası ve komisyon ayarı →</Link>

@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../components/panel-symbol";
 import { apiBaseUrl } from '../lib/api';
 import { useState } from 'react';
 import { dealerPackSummary } from '../lib/dealer-pack-summary';
@@ -34,7 +35,7 @@ export function ProductCatalog({products,currency,busy,onSingle,onPack,canOrder}
   const shown=products.filter(product=>(!campaignOnly||product.campaigns?.length)
     &&[product.name,product.sku,...(product.campaigns??[])].join(' ').toLocaleLowerCase('tr-TR').includes(search.trim().toLocaleLowerCase('tr-TR')));
   return <section className={styles.box}>
-    <h2>Ürünler ve Bayi Fiyatları</h2>
+    <h2><PanelSymbol name="tag"/>Ürünler ve Bayi Fiyatları</h2>
     <label>Ürün ara<input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Ürün adı, SKU veya kampanya"/></label>
     <button type="button" className="secondary" aria-pressed={campaignOnly} onClick={()=>setCampaignOnly(current=>!current)}>Kampanya Ürünleri</button>
     <div className={styles.catalogGrid}>

@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../components/panel-symbol";
 import { useState } from 'react';
 import { financeDateTime } from '../lib/finance-report';
 
@@ -18,7 +19,7 @@ export function DealerAgreementPanel({agreement,acceptedAt,busy,onAccept}:{
     window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   return <section className="form-card" aria-label="Bayilik sözleşmesi">
-    <h3>Bayilik Sözleşmesi</h3><strong>{agreement.title}</strong>
+    <h3><PanelSymbol name="file"/>Bayilik Sözleşmesi</h3><strong>{agreement.title}</strong>
     <p>Sürüm {agreement.version} · Yayın {financeDateTime(agreement.published_at)}</p>
     <details style={{border:"1px solid #9dcbb5",borderRadius:12,padding:16,background:"#f4fbf7"}} open={acceptedAt?undefined:true}>
       <summary style={{cursor:"pointer",fontWeight:700}}>Sözleşme metnini görüntüle / gizle</summary>

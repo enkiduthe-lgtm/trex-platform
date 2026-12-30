@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
@@ -117,14 +118,14 @@ export default function AccountArchives() {
     <AdminNav />
     <section>
       <Link className={styles.back} href={kind === 'dealer' ? '/bayiler' : '/personel'}>← {kind === 'dealer' ? 'Bayiler' : 'Personel'}</Link>
-      <h1>{accountLabel} Hesapları</h1>
+      <h1><PanelSymbol name="tools"/>{accountLabel} Hesapları</h1>
       <button type="button" className="secondary" disabled={busy || loading} onClick={() => void load()}>{loading ? 'Yenileniyor…' : 'Hesap Listesini Yenile'}</button>
       {message && <p className="notice" role="status">{message}</p>}
       {loadError && <p className="notice" role="alert">{loadError} Liste doğrulanana kadar silme ve geri alma işlemleri kapalıdır.</p>}
       {loading && <p role="status">Hesaplar yükleniyor…</p>}
       {allowed && <>
         {!ready && !loading && rows.length > 0 && <p role="status">Son yüklenen liste gösteriliyor. İşlem yapabilmek için güncel listeyi yenileyin.</p>}
-        <div className={styles.toolbar}>
+        <div data-panel-box="controls" className={styles.toolbar}>
           <button type="button" disabled={busy} aria-pressed={kind === 'staff'} onClick={() => { setKind('staff'); setSelected(null); }}>Yöneticiler</button>
           <button type="button" disabled={busy} aria-pressed={kind === 'dealer'} onClick={() => { setKind('dealer'); setSelected(null); }}>Bayiler</button>
           <button type="button" disabled={busy} aria-pressed={archived} onClick={() => { setArchived(!archived); setSelected(null); }}>{archived ? 'Kayıtlı Hesapları Göster' : 'Silinenleri Göster'}</button>

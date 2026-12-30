@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -186,13 +187,13 @@ function CollectionsContent() {
   }
 
   return <main><AdminNav /><section>
-    <p>SİPARİŞLER / HAVALE EŞLEŞTİRME</p><h1>Havale İşlemleri</h1>
+    <p>SİPARİŞLER / HAVALE EŞLEŞTİRME</p><h1><PanelSymbol name="bank"/>Havale İşlemleri</h1>
     <p>Gelen Havaleleri Verilen Yetkilere Göre Kaydedin, Görüntüleyin Ve Siparişlerle Eşleştirin.</p>
     {selectedOrder && tab==='PENDING' && <p className="selected-order">Yalnızca <strong>{selectedOrder}</strong> numaralı siparişe uygun havaleler gösteriliyor. Gönderen ve dekont bilgilerini kontrol edin. <Link href="/siparisler/havaleler">Tüm havalelere dön</Link></p>}
     {submission.pending&&<section className="form-card" role="status"><h2>Son havalenin sonucunu kontrol edin</h2><p>Yanıt alınamadı; havale kaydedilmiş olabilir. Aynı kaydı doğrulamak için aşağıdaki düğmeyi kullanın. Sonuç doğrulanana kadar giriş bilgileriniz korunur.</p><button type="button" disabled={busy||loading||!canEnter} onClick={()=>void writeCollection()}>Havale Kaydını Doğrula / Yeniden Dene</button></section>}
     <ExpiredWriteNotice expired={submission.recoveryExpired} acknowledged={submission.expiredAcknowledged} canAcknowledge={pendingReady&&!loading} onAcknowledge={submission.acknowledgeExpiredRecovery} itemName="Gelen havale" hint="Bekleyen havale listesinde aynı tutar, gönderen ve banka referansını kontrol edin."/>
     <div className="button-row"><Link href="/siparisler">← Siparişlere Dön</Link><button type="button" className="secondary" disabled={loading||busy} onClick={()=>void load()}>{loading?'Yükleniyor…':'Havale Bilgilerini Yenile'}</button></div>{message && <p role="status">{message}</p>}
-    <div className="period-toolbar" role="tablist" aria-label="Havale İşlemleri"><button type="button" role="tab" aria-selected={tab === 'PENDING'} onClick={() => setTab('PENDING')}>Bekleyen Havale Eşleştirme</button>{canEnter && <button type="button" role="tab" aria-selected={tab === 'ENTRY'} onClick={() => setTab('ENTRY')}>Gelen Havale Girişi</button>}{canHistory && <button type="button" role="tab" aria-selected={tab === 'HISTORY'} onClick={() => setTab('HISTORY')}>Gelen Havale Geçmişi</button>}</div>{canEnter && tab === 'ENTRY' && <form id="giris" className="transfer-entry" onSubmit={addCollection}><div className="transfer-entry-head"><h2>Hesaba gelen havale girişi</h2><p>Havale kaydedilince aşağıdaki bekleyen kayıtlar arasına eklenir.</p></div><fieldset className="transfer-entry-grid finance-entry-fields" disabled={busy||loading||!!submission.pending||expiredHold}>
+    <div data-panel-box="tabs" className="period-toolbar" role="tablist" aria-label="Havale İşlemleri"><button type="button" role="tab" aria-selected={tab === 'PENDING'} onClick={() => setTab('PENDING')}><PanelSymbol name="bank"/>Bekleyen Havale Eşleştirme</button>{canEnter && <button type="button" role="tab" aria-selected={tab === 'ENTRY'} onClick={() => setTab('ENTRY')}><PanelSymbol name="bank"/>Gelen Havale Girişi</button>}{canHistory && <button type="button" role="tab" aria-selected={tab === 'HISTORY'} onClick={() => setTab('HISTORY')}><PanelSymbol name="bank"/>Gelen Havale Geçmişi</button>}</div>{canEnter && tab === 'ENTRY' && <form id="giris" className="transfer-entry" onSubmit={addCollection}><div className="transfer-entry-head"><h2>Hesaba gelen havale girişi</h2><p>Havale kaydedilince aşağıdaki bekleyen kayıtlar arasına eklenir.</p></div><fieldset className="transfer-entry-grid finance-entry-fields" disabled={busy||loading||!!submission.pending||expiredHold}>
       <label>Banka / kasa hesabı<select required value={entry.accountId} onChange={(event) => setEntry((current) => ({ ...current, accountId: event.target.value }))}><option value="">Hesap seçin</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency}</option>)}</select></label>
       <label>Tutar<input required min="0.01" step="0.01" type="number" value={entry.amount} onChange={(event) => setEntry((current) => ({ ...current, amount: event.target.value }))} /></label>
       <label>Gönderen adı<input value={entry.counterpartyName} onChange={(event) => setEntry((current) => ({ ...current, counterpartyName: event.target.value }))} /></label>

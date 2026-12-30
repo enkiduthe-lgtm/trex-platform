@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
@@ -90,8 +91,8 @@ export default function DealerSupportPage(){
   }
 
   return <main><section className={"dealer-workspace "+styles.workspace}>
-    <nav className="finance-nav"><Link href="/bayi-portal">Bayi Paneli</Link></nav>
-    <header className={styles.intro}><h1>Destek Taleplerim</h1></header>
+    <nav data-panel-box="tabs" className="finance-nav"><Link href="/bayi-portal"><PanelSymbol name="users"/>Bayi Paneli</Link></nav>
+    <header className={styles.intro}><h1><PanelSymbol name="chat"/>Destek Taleplerim</h1></header>
     {error&&<p className={styles.error} role="alert">{error}</p>}
     <div className={styles.columns}>
       <aside className={styles.rooms} aria-label="Bayi talepleri">
@@ -112,7 +113,7 @@ export default function DealerSupportPage(){
           </form>}
         </section>}
         <form className={styles.chat+' '+styles.compose} onSubmit={create}>
-          <h2>Yeni Destek Talebi</h2>
+          <h2><PanelSymbol name="chat"/>Yeni Destek Talebi</h2>
           <label>Konu<input required minLength={3} maxLength={200} disabled={busy} value={subject} onChange={event=>setSubject(event.target.value)}/></label>
           <label>Açıklama<textarea required minLength={2} maxLength={5000} disabled={busy} value={message} onChange={event=>setMessage(event.target.value)}/></label>
           <button disabled={busy}>{busy?'Kaydediliyor…':'Talebi Gönder'}</button>

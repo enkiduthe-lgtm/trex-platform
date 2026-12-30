@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
 import { ExpiredWriteNotice } from '../../components/expired-write-notice';
@@ -69,7 +70,7 @@ export default function ExpensesPage() {
   }
   function exportExpenses() { if(loading||!ready)return; if (!expenses.length) { setMessage('Dışa Aktarılacak Masraf Bulunamadı.'); return; } const rows = [['Tarih', 'Kategori', 'Departman', 'Hesap', 'Para Birimi', 'Tutar', 'Firma / Kişi', 'Referans No', 'Açıklama'], ...expenses.map(item => [financeDateTime(item.occurred_at), item.expense_category ?? 'Masraf', item.cost_center ?? '', item.account_name, item.currency, Number(item.amount), item.counterparty_name ?? '', item.reference_number ?? '', item.description]), ...financeTotals(expenses).map(total => ['Toplam', '', '', '', total.currency, total.amount, '', '', ''])]; downloadXlsx('trex-masraflar.xlsx', 'Masraflar', rows); }
   return <main><AdminNav /><section className="expense-workspace">
-    <p>FİNANS / MASRAFLAR</p><h1>Masraf Girişi</h1><p>Masrafı hangi hesaptan çıktığını, kategorisini ve belge bilgisini girerek kaydedin.</p>{accessError&&<p role="alert">{accessError}</p>}{message && <p role="status">{message}</p>}
+    <p>FİNANS / MASRAFLAR</p><h1><PanelSymbol name="wallet"/>Masraf Girişi</h1><p>Masrafı hangi hesaptan çıktığını, kategorisini ve belge bilgisini girerek kaydedin.</p>{accessError&&<p role="alert">{accessError}</p>}{message && <p role="status">{message}</p>}
     {loadError&&<p role="alert">Masraf kayıtları yenilenemedi: {loadError} Son yüklenen bilgiler gösteriliyor. Yeni işlem yapmadan önce Kayıtları Yenile düğmesini kullanın.</p>}
     {submission.pending&&<section className="form-card" role="status"><h2>Son masrafın sonucunu kontrol edin</h2><p>Yanıt alınamadı; masraf kaydedilmiş olabilir. Sonuç doğrulanana kadar formunuz korunur. Aynı kaydı aşağıdaki düğmeyle kontrol edin.</p><button type="button" disabled={Boolean(busy)||loading||accessLoading||!permissions.createExpense} onClick={()=>void writeExpense()}>Masraf Kaydını Doğrula / Yeniden Dene</button></section>}
     <ExpiredWriteNotice expired={submission.recoveryExpired} acknowledged={submission.expiredAcknowledged} canAcknowledge={ready&&!loading} onAcknowledge={submission.acknowledgeExpiredRecovery} itemName="Masraf" hint="Masraf geçmişinde önceki açıklama, tutar ve tarih için arama yapın."/>

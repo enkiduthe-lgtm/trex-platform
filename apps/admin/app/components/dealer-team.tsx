@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol, teamSymbol } from "./panel-symbol";
 import {useCallback,useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
 import {apiInView} from '../lib/api';
@@ -93,7 +94,7 @@ export function DealerTeam({director=false,manager=false,showShares=true,inbox,c
     </div>
     {data&&<div className={s.tabbar} role="group" aria-label="Ekip bölümleri">
       {(Object.keys(sections) as Section[]).filter(k=>(canChat||k!=='chat')&&(!director||(k!=='statement'&&k!=='store'))&&k!==(director?'invite':'preview')&&(!manager||k!=='preview')&&(showShares||k!=='shares')).map(k=>
-        <button type="button" key={k} aria-pressed={section===k} disabled={busy} onClick={()=>{setSection(k);setMessage('');setError('');}}>
+        <button type="button" key={k} aria-pressed={section===k} disabled={busy} onClick={()=>{setSection(k);setMessage('');setError('');}}><PanelSymbol name={teamSymbol(k)}/>
           {sections[k]}{k==='chat'&&chat.count>0?' ('+chat.count+')':''}{k==='shares'&&pending>0?' ('+pending+')':''}
         </button>)}
     </div>}
@@ -149,7 +150,7 @@ export function DealerTeam({director=false,manager=false,showShares=true,inbox,c
         {!director&&!people.length&&<button disabled={busy} type="button" onClick={()=>setSection('invite')}>Davetlere geç</button>}
       </section>}
       {section==='invite'&&!director&&<section className={s.card}>
-        <h3>Alt bayi daveti</h3>
+        <h3><PanelSymbol name="mail"/>Alt bayi daveti</h3>
         <p>Davet 7 gün boyunca tek başvuru için geçerlidir. Başvuruyu Bayi ağı bölümünden siz onaylarsınız. Alt bayiniz de kendi ekibini kurabilir. Yeni üye kaydı prim oluşturmaz.</p>
         <button type="button" disabled={!data.canAct||busy} onClick={()=>void invite()}>Yeni davet oluştur</button>
         {link&&data.invites.some(i=>i.id===link.id)&&<TeamInvitation key={link.id} url={link.url}/>}

@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -358,7 +359,7 @@ function SupportPageContent() {
       <AdminNav />
       <section className={styles.workspace}>
         <p>MÜŞTERİLER / DESTEK</p>
-        <header className={styles.header}><h1 id="destek-baslik" tabIndex={-1}>Müşteri ve Bayi Talepleri</h1><button type="button" className="secondary" disabled={blocked||listLoading} onClick={()=>void load()}>{listLoading?'Yükleniyor…':'Talepleri Yenile'}</button></header>
+        <header className={styles.header}><h1 id="destek-baslik" tabIndex={-1}><PanelSymbol name="chat"/>Müşteri ve Bayi Talepleri</h1><button type="button" className="secondary" disabled={blocked||listLoading} onClick={()=>void load()}>{listLoading?'Yükleniyor…':'Talepleri Yenile'}</button></header>
         <label>Talep kaynağı<select value={sourceFilter} onChange={event=>setSourceFilter(event.target.value)}><option value="">Tüm talepler</option><option value="customer">Müşteri talepleri</option><option value="dealer">Bayi talepleri</option></select></label>
         <p>Canlı Yardım yazışmaları burada “Canlı Yardım” etiketiyle görünür. Bu ekran açıkken yeni mesajlar otomatik yenilenir.</p>
         <p>Özetler tüm talepleri; liste ve Excel seçili filtreleri gösterir.</p>

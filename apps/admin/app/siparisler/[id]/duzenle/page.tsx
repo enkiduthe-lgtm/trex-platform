@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../../components/panel-symbol";
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useRef, useState } from 'react';
@@ -100,7 +101,7 @@ export default function EditOrder() {
   const total = items.reduce((sum, item) => sum + Number(item.quantity) * Number(item.unitAmount), nextFee - Number(data?.discount_amount ?? 0));
   const previewValid=items.length>0&&items.every(item=>/^\d+$/.test(item.quantity)&&Number(item.quantity)>=1&&Number(item.quantity)<=100000&&validOrderAmount(item.unitAmount));
   return <main><AdminNav /><section className={styles.page}>{accessLoading ? <p role="status">İşlem Yetkileri Kontrol Ediliyor…</p> : (accessError || !permissions.edit) && <p role="alert">{accessError || 'Sipariş Düzenleme Yetkiniz Yok.'}</p>}
-    <Link href={`/siparisler/${id}`}>← Sipariş detayı</Link><h1>Siparişi düzenle {data?.order_number}</h1>
+    <Link href={`/siparisler/${id}`}>← Sipariş detayı</Link><h1><PanelSymbol name="bag"/>Siparişi düzenle {data?.order_number}</h1>
     <p className={styles.notice}>Yönetici ve Müdür kargo kaydı açılmadan önce alıcı ve teslimat bilgilerini düzeltebilir. Bayi siparişlerinde ürün, fiyat, adet ve ödeme bilgileri korunur.</p>
     {accessChecking&&!accessLoading&&<p role="status">Güncel işlem yetkileri kontrol ediliyor…</p>}
     {accessError&&<button type="button" onClick={()=>void refreshAccess()}>Yetkileri Yeniden Kontrol Et</button>}

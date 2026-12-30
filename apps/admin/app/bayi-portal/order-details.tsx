@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../components/panel-symbol";
 import { currencyTotals } from '../lib/report-totals';
 import { financeDateTime } from '../lib/finance-report';
 import { paymentLabel } from '../lib/payment-label';
@@ -63,7 +64,7 @@ export function OrderDetails({order,onClose,onTrack,onOpenCommissions,onUseDeliv
       <td>{order.payment_amount!==undefined&&order.payment_amount!==null?money(order.payment_amount,order.payment_currency??order.currency):'—'}</td>
       <td>{order.payment_verified_at?financeDateTime(order.payment_verified_at):'—'}</td>
     </tr></tbody></table></div>
-    <h3>Teslimat bilgileri</h3>
+    <h3><PanelSymbol name="truck"/>Teslimat bilgileri</h3>
     {order.address?<div className={styles.table}><table><tbody>
       <tr><th>Alıcı</th><td>{order.address.recipient_name}</td></tr><tr><th>Telefon</th><td>{order.address.phone}</td></tr>
       <tr><th>Adres</th><td>{order.address.address_line}, {order.address.district} / {order.address.city} {order.address.postal_code}</td></tr>
@@ -86,7 +87,7 @@ export function OrderDetails({order,onClose,onTrack,onOpenCommissions,onUseDeliv
       {!commissions.length&&!deductions.length&&<tr><td colSpan={5}>Bu sipariş için henüz prim hareketi kaydedilmemiş.</td></tr>}
     </tbody></table></div>
     {!!order.returns?.length&&<>
-      <h3>İade hareketleri</h3><div className={styles.table}><table><thead><tr><th>Talep tarihi</th><th>Adet</th><th>Durum</th><th>Geri ödenen tutar</th><th>Tamamlanma</th></tr></thead><tbody>
+      <h3><PanelSymbol name="return"/>İade hareketleri</h3><div className={styles.table}><table><thead><tr><th>Talep tarihi</th><th>Adet</th><th>Durum</th><th>Geri ödenen tutar</th><th>Tamamlanma</th></tr></thead><tbody>
         {order.returns.map(row=><tr key={row.id}><td>{financeDateTime(row.requested_at)}</td><td>{row.quantity}</td><td>{returnStatuses[row.status]??row.status}</td>
           <td>{row.refund_amount&&row.refund_currency?money(row.refund_amount,row.refund_currency):'—'}{row.refunded_to_wallet&&<small>Prim bakiyesine döndü</small>}</td>
           <td>{row.completed_at?financeDateTime(row.completed_at):'—'}</td></tr>)}

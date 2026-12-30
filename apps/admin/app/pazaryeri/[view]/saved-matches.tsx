@@ -58,7 +58,7 @@ export function SavedMatches({provider}:{provider:'HEPSIBURADA'|'N11'}) {
     {error && <p className={styles.notice} role="alert">{error}</p>}
     {message && <p className={styles.notice} role="status">{message}</p>}
     {loading && <p role="status">Kayıtlı eşleştirmeler yükleniyor…</p>}
-    {!loading && registry && !registry.matches.length && <p className={styles.empty}>Bu mağaza için kayıtlı eşleştirme bulunamadı.</p>}
+    {!loading && registry && !registry.matches.length && <p data-panel-box="empty" className={styles.empty}>Bu mağaza için kayıtlı eşleştirme bulunamadı.</p>}
     {registry && registry.matches.length > 0 && <div className={styles.tableWrap}><table className={styles.matchTable}>
       <thead><tr><th scope="col">Satıcı stok kodu</th><th scope="col">TREX ürünü</th><th scope="col">İşlem</th></tr></thead>
       <tbody>{registry.matches.map(match=><tr key={match.sku}>

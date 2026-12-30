@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "./panel-symbol";
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {apiFile,apiInView} from '../lib/api';
 import {financeDateTime} from '../lib/finance-report';
@@ -90,7 +91,7 @@ function Receipt({orderId,dealer=false,canEdit=false,refreshKey}:Props){
   },[dealer,orderId]);
   if(info&&!info.pending&&!proof)return null;
   return <section id={dealer?undefined:'havale-dekontu'} ref={card} className={styles.card} aria-label="Havale dekontu" aria-busy={busy}>
-    <div className={styles.head}><h3>Havale dekontu</h3>
+    <div className={styles.head}><h3><PanelSymbol name="bank"/>Havale dekontu</h3>
       <button type="button" disabled={busy} onClick={()=>void run(load)}>Yenile</button>
     </div>
     {error&&<p className={styles.error} role="alert">{error}</p>}

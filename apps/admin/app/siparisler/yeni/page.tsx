@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { FormEvent, useEffect, useRef, useState } from 'react';
@@ -131,7 +132,7 @@ export default function NewOrder() {
   const unavailable = !options || !options.warehouses.length || !options.products.some(product => product.amount!==null&&product.currency?.trim()==='TRY');
   const retrySummary=uncertain&&attempt.current?(()=>{try{const dto=JSON.parse(attempt.current!.payload);const lines=dto.items.map((item:{productId:string;quantity:number})=>`${options?.products.find(product=>product.id===item.productId)?.name??'Ürün'} × ${item.quantity}`).join(' · ');return [dto.recipientName,dto.city,lines].filter(Boolean).join(' · ');}catch{return '';}})():'';
   return <main><AdminNav/><section className={styles.page}>{accessLoading ? <p role="status">İşlem Yetkileri Kontrol Ediliyor…</p> : (accessError || !permissions.create) && <p role="alert">{accessError || 'Yeni Sipariş Oluşturma Yetkiniz Yok.'}</p>}
-    <Link href="/siparisler">← Siparişler</Link><h1>Yeni yönetici siparişi</h1>
+    <Link href="/siparisler">← Siparişler</Link><h1><PanelSymbol name="bag"/>Yeni yönetici siparişi</h1>
     <p className={styles.notice}>Stok sipariş için ayrılır. Havale ve elden nakit siparişleri tahsilat onayını bekler. Elden nakit seçmek, para alındığı anlamına gelmez. Kapıda ödeme siparişleri depoya hazırlanmak üzere gönderilir; ödeme, teslimatta tahsil edilip finans tarafından onaylanana kadar bekliyor görünür.</p>
     {message&&<p role={receipt?'status':'alert'} className={receipt?styles.notice:styles.errorNotice}>{message}</p>}
     {expiredRecovery&&<section className={styles.warningNotice} role="alert"><h2>Yeni siparişten önce geçmişi kontrol edin</h2><p>Önceki güvenli tekrar süresi dolmuş. Siparişler listesinde aynı alıcı ve tutara ait bir kayıt oluşup oluşmadığını kontrol edin.</p><div className="button-row"><Link href="/siparisler">Sipariş Listesini Aç</Link>{expiredHistoryChecked?<strong>Geçmiş kontrolü onaylandı.</strong>:<button type="button" disabled={!recoveryReady||accessLoading||!permissions.create} onClick={acknowledgeExpiredOrderHistory}>Sipariş geçmişini kontrol ettim, devam et</button>}</div></section>}

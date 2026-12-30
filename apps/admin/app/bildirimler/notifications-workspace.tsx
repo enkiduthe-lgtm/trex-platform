@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../components/admin-nav';
 import { ExpiredWriteNotice } from '../components/expired-write-notice';
@@ -114,7 +115,7 @@ export default function NotificationsWorkspace(){
     ]);
   }
   return <main><AdminNav/><section className={styles.workspace}>
-    <header className={styles.header}><h1>Bildirim Merkezi</h1><button type='button' className='secondary' disabled={blocked||historyLoading||configurationLoading} onClick={()=>void refresh()}>Kayıtları ve Kanalları Yenile</button></header>
+    <header className={styles.header}><h1><PanelSymbol name="bell"/>Bildirim Merkezi</h1><button type='button' className='secondary' disabled={blocked||historyLoading||configurationLoading} onClick={()=>void refresh()}>Kayıtları ve Kanalları Yenile</button></header>
     {configurationReady&&<section className='form-card' aria-labelledby='whatsapp-kuyrugu'>
       <h2 id='whatsapp-kuyrugu'>WhatsApp Sipariş Bildirimleri</h2>
       <div className={styles.metrics}>

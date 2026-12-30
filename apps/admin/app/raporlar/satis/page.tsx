@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../../components/panel-symbol";
 import { reportPeriod } from '../../lib/report-period';
 
 import Link from 'next/link';
@@ -77,10 +78,10 @@ export default function SalesReport() {
     ]);
   }
   return <main><AdminNav /><section className="finance-workspace">
-    <h1>{group ? salesGroups[group] : 'Detaylı Satış Raporu'}</h1>
+    <h1><PanelSymbol name="chart"/>{group ? salesGroups[group] : 'Detaylı Satış Raporu'}</h1>
     <p>Her Ürün Ayrı Satırda Gösterilir. Para Birimleri Ayrı Toplanır. Kargo Firması Gerçek Kargo Kaydından Alınır. Net adetlerden tamamlanan iadeler düşülür. Ürün tutarları kargo ve hizmet bedelleri hariç gösterilir.</p>
     {group === 'customer' && <p className="notice">Yalnızca Kayıtlı Müşteriye Bağlı Siparişler Gösterilir. Aynı Adı Taşıyan Ayrı Üyeler Birleştirilmez. Misafir Siparişleri Detaylı Satış Raporundadır.</p>}
-    <nav className="finance-nav"><Link href="/raporlar">Rapor Merkezi</Link><Link href="/siparisler">Siparişler</Link></nav>
+    <nav data-panel-box="tabs" className="finance-nav"><Link href="/raporlar"><PanelSymbol name="chart"/>Rapor Merkezi</Link><Link href="/siparisler"><PanelSymbol name="bag"/>Siparişler</Link></nav>
     <section className="form-card dealer-toolbar" aria-label="Rapor Filtreleri">
       <label>Rapor Türü<select value={group} onChange={event => setGroup(event.target.value as SalesGroup | '')}><option value="">Detaylı Satış Raporu</option>{Object.entries(salesGroups).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
       <label>Başlangıç Tarihi<input type="date" value={filters.dateFrom} onChange={event => change('dateFrom', event.target.value)} /></label>

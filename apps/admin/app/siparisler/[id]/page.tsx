@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
@@ -555,7 +556,7 @@ export default function OrderDetail() {
       <AdminNav />
       <section className={styles.page}>
         <Link href="/siparisler">← Siparişler</Link>
-        <h1>Sipariş detayı {data?.order_number}</h1>
+        <h1><PanelSymbol name="bag"/>Sipariş detayı {data?.order_number}</h1>
         {permissionsError&&<div className={styles.notice} role="alert"><p>{permissionsError}</p><button type="button" onClick={()=>void refreshPermissions()}>İşlem Yetkilerini Yenile</button></div>}
         {error && data && <p className={styles.notice} role="alert">{error}</p>}
         {!data && <section className={styles.detailCard} aria-busy={loading}>

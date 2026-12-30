@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelSymbol } from "../components/panel-symbol";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { AdminNav } from "../components/admin-nav";
 import { api } from "../lib/api";
@@ -301,7 +302,7 @@ export default function Marketplace() {
       <AdminNav />
       <section>
         <p>PAZAR YERİ YÖNETİMİ</p>
-        <h1>Pazar yeri tahsilatları</h1>
+        <h1><PanelSymbol name="wallet"/>Pazar yeri tahsilatları</h1>
         <p>
           Komisyon, kargo, kampanya katkısı ve iadeyi ayrı yazın; sistem net
           tahsilatı seçtiğiniz pazar yeri finans hesabına işler.

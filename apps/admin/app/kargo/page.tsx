@@ -1,4 +1,5 @@
 "use client";
+import { PanelSymbol } from "../components/panel-symbol";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AdminNav } from "../components/admin-nav";
@@ -223,7 +224,7 @@ export default function Shipping() {
       <AdminNav />
       <section className={styles.page}>
         <p>Siparişler / Kargo</p>
-        <header className={styles.toolbar}><h1>Kargo İşlemleri</h1><button type="button" disabled={loading||busy!==null} onClick={()=>void load()}>{loading?'Yükleniyor…':'Kayıtları Yenile'}</button></header>
+        <header className={styles.toolbar}><h1><PanelSymbol name="truck"/>Kargo İşlemleri</h1><button type="button" disabled={loading||busy!==null} onClick={()=>void load()}>{loading?'Yükleniyor…':'Kayıtları Yenile'}</button></header>
         <p>Bu ekran açıkken gönderi listesi 30 saniyede bir yenilenir. Aras sorguları, API servisi çalışırken kendi takip aralığında yapılır.{lastReadAt.current&&<> Son liste yenileme: {new Date(lastReadAt.current).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})}.</>}</p>
         {accessError&&<div role="alert"><p>{accessError}</p><button type="button" onClick={()=>void refreshPermissions()}>İşlem Yetkilerini Yenile</button></div>}
         {message && <p role="status">{message}</p>}
@@ -278,7 +279,7 @@ export default function Shipping() {
         </p>
         <section className="table-card"><div className="table-wrap"><table><thead><tr><th>Sipariş</th><th>Alıcı</th><th>İl / İlçe</th><th>Sipariş Toplamı</th><th>Paket Barkodu</th><th>İşlem</th></tr></thead><tbody>{queue.map(item=><tr key={item.order_id}><td><Link href={`/siparisler/${item.order_id}`}>{item.order_number}</Link></td><td>{item.recipient_name??'—'}</td><td>{item.city??'—'} / {item.district??'—'}</td><td>{Number(item.total_amount).toLocaleString('tr-TR',{style:'currency',currency:item.currency})}</td><td>{item.package_barcode??'Paket Barkodu Yok'}</td><td><div className={styles.actions}>{permissions.ship&&<button type="button" disabled={accessLoading||busy!==null||!loaded} onClick={()=>void createShipment(item.order_id)}>Kargo Kaydı Oluştur</button>}<Link href={`/siparisler/${item.order_id}`}>Siparişi Aç</Link></div></td></tr>)}</tbody></table>{!queue.length&&<p className="empty-state">{loading?'Yükleniyor…':loaded?'Kargo Kaydı Bekleyen Paketlenmiş Sipariş Yok.':'Kargo Kuyruğu Yüklenemedi. Kayıtları Yenileyin.'}</p>}</div></section>
         {failed.length>0&&<section className="table-card"><h2>Sorunlu Gönderiler</h2><div className="table-wrap"><table><thead><tr><th>Sipariş</th><th>Alıcı</th><th>Takip Numarası</th><th>Sorun</th><th>İşlem</th></tr></thead><tbody>{failed.map(item=><tr key={item.id}><td>{item.order_number}</td><td>{item.recipient_name??'—'}</td><td>{shipmentTracking(item)??'Takip Bekleniyor'}</td><td>{item.failure_reason??item.tracking_error??'Kargo Kaydı Kontrol Edilmeli'}</td><td><Link href={`/siparisler/${item.order_id}`}>Siparişi Aç</Link></td></tr>)}</tbody></table></div></section>}
-        <div className={styles.toolbar}>
+        <div data-panel-box="controls" className={styles.toolbar}>
           <h2>Son Gönderiler</h2><label>Başlangıç Tarihi<input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></label><label>Bitiş Tarihi<input type="date" value={dateTo} min={dateFrom||undefined} onChange={e=>setDateTo(e.target.value)}/></label>
           <label>Durum <select value={shipmentFilter} onChange={(event) => setShipmentFilter(event.target.value as typeof shipmentFilter)}><option value="ALL">Tümü</option><option value="ACTIVE">Aktif gönderiler</option><option value="RECONCILE">Sipariş Teslimi Eşleşmeyenler</option><option value="DELIVERED">Teslim edildi</option><option value="FAILED">Sorunlu</option><option value="CARRIER_RETURN">Kargo iadesi</option><option value="CANCELLED">İptal edildi</option></select></label>
           <button type="button" disabled={loading||!loaded||!validDates||!visibleShipments.length} onClick={exportShipments}>Excel&apos;e Aktar</button>

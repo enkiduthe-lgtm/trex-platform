@@ -1,4 +1,5 @@
 'use client';
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AdminNav } from '../../components/admin-nav';
@@ -35,7 +36,7 @@ export default function DealerSalesReport(){
   if(hasNet)data.push([],['Net Ürün Tutarı','Para Birimi','Tutar'],...netTotals.map(t=>['Toplam',t.currency,Number(t.amount)]));
   downloadXlsx(`bayi-${mode}-${loaded.dateFrom}-${loaded.dateTo}.xlsx`,'Bayi Satış Raporu',[...metadata,...data]);
  }
- return <main><AdminNav/><section className="dealer-workspace"><h1>Bayi Satış Raporu</h1><p>Her Ürün Ayrı Satırdadır. Sipariş Anındaki Fiyatlar Kullanılır. Seviye Bilgisi Sipariş Kaydından Alınır; Bulunamayan Geçmiş Seviye Bugünkü Seviyeyle Doldurulmaz.</p><nav className="finance-nav"><Link href="/bayiler">Bayiler</Link><Link href="/raporlar">Rapor Merkezi</Link></nav>
+ return <main><AdminNav/><section className="dealer-workspace"><h1><PanelSymbol name="chart"/>Bayi Satış Raporu</h1><p>Her Ürün Ayrı Satırdadır. Sipariş Anındaki Fiyatlar Kullanılır. Seviye Bilgisi Sipariş Kaydından Alınır; Bulunamayan Geçmiş Seviye Bugünkü Seviyeyle Doldurulmaz.</p><nav data-panel-box="tabs" className="finance-nav"><Link href="/bayiler"><PanelSymbol name="users"/>Bayiler</Link><Link href="/raporlar"><PanelSymbol name="chart"/>Rapor Merkezi</Link></nav>
  <form className="form-card" onSubmit={e=>{e.preventDefault();void load({...filters});}}><div className="form-grid">
  <label>Başlangıç Tarihi<input required type="date" value={filters.dateFrom} onChange={e=>setFilters(f=>({...f,dateFrom:e.target.value}))}/></label><label>Bitiş Tarihi<input required type="date" value={filters.dateTo} onChange={e=>setFilters(f=>({...f,dateTo:e.target.value}))}/></label>
  <label>Bayi<select value={filters.dealerId} onChange={e=>setFilters(f=>({...f,dealerId:e.target.value}))}><option value="">Tüm Bayiler</option>{dealers.map(d=><option key={d.id} value={d.id}>{d.company_name} · {d.code}{d.status==='ACTIVE'?'':' · Pasif / Başvuru'}</option>)}</select></label>

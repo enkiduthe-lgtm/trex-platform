@@ -1,5 +1,6 @@
 'use client';
 
+import { PanelSymbol } from "../../components/panel-symbol";
 import Link from 'next/link';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
@@ -99,7 +100,7 @@ export function OrderSync({ inOrders = false }: { inOrders?: boolean } = {}) {
   }
 
   return <>
-    <div className={styles.heading}><div><h1>Pazaryeri sipariş aktarımı</h1><p>Mağaza siparişlerini, ürün eşleşmelerini ve kargo bilgilerini kontrol edin.</p></div><div className="button-row"><Link href={inOrders?"/siparisler":"/siparisler?view=pazaryeri"}>{inOrders?"TREX Siparişleri":"Siparişler Ekranında Aç"}</Link><Link href="/pazaryeri/eslestirmeler">Ürün Eşleştirme</Link></div></div>
+    <div data-panel-box="heading" className={styles.heading}><div><h1><PanelSymbol name="store"/>Pazaryeri sipariş aktarımı</h1><p>Mağaza siparişlerini, ürün eşleşmelerini ve kargo bilgilerini kontrol edin.</p></div><div className="button-row"><Link href={inOrders?"/siparisler":"/siparisler?view=pazaryeri"}>{inOrders?"TREX Siparişleri":"Siparişler Ekranında Aç"}</Link><Link href="/pazaryeri/eslestirmeler">Ürün Eşleştirme</Link></div></div>
     {provider === "N11" && data?.environment === "production" && <N11PackageLabel />}
     {provider === "HEPSIBURADA" && data && <HepsiburadaPackageCargo key={data.environment} />}
     <section className="form-card">
