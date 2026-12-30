@@ -412,7 +412,8 @@ export class FinanceService {
     this.assertCollectionWrite(actor);
     return this.db.transaction(async client => {
       const collection = await client.query<{ id: string; amount: string; currency:string; collection_version:string }>(`SELECT t.id,t.amount,a.currency,${collectionVersion} AS collection_version FROM finance_transactions t JOIN finance_accounts a ON a.id=t.account_id WHERE t.id=$1 AND a.is_active AND ${pendingCollection} FOR UPDATE OF t`, [id]);
-      if (!collection.rowCount) throw new BadRequestException('Bekleyen havale kaydı bulunamadı veya daha önce onaylandı');
+      if (!collection.rowCount) throw new ConflictException('Havale artık beklemede değil. Güncel listeyi kontrol edin.');
+      if(dto.exactMatch&&!dto.expectedVersion)throw new ConflictException('Havale sürümü doğrulanamadı. Listeyi yenileyin.');
       if (dto.expectedVersion && dto.expectedVersion !== collection.rows[0].collection_version) {
         throw new ConflictException('Havale bilgileri değişti. Güncel kaydı kontrol edip yeniden eşleştirin.');
       }

@@ -206,3 +206,25 @@ describe('Cash dashboard periods',()=>{
   expect(query).not.toHaveBeenCalled();
  });
 });
+
+describe('Exact transfer matching',()=>{
+  const expectedVersion='a'.repeat(32);
+  const serviceFor=(query:jest.Mock)=>new FinanceService({transaction:async(work:any)=>work({query})} as never);
+  it.each([false,true])('rejects an already processed or unversioned collection (pending %s)',async pending=>{
+    const query=jest.fn().mockResolvedValueOnce({rowCount:pending?1:0,rows:pending?[{collection_version:expectedVersion}]:[]});
+    await expect(serviceFor(query).approveCollection('bank',{orderId:'order',exactMatch:true,expectedVersion:pending?undefined:expectedVersion},{} as never)).rejects.toMatchObject({status:409});
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).toContain('FOR UPDATE OF t');
+  });
+  it.each(['79.99','80.01'])('rejects %s when 80 TRY remains, without a write',async amount=>{
+    const query=jest.fn()
+      .mockResolvedValueOnce({rowCount:1,rows:[{collection_version:expectedVersion,currency:'TRY',amount}]})
+      .mockResolvedValueOnce({rowCount:1,rows:[{id:'order',status:'PENDING_PAYMENT',currency:'TRY',total_amount:'100.00',checkout_id:'c'}]})
+      .mockResolvedValueOnce({rows:[{provider:'bank_transfer',status:'PENDING',currency:'TRY'}]})
+      .mockResolvedValueOnce({rows:[{total:'20.00'}]});
+    await expect(serviceFor(query).approveCollection('bank',{orderId:'order',exactMatch:true,expectedVersion},{} as never)).rejects.toThrow('tam eşleşmeli');
+    expect(query).toHaveBeenCalledTimes(4);
+    expect(query.mock.calls[1][0]).toContain('FOR UPDATE OF o');
+    expect(query.mock.calls[2][0]).toContain('FOR UPDATE');
+  });
+});
