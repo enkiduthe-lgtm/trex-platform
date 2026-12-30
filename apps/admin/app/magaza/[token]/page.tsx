@@ -22,17 +22,26 @@ function Shop({token}:{token:string}){
  const [catalog,set]=useState<Catalog>(),[qty,change]=useState<Record<string,number>>({});
  const [method,pay]=useState('TRANSFER'),[error,warn]=useState(''),[order,finish]=useState(''),[busy,lock]=useState(false);
  const storageKey='trex-store-card-'+token;
+ const [awaitingTransfer,setAwaitingTransfer]=useState(false);
+ const checking=useRef(false),paying=useRef(false);
+ function remember(){
+   try{sessionStorage.setItem(storageKey,JSON.stringify({...attempt.current,method}))}catch{/* keep in memory */}
+ }
  const [recovery,restore]=useState('');
  function forget(){try{sessionStorage.removeItem(storageKey)}catch{/* private browser */}}
  async function inspect(){
-   if(!attempt.current)return;
-   lock(true);warn('');restore('CHECKING');
+   if(!attempt.current||checking.current)return;
+   checking.current=true;lock(true);warn('');restore('CHECKING');
    try{
      const result=await request('payments/store-status',attempt.current);
      if(result.status==='PAID'&&result.orderNumber){finish(result.orderNumber);forget();return}
+     if(result.status==='ORDER_CREATED'&&result.orderNumber){
+       pay(result.method);setAwaitingTransfer(result.awaitingTransfer===true);
+       finish(result.orderNumber);forget();return;
+     }
      restore(result.status||'REVIEW');
    }catch{restore('UNKNOWN')}
-   finally{lock(false)}
+   finally{checking.current=false;lock(false)}
  }
  const pending=useRef<{key:string;body:Record<string,unknown>;guestKey:string}|null>(null);
  const attempt=useRef<{checkoutId:string;guestKey:string}|null>(null),sending=useRef(false);
@@ -44,7 +53,7 @@ function Shop({token}:{token:string}){
       const saved=JSON.parse(sessionStorage.getItem(storageKey)||'null');
       if(saved?.checkoutId&&saved?.guestKey){
         attempt.current={checkoutId:saved.checkoutId,guestKey:saved.guestKey};
-        pay('CARD');void inspect();
+        pay(['TRANSFER','COD'].includes(saved.method)?saved.method:'CARD');void inspect();
       }
     }catch{/* session storage unavailable */}
   };
@@ -66,18 +75,30 @@ function Shop({token}:{token:string}){
  const fee=method==='COD'?Math.round(Number(catalog?.cod)*100):0;
  async function openCard(){
    if(!attempt.current)return;
-   try{sessionStorage.setItem(storageKey,JSON.stringify(attempt.current))}catch{/* keep in memory */}
+   if(paying.current)return;
+   paying.current=true;remember();
    lock(true);
    try{
     const {redirectUrl}=await request('payments/initialize',attempt.current);
     if(typeof redirectUrl!=='string'||!/^https:\/\/www\.paytr\.com\/odeme\/guvenli\/[\w-]+$/.test(redirectUrl))throw new Error();
     location.assign(redirectUrl);
    }catch{await inspect()}
-   finally{lock(false)}
+   finally{paying.current=false;lock(false)}
+ }
+ async function completeManual(){
+   if(!attempt.current||paying.current||checking.current||!['TRANSFER','COD'].includes(method))return;
+   paying.current=true;lock(true);warn('');remember();
+   try{
+     const result=await request('payments/manual',{...attempt.current,method});
+     if(!result.orderNumber)throw new Error();
+     if(result.replayed){await inspect();return}
+     setAwaitingTransfer(method==='TRANSFER');finish(result.orderNumber);forget();
+   }catch{await inspect()}
+   finally{paying.current=false;lock(false)}
  }
  async function submit(event:FormEvent<HTMLFormElement>){
    event.preventDefault();
-   if(!catalog||sending.current||!subtotal)return;
+   if(!catalog||sending.current||busy||recovery||order||!subtotal)return;
    const fields=Object.fromEntries(new FormData(event.currentTarget));
    sending.current=true;lock(true);warn('');
    try{
@@ -97,9 +118,7 @@ function Shop({token}:{token:string}){
     if(method==='CARD'){
      await openCard();return;
     }
-    const result=await request('payments/manual',{...attempt.current,method});
-    if(!result.orderNumber)throw new Error();
-    finish(result.orderNumber);
+    await completeManual();
    }catch(e){
     if(e instanceof Rejected&&!attempt.current)pending.current=null;
     warn(pending.current?'Sepet yanıtı alınamadı. Sayfayı yenilemeden aynı işlemi kontrol edin.':attempt.current?'Ödeme sonucu doğrulanamadı. Yeni sipariş açmadan aynı işlemi tekrar kontrol edin.':'Sepet oluşturulamadı. Stok, fiyat ve teslimat bilgilerini kontrol edin.');
@@ -107,8 +126,8 @@ function Shop({token}:{token:string}){
  }
  return <main className={s.page}><form className={s.card} onSubmit={submit}>
  <strong>TREX TEA</strong>
- {order?<section role="status"><h1>Siparişiniz alındı</h1><p>{order}</p>{method==='TRANSFER'&&<p>Havale onayı bekleniyor. Açıklamaya sipariş numaranızı yazın.</p>}</section>:recovery?<section aria-live="polite">
- <h1>Online ödeme</h1>
+ {order?<section role="status"><h1>Siparişiniz alındı</h1><p>{order}</p>{awaitingTransfer&&<p>Havale onayı bekleniyor. Açıklamaya sipariş numaranızı yazın.</p>}</section>:recovery?<section aria-live="polite">
+ <h1>{method==='CARD'?'Online ödeme':method==='COD'?'Kapıda ödeme':'Havale'} · Sipariş kontrolü</h1>
  <p>{({
    CHECKING:'Ödeme kaydı kontrol ediliyor…',
    NOT_STARTED:'Bu sepet için ödeme kaydı yok. Aynı sepetten devam edebilirsiniz.',
@@ -119,8 +138,9 @@ function Shop({token}:{token:string}){
  } as Record<string,string>)[recovery]||'Ödeme bilgisi alınamadı. Yeni sipariş vermeden tekrar kontrol edin.'}</p>
  {['FAILED','EXPIRED'].includes(recovery)?
  <button type="button" onClick={()=>{forget();location.reload()}}>Ürünlere dön</button>:
+ recovery==='NOT_STARTED'&&method!=='CARD'?<button type="button" disabled={busy} onClick={completeManual}>Aynı sepetle siparişi tamamla</button>:
  recovery==='NOT_STARTED'?<button type="button" disabled={busy} onClick={openCard}>Aynı sepetle PayTR’ye geç</button>:
- <button type="button" disabled={busy} onClick={inspect}>Ödeme durumunu kontrol et</button>}
+ <button type="button" disabled={busy} onClick={inspect}>Sipariş durumunu kontrol et</button>}
  </section>:catalog?<>
  <h1>Ürün seçimi</h1><p>Bu sipariş {catalog.code} kodlu bayinin yönlendirmesiyle kaydedilir.</p>
  <fieldset disabled={busy||!!attempt.current||!!pending.current}>

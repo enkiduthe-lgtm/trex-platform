@@ -35,8 +35,8 @@ export class PaymentsService {
     await client.query("UPDATE checkout_sessions SET status='EXPIRED' WHERE id=$1",[cart.id]);
   }
   async storeStatus(checkoutId:string,guestKey:string){
-    const {rows:[row]}=await this.db.query<{provider:string|null;status:string|null;order_number:string|null;payable:boolean}>(
-      `SELECT p.provider,p.status,o.order_number,(s.status='OPEN' AND s.expires_at>now()) AS payable
+    const {rows:[row]}=await this.db.query<{provider:string|null;status:string|null;order_number:string|null;order_status:string|null;payable:boolean}>(
+      `SELECT p.provider,p.status,o.order_number,o.status AS order_status,(s.status='OPEN' AND s.expires_at>now()) AS payable
        FROM checkout_sessions s JOIN carts c ON c.id=s.cart_id
        LEFT JOIN payments p ON p.checkout_id=s.id
        LEFT JOIN orders o ON o.checkout_id=s.id AND o.archived_at IS NULL
@@ -44,6 +44,14 @@ export class PaymentsService {
       [checkoutId,createHash('sha256').update(guestKey).digest('hex')]);
     if(!row)throw new NotFoundException('Ödeme bulunamadı.');
     if(!row.provider)return {status:row.payable?'NOT_STARTED':'EXPIRED'};
+    const manualMethod=row.provider==='bank_transfer'?'TRANSFER':
+      ['cash_on_delivery_cash','cash_on_delivery'].includes(row.provider)?'COD':null;
+    if(manualMethod){
+      if(!row.order_number||!row.order_status||['CANCELLED','REFUNDED'].includes(row.order_status)
+        ||!['PENDING','SUCCEEDED'].includes(row.status??''))return {status:'REVIEW'};
+      return {status:'ORDER_CREATED',orderNumber:row.order_number,method:manualMethod,
+        awaitingTransfer:manualMethod==='TRANSFER'&&row.order_status==='PENDING_PAYMENT'&&row.status==='PENDING'};
+    }
     if(row.provider!=='paytr')return {status:'REVIEW'};
     if(row.status==='SUCCEEDED'&&row.order_number)return {status:'PAID',orderNumber:row.order_number};
     if(row.status==='FAILED')return {status:'FAILED'};
@@ -71,8 +79,9 @@ export class PaymentsService {
   async initializeManual(checkoutId: string, guestKey: string, method: 'TRANSFER' | 'COD' | 'CASH') {
     const provider = method === 'TRANSFER' ? 'bank_transfer' : method === 'COD' ? 'cash_on_delivery_cash' : 'cash';
     return this.db.transaction(async (client: PoolClient) => {
-      const checkout = await client.query<{ id: string; total_amount: string; currency: string; payable: boolean }>("SELECT s.id,s.total_amount,s.currency,(s.status='OPEN' AND s.expires_at>now()) AS payable FROM checkout_sessions s JOIN carts c ON c.id=s.cart_id WHERE s.id=$1 AND c.session_key_hash=$2 FOR UPDATE OF s", [checkoutId,createHash('sha256').update(guestKey).digest('hex')]);
+      const checkout = await client.query<{ id: string; total_amount: string; currency: string; payable: boolean; referral_dealer_id:string|null }>("SELECT s.id,s.total_amount,s.currency,s.referral_dealer_id,(s.status='OPEN' AND s.expires_at>now()) AS payable FROM checkout_sessions s JOIN carts c ON c.id=s.cart_id WHERE s.id=$1 AND c.session_key_hash=$2 FOR UPDATE OF s", [checkoutId,createHash('sha256').update(guestKey).digest('hex')]);
       if (!checkout.rows[0]) throw new NotFoundException('Open checkout not found');
+      if(method==='CASH'&&checkout.rows[0].referral_dealer_id)throw new ConflictException('Mağaza siparişlerinde elden tahsilat kullanılamaz.');
       const existing = await client.query<{ id: string; provider: string; provider_reference: string; status: string; order_id: string | null; order_number: string | null }>(
         'SELECT p.id,p.provider,p.provider_reference,p.status,o.id AS order_id,o.order_number FROM payments p LEFT JOIN orders o ON o.checkout_id=p.checkout_id WHERE p.checkout_id=$1', [checkoutId]);
       if (existing.rows[0]) {

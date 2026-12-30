@@ -194,3 +194,30 @@ describe('PaymentsService', () => {
     expect(query.mock.calls.at(-1)?.[1]).toEqual(['order','75.00']);
   });
 });
+
+describe('Store checkout recovery',()=>{
+  const lookup=(row:unknown)=>{
+    const query=jest.fn().mockResolvedValue({rows:row?[row]:[]});
+    return new PaymentsService({query} as never,{} as never).storeStatus('checkout','key');
+  };
+  it.each(['cash_on_delivery_cash','cash_on_delivery','bank_transfer'])('recovers %s without marking it paid',async provider=>{
+    await expect(lookup({provider,status:'PENDING',order_number:'T1',order_status:provider==='bank_transfer'?'PENDING_PAYMENT':'PROCESSING'}))
+      .resolves.toEqual({status:'ORDER_CREATED',orderNumber:'T1',method:provider==='bank_transfer'?'TRANSFER':'COD',awaitingTransfer:provider==='bank_transfer'});
+  });
+  it.each(['CANCELLED','REFUNDED',null])('does not confirm unavailable orders %s',async order_status=>{
+    await expect(lookup({provider:'bank_transfer',status:'PENDING',order_number:'T1',order_status})).resolves.toEqual({status:'REVIEW'});
+  });
+  it('does not ask for a second transfer',async()=>{
+    await expect(lookup({provider:'bank_transfer',status:'SUCCEEDED',order_number:'T1',order_status:'PAID'})).resolves.toMatchObject({awaitingTransfer:false});
+  });
+  it('keeps card confirmation separate',async()=>{
+    await expect(lookup({provider:'paytr',status:'SUCCEEDED',order_number:'T2'})).resolves.toEqual({status:'PAID',orderNumber:'T2'});
+    await expect(lookup(null)).rejects.toThrow('Ödeme bulunamadı');
+  });
+  it('blocks in-person cash before creating a storefront payment',async()=>{
+    const query=jest.fn().mockResolvedValue({rows:[{referral_dealer_id:'dealer'}]});
+    const service=new PaymentsService({transaction:(fn:Function)=>fn({query})} as never,{} as never);
+    await expect(service.initializeManual('id','key','CASH')).rejects.toThrow('elden tahsilat');
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+});
