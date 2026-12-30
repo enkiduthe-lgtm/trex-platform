@@ -14,7 +14,7 @@ export function DealerGuide({name,current}:{name?:string|null;current?:string}){
   <summary>Rozet ve bayilik seviyesi ne işe yarar?</summary>
   <section>
    <h3>Bayilik seviyesi{name?' · '+name:''}</h3>
-   <p>Müdürün belirlediği seviye, ürün için o seviyeye tanımlanan alış fiyatını belirler. Bayiye veya fiyat grubuna özel fiyat varsa öncelik o fiyattadır. Sipariş vermeden önce ürün ve adet için gösterilen son fiyatı kontrol edin.</p>
+   <p>Şirketin belirlediği seviye, ürün için o seviyeye tanımlanan alış fiyatını belirler. Bayiye veya fiyat grubuna özel fiyat varsa öncelik o fiyattadır. Sipariş vermeden önce ürün ve adet için gösterilen son fiyatı kontrol edin.</p>
    <h3>Satış rozeti{current?' · '+current:''}</h3>
    <p>Rozet, bugüne kadar teslim edilen sipariş sayısını ve net TL cirosunu gösterir. İki koşul birlikte aranır. Rozet kazanmak seviyeyi, alış fiyatını veya primi otomatik değiştirmez.</p>
    <ul>{targets.map(t=><li key={t.name} aria-current={current===t.name?'true':undefined}>

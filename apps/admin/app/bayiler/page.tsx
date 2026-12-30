@@ -136,7 +136,7 @@ function DealersContent() {
     }
     const saved = item.dealer_level_id ?? '';
     const current=levels.find(l=>l.id===saved);
-    const next=current&&levels.find(l=>l.sort_order>current.sort_order);
+    const next=current&&levels.filter(l=>l.sort_order>current.sort_order).sort((a,b)=>a.sort_order-b.sort_order)[0];
     const draft = levelDrafts[item.id];
     const selected = draft?.saved === saved ? draft.selected : saved;
     const disabled = busy || accessLoading || !loaded || !permissions.editDealer;

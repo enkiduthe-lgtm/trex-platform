@@ -22,6 +22,7 @@ async function migrate(){
   }catch(e){console.log(f,e.message);throw e;}
  }
  console.log('migrations OK');
+ assert.deepEqual((await db.query('SELECT name FROM dealer_levels WHERE is_active ORDER BY sort_order')).rows.map(l=>l.name),['Standart','Gold','Platinum']);
 }
 async function start(){
  await migrate();
@@ -81,6 +82,7 @@ async function start(){
  assert.equal((await svc.info(me,id)).pending,false);
  console.log('transfer proof integration OK');
  await require('./more.cjs')({db,shop,shop2,me,another,manager,director,createOrder,user,dealer,id});
+ await require('./aras-finance.cjs')({db,director,createOrder});
 }
 const watchdog=setTimeout(()=>{console.error("Integration test stalled");process.exit(1)},150000);
 start().catch(e=>{console.error(e.message,e.detail,e.stack?.slice(0,580));process.exitCode=1}).finally(()=>{clearTimeout(watchdog);return database.close()});

@@ -185,7 +185,7 @@ export function WalletPanel({onChange,hasPrimaryIban,onOpenOrder,view,onViewChan
    clearPayoutIntent({id:attempt.id,subject});
    onViewChange(current=>current.pendingRequest?.id===attempt.id?{...current,pendingRequest:undefined}:current);
    key.current=null;setAmount('');
-   const confirmation='Prim Talebi Müdüre Gönderildi. Havale Yapılınca Ödeme Durumu Güncellenecek.';
+   const confirmation='Prim talebi şirkete gönderildi. Havale Yapılınca Ödeme Durumu Güncellenecek.';
    try { await load(true);if(active())setMessage(confirmation); }
    catch { if(active())setMessage(confirmation+' Güncel Bakiye Yüklenemedi. Prim Bilgilerini Yenileyin.'); }
    if(active())onChange();

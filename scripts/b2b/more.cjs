@@ -8,6 +8,17 @@ module.exports=async function networkTest({db,me,another,manager,director,user,d
  const query=async(t,v=[])=> (await db.query(t,v)).rows;
  const row=async(t,v=[])=> (await query(t,v))[0];
  const {id:productId}=await row("INSERT INTO products(sku,slug,name,status) VALUES ('DEMO','demo','Deneme','ACTIVE') RETURNING id");
+ const ranks=await accounts.listLevels();
+ const ranked=ranks.map(l=>l.id);
+ for(const [i,id] of ranked.entries()){
+   await query("INSERT INTO product_prices(product_id,scope,dealer_level_id,amount) VALUES($1,'DEALER_LEVEL',$2,$3)",[productId,id,400+i*20]);
+ }
+ await accounts.setLevel(shop,ranked[0],director);
+ await query(require('node:fs').readFileSync('apps/api/migrations/116_dealer_level_ranking.sql','utf8'));
+ assert.deepEqual((await accounts.listLevels()).map(l=>[l.name,l.id]),[['Standart',ranked[2]],['Gold',ranked[1]],['Platinum',ranked[0]]]);
+ await assert.rejects(accounts.promote(shop,ranked[0],ranked[1],director),/sonraki aktif/);
+ assert.equal((await row("SELECT dealer_level_id FROM dealers WHERE id=$1",[shop])).dealer_level_id,ranked[0]);
+ console.log('Reversed dealer prices ranked by cost, Platinum downgrade blocked OK');
  const {id:other}=await row("INSERT INTO products(sku,slug,name,status) VALUES ('OTHER','other','Diğer','ACTIVE') RETURNING id");
  const {id:level}=await row("INSERT INTO dealer_levels(code,name,sort_order) VALUES ('TEST_LVL','Test',4001) RETURNING id");
  const {id:contract}=await row("UPDATE legal_documents SET is_active=true,published_at=now() WHERE code='bayilik-sozlesmesi' RETURNING id");

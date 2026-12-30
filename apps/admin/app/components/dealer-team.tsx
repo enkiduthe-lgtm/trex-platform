@@ -81,7 +81,7 @@ export function DealerTeam({director=false,manager=false,showShares=true}:{direc
         <div><small>TREX TEA · BAYİ AĞI</small><h2>{director?'Bayi ağı ve ürün payları':'Ekibim'}</h2></div>
         <button type="button" className="secondary" disabled={busy} onClick={()=>{setMessage('');void load();}}>Yenile</button>
       </div>
-      <p>Pay kabulü ödeme oluşturmaz. Sistem açıkken uygun yeni siparişlerde hakediş için teslimat, tahsilat ve müdür onayı gerekir.</p>
+      <p>Pay kabulü ödeme oluşturmaz. Sistem açıkken uygun yeni siparişlerde hakediş için teslimat, tahsilat ve şirket onayı gerekir.</p>
       {data&&<div className={s.stats}>
         <div><small>{director?'Tüm bayiler':'Ekibimde'}</small><b>{people.length}</b></div>
         <div><small>{director?'Ana bayiler':'Doğrudan bağlı'}</small><b>{people.filter(m=>m.direct).length}</b></div>
