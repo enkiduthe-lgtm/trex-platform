@@ -11,7 +11,7 @@ export function BulkPurchase({products,disabled,add,reply}:{reply:(id:string,dec
  const qty=Number(count);
  const best=product?.bulk?.find(b=>Date.parse(b.expires)>Date.now()&&(b.kind==='QUOTE'?b.decision==='ACCEPTED'&&b.quantity===qty:b.quantity<=qty));
  if(!options.length)return null;
- return <details className={s.team}><summary>Toplu stok alımı · Özel fiyatlarım ({options.length} ürün)</summary>
+ return <details className={s.team} id="toplu-alim"><summary style={{background:'#12583e',color:'white',borderRadius:14,padding:'16px 20px',cursor:'pointer',fontWeight:700}}>Toplu alım ve özel fiyatlarım · {options.length} ürün <span style={{display:'inline-block',background:'#d6f7d8',color:'#12492e',padding:'6px 12px',borderRadius:20}}>Teklifleri ve fiyatları incele</span></summary>
    <section className={s.card}>
     <p>Stok alımını ayrı bir sepetle yapın. İndirim farkı prim bakiyenizden düşülmez. Stok alımı ekip primi oluşturmaz. Geçerli fiyatlar arasında en düşük birim fiyat uygulanır.</p>
     <label>Ürün<select value={id} onChange={e=>{setId(e.target.value);setCount('');}}>

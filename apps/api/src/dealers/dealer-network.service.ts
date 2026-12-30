@@ -92,10 +92,7 @@ export class DealerNetworkService {
         JOIN dealers child ON child.id=t.dealer_id LEFT JOIN dealers parent ON parent.id=t.parent_id
         WHERE ($1::uuid IS NULL OR t.dealer_id=$1 OR t.parent_id=$1)
         AND t.state NOT IN ('ACCEPTED','OFFERED') ORDER BY COALESCE(t.ended_at,t.decided_at) DESC,t.id LIMIT 25`,[scope]);
-      const products=await client.query(`SELECT p.id,p.name,p.sku FROM products p WHERE p.status='ACTIVE'
-        AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM dealer_share_terms t
-          WHERE t.dealer_id=$1 AND t.product_id=p.id AND t.state='ACCEPTED'))
-        ORDER BY p.name,p.sku`,[scope]);
+      const products=await client.query(`SELECT p.id,p.name,p.sku FROM products p WHERE p.status='ACTIVE' ORDER BY p.name,p.sku`);
       return {pilot:true,ownerId:scope,canAct:!manager&&(owner?.accepted??true),members:members.rows,invites,terms:viewShares?terms.rows:[],products:manager?[]:products.rows,history:viewShares?history.rows:[]};
     });
   }

@@ -265,8 +265,9 @@ export class OrdersService {
     });
   }
   async invoice(orderId:string) { return (await this.db.query('SELECT * FROM order_invoices WHERE order_id=$1',[orderId])).rows[0]??null; }
-  async invoicePdf(orderId: string) {
+  async invoicePdf(orderId: string, expectedProviderId?:string) {
     const invoice = await this.invoice(orderId);
+    if(expectedProviderId!==undefined&&invoice?.provider_invoice_id!==expectedProviderId)throw new NotFoundException('Fatura değişti.');
     if (!invoice) throw new NotFoundException('Bu Sipariş İçin Henüz Fatura Hazırlanmamış.');
     if (invoice.provider_status !== 'ISSUED' || !invoice.provider_invoice_id) throw new ConflictException('Fatura Henüz Paraşüt’e Gönderilmemiş. Önce Fatura Hazırlığını Tamamlayın.');
     if (!this.parasut) throw new ServiceUnavailableException('Paraşüt Bağlantısı Kullanılamıyor.');

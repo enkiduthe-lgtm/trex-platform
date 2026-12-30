@@ -36,7 +36,7 @@ export function offerPreview(data:TeamData,childId:string,productId:string,value
   const ceiling=Math.min(active,Number(own.find(t=>t.state==='OFFERED')?.unit_cents??active));
   const amount=/^(?:0|[1-9]\d{0,7})(?:[.,]\d{1,2})?$/.test(value)?Math.round(Number(value.replace(',','.'))*100):null;
   const error=outgoing.some(t=>t.state==='OFFERED')?'Teklif bekliyor':
-    !value?'':amount===null?'TL tutarını kontrol edin':
+    data.ownerId&&!own.some(t=>t.state==='ACCEPTED')?'Önce bu ürün için payınız tanımlanmalı ve kabul edilmeli':!value?'':amount===null?'TL tutarını kontrol edin':
     amount===current?'Mevcut tutarla aynı':
     data.ownerId && amount>ceiling?'En fazla '+tl(ceiling):'';
   return {active,current,ceiling,accepted,amount,error};

@@ -36,7 +36,7 @@ import { clearPendingOrderIntent, isDefinitiveOrderRejection, restorePendingOrde
 type Summary = { company_name: string; code: string; level_name?:string|null; has_primary_iban?:boolean; dealer_balance: string; order_count: string; delivered_count:string; delivered_try:string; agreement_accepted_at: string | null; agreement?:DealerAgreement|null };
 type Product = PortalProduct;
 type Options = { exchangeRate?:number; products: Product[]; warehouses: { id: string; name: string }[] };
-type Order = DealerOrderHistory & { id: string; can_cancel?: boolean; pending_refund_quantity?:number; fulfillment_hold?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
+type Order = DealerOrderHistory & { dealer_invoice?:boolean; id: string; can_cancel?: boolean; pending_refund_quantity?:number; fulfillment_hold?: boolean; order_number: string; status: string; total_amount: string; refunded_amount?: string; net_amount?: string; cod_service_fee?:string; currency: string; created_at: string };
 type CreatedOrder = Pick<Order,'id'|'order_number'|'status'|'total_amount'|'currency'> & {replayed?:boolean; openPayment?:boolean; bankTransfer?:boolean};
 type OrderDetail = DealerOrderDetail;
 type Ledger = { id: string; direction: string; amount: string; currency: string; description: string; reference_type: string; created_at: string };
@@ -735,7 +735,7 @@ export default function DealerPortal() {
     {tab === 'Siparişlerim' && <section className={styles.box}><h2>Siparişlerim</h2>
       <div className={styles.table}><table className={styles.orderHistory}><thead><tr><th>Sipariş</th><th>Alıcı ve ürünler</th><th>Tutar</th><th>Durum</th><th>İşlemler</th></tr></thead><tbody>
         {shownOrders.map(row=><tr key={row.id}>
-          <td><button type="button" className="secondary" disabled={busy} onClick={()=>void openOrder(row.id)}>{row.order_number} · Detay</button><small>{date(row.created_at)}</small></td>
+          <td><button type="button" className="secondary" disabled={busy} onClick={()=>void openOrder(row.id)}>{row.order_number} · Detay</button>{row.dealer_invoice&&<button type="button" disabled={busy} onClick={()=>void action(async()=>{const pdf=await api<{ready:boolean;url?:string}>('/dealer-portal/orders/'+row.id+'/invoice/pdf',{cache:'no-store'});if(!pdf.ready||!pdf.url)return setMessage('Fatura PDF hazırlanıyor. Biraz sonra tekrar deneyin.');window.location.assign(pdf.url);})}>Faturamı aç / indir</button>}<small>{date(row.created_at)}</small></td>
           <td><strong>{row.recipient_name||'Alıcı bilgisi bulunamadı'}</strong>
             {row.items?.length?<ul className={styles.orderProducts}>{dealerOrderProductLines(row).map(item=><li key={item.key}><span>{item.product_name}</span><b>{item.quantity} adet</b></li>)}</ul>:<small>Ürün bilgileri için detayı açın.</small>}
           </td>

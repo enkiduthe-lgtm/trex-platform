@@ -1,3 +1,4 @@
+import { panelMail } from './panel-mail';
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { NotificationDeliveryError } from './notification-delivery-error';
@@ -14,7 +15,7 @@ export class BrevoEmailProvider {
       response=await fetch('https://api.brevo.com/v3/smtp/email', {
         method:'POST',redirect:'error',signal:AbortSignal.timeout(20_000),
         headers:{'api-key':apiKey,'content-type':'application/json'},
-        body:JSON.stringify({sender:{email:from,name:'TREX Tea | Müşteri Hizmetleri'},to:[{email:input.recipient}],subject:input.subject,textContent:input.body,htmlContent:input.htmlContent,headers:{idempotencyKey:input.idempotencyKey??randomUUID()}}),
+        body:JSON.stringify({sender:{email:from,name:'TREX Tea | Müşteri Hizmetleri'},to:[{email:input.recipient}],subject:input.subject,textContent:input.body,htmlContent:input.htmlContent??panelMail(input.subject,input.body),headers:{idempotencyKey:input.idempotencyKey??randomUUID()}}),
       });
     }catch{throw new NotificationDeliveryError('E-posta sağlayıcısının yanıtı doğrulanamadı. Yeniden göndermeden sağlayıcı kaydını kontrol edin.',true);}
     let result:BrevoResponse|null=null;

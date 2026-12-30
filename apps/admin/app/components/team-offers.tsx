@@ -67,7 +67,7 @@ export function TeamOffers({data,busy,run}:Props) {
                 {data.ownerId&&<div><small>Hakkım</small><b>{tl(active)}</b>{ceiling<active&&<small>Bekleyen sınır {tl(ceiling)}</small>}</div>}
                 <label>Yeni pay (TL)<input type="text" inputMode="decimal" maxLength={11}
                   aria-label={product.name+' için TL'} placeholder="0,00" value={value}
-                  disabled={busy||!data.canAct||error==='Teklif bekliyor'} onChange={e=>{setEntries({...entries,[product.id]:e.target.value});setConfirm('');}}/>
+                  disabled={busy||!data.canAct||error==='Teklif bekliyor'||error.startsWith('Önce')} onChange={e=>{setEntries({...entries,[product.id]:e.target.value});setConfirm('');}}/>
                 </label>
                 {error?<small className={s.warning}>{error}</small>:data.ownerId?<div><small>Bana kalan</small><b>{tl(active-(amount??current))}</b></div>:null}
               </div>)}</div>
