@@ -8,6 +8,7 @@ describe('Payment to order snapshot and reservation safety',()=>{
       if(sql.startsWith('SELECT product_id,product_name'))return {rows:kind==='empty'?[]:[item]};
       if(sql.startsWith('SELECT product_id,warehouse_id'))return {rows:kind==='missing'?[]:[{product_id:'product',warehouse_id:'warehouse',quantity:kind==='quantity'?1:2},...(kind==='multiple'?[{product_id:'other',warehouse_id:'other',quantity:1}]:[])]};
       if(sql.startsWith('SELECT physical_quantity'))return {rows:kind==='no-inventory'?[]:[{physical_quantity:10,reserved_quantity:kind==='unreserved'?1:2}]};
+      if(sql.includes('HAVING SUM(r.quantity)>i.reserved_quantity'))return {rows:kind==='missing-warehouse'?[]:[{valid:kind!=='overbooked'}]};
       if(sql.startsWith('SELECT to_char'))return {rows:[{value:'TEST-1'}]};
       if(sql.startsWith('INSERT INTO orders '))return {rows:[{id:'order',order_number:'TEST-1'}]};
       if(sql.startsWith('SELECT recipient_name'))return {rows:[{recipient_name:'Original customer',phone:'555',city:'City',district:'District',address_line:'Original address',postal_code:null}]};
@@ -16,7 +17,7 @@ describe('Payment to order snapshot and reservation safety',()=>{
     const service=new PaymentsService({} as never,{} as never);
     return {query,run:()=> (service as any).completeSuccessfulPayment({query},'payment','checkout',{createPick:false}),item};
   }
-  it.each(['empty','currency','missing','quantity','multiple','no-inventory','unreserved'])('rejects %s before creating the order or marking payment successful',async kind=>{
+  it.each(['empty','currency','missing','quantity','multiple','no-inventory','unreserved','overbooked','missing-warehouse'])('rejects %s before creating the order or marking payment successful',async kind=>{
     const {query,run}=setup(kind);
     await expect(run()).rejects.toBeInstanceOf(ConflictException);
     expect(query.mock.calls.some(([sql])=>sql.startsWith('INSERT')||sql.startsWith('UPDATE'))).toBe(false);

@@ -18,6 +18,7 @@ describe('PaymentsService', () => {
     } else {
       await expect(result).rejects.toThrow('Stok rezervasyonu');
       expect(initialize).not.toHaveBeenCalled();
+      expect(query).toHaveBeenCalledWith(expect.stringContaining('SELECT SUM(r.quantity) FROM stock_reservations r'),['order','checkout']);
       expect(query).toHaveBeenCalledWith(expect.stringContaining('i.reserved_quantity<h.quantity'),['order','checkout']);
       expect(query).toHaveBeenCalledWith(expect.stringContaining('w.is_active IS DISTINCT FROM true'),['order','checkout']);
       expect(query.mock.calls.some(([sql])=>sql.includes('SET panel_form_issued'))).toBe(false);

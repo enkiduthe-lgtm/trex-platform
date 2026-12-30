@@ -13,8 +13,11 @@ export type Funding={available?:string;company?:string};
 export function orderFunding(lines:{total:number;shares:{net:number}[]}[],funding:Funding={}){
   let required=0;
   for(const line of lines){
-    if(line.shares.reduce((n,s)=>n+s.net,0)!==line.total||!Number.isSafeInteger(required+=line.total))
+    if(!Number.isSafeInteger(line.total)||line.total<0||
+      line.shares.some(s=>!Number.isSafeInteger(s.net)||s.net<0)||
+      line.shares.reduce((n,s)=>n+s.net,0)!==line.total||!Number.isSafeInteger(required+line.total))
       throw new ConflictException('Dağılım ile toplam prim tutarı uyuşmuyor.');
+    required+=line.total;
   }
   const available=funding.available==null?null:unitCents(funding.available);
   const company=funding.company==null?0:unitCents(funding.company);

@@ -1,4 +1,4 @@
-import { estimateShares, unitCents } from './share-calculator';
+import { estimateShares, orderFunding, unitCents } from './share-calculator';
 
 const trial={
   purpose:'CUSTOMER' as const,units:5,returned:2,cancelled:false,availableCents:90000,
@@ -44,5 +44,17 @@ describe('Dealer network pilot',()=>{
     expect(unitCents('0,01')).toBe(1);
     expect(unitCents('101.1')).toBe(10110);
     expect(unitCents('99999999,99')).toBe(9999999999);
+  });
+});
+
+describe('Dealer share funding',()=>{
+  test.each([[6000,-1000],[4999.5,0.5],[3000,1999]])('rejects invalid allocations %i and %i',(a,b)=>{
+    expect(()=>orderFunding([{total:5000,shares:[{net:a},{net:b}]}])).toThrow();
+  });
+  test('returns two units once and funds the remaining three from one budget',()=>{
+    const result=estimateShares({...trial,chain:[{dealerId:'parent',cents:5000},{dealerId:'child',cents:2000}]});
+    expect(result.rows.map(r=>[r.net,r.reversal])).toEqual([[9000,6000],[6000,4000]]);
+    expect(orderFunding([{total:result.budget,shares:result.rows}],{available:'120',company:'40'}))
+      .toMatchObject({required:15000,used:3000,shortage:0});
   });
 });

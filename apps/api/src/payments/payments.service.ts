@@ -149,6 +149,10 @@ export class PaymentsService {
           LEFT JOIN inventory i ON i.warehouse_id=h.warehouse_id AND i.product_id=h.product_id
           WHERE w.is_active IS DISTINCT FROM true OR i.product_id IS NULL
             OR i.reserved_quantity<h.quantity OR i.physical_quantity<i.reserved_quantity
+            OR i.reserved_quantity < (
+              SELECT SUM(r.quantity) FROM stock_reservations r
+              WHERE r.product_id=h.product_id AND r.warehouse_id=h.warehouse_id AND r.status='ACTIVE'
+            )
         ) AND NOT EXISTS(
           SELECT 1 FROM required FULL JOIN held USING (product_id)
           WHERE required.quantity IS DISTINCT FROM held.quantity
@@ -251,6 +255,16 @@ export class PaymentsService {
         const stock=await client.query<{physical_quantity:number;reserved_quantity:number}>('SELECT physical_quantity,reserved_quantity FROM inventory WHERE product_id=$1 AND warehouse_id=$2 FOR UPDATE',[product,warehouseId]);
         if(!stock.rows[0] || stock.rows[0].reserved_quantity<quantity || stock.rows[0].physical_quantity<stock.rows[0].reserved_quantity) throw new ConflictException('Ayrılan stok doğrulanamadı');
       }
+      // Read a fresh snapshot after locking all inventory rows, including waits on other checkouts.
+      const coverage=await client.query<{valid:boolean}>(`
+        SELECT w.is_active AND NOT EXISTS (
+          SELECT 1 FROM stock_reservations r
+          JOIN inventory i ON i.product_id=r.product_id AND i.warehouse_id=r.warehouse_id
+          WHERE r.warehouse_id=$1 AND r.product_id=ANY($2::uuid[]) AND r.status='ACTIVE'
+          GROUP BY r.product_id,i.reserved_quantity
+          HAVING SUM(r.quantity)>i.reserved_quantity
+        ) AS valid FROM warehouses w WHERE w.id=$1 FOR SHARE OF w`,[warehouseId,[...expected.keys()]]);
+      if(!coverage.rows[0]?.valid) throw new ConflictException('Depo aktif değil veya tüm siparişlerin stok rezervasyonları karşılanamıyor.');
       const orderNumber = await nextOrderNumber(client);
       const orderStatus = options.orderStatus ?? 'PAID';
       const order = await client.query<{ id: string; order_number: string }>('INSERT INTO orders (order_number,checkout_id,total_amount,currency,status) VALUES ($1,$2,$3,$4,$5) RETURNING id,order_number', [orderNumber, payment.checkout_id, checkout.rows[0].total_amount, checkout.rows[0].currency, orderStatus]);
