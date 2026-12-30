@@ -30,7 +30,7 @@ export function orderMailHtml(code:string|null,body:string,provider?:string):str
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:20px 10px">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:white;border-radius:18px;border:1px solid #deebe4">
 <tr><td align="center" style="padding:6px;color:#16563e"><img src="https://trextea.com.tr/brand/mail/logo.jpg" width="108" height="108" alt="TREX TEA" style="display:block;border:0"></td></tr>
-<tr><td bgcolor="#e7f6ef" align="center"><img width="180" height="180" style="display:block;border:0" src="https://trextea.com.tr/brand/mail/${key.toLowerCase()}.jpg" alt="${title}"></td></tr>
+<tr><td bgcolor="#e7f6ef" align="center"><img width="180" height="180" style="display:block;border:0" src="https://trextea.com.tr/brand/mail/${key.toLowerCase()}.jpg?v=2" alt="${title}"></td></tr>
 <tr><td align="center" style="padding:26px 24px 12px">
 <div style="font-size:12px;color:#37765a;font-weight:bold;letter-spacing:2px">SİPARİŞ • 0${index+1} / 04</div>
 <h1 style="font: bold 27px/1.25 Georgia,serif;margin:12px 0">${title}</h1>
