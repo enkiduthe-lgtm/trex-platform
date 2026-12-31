@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useState,useRef} from 'react';
+import {PanelSymbol} from '../components/panel-symbol';
 import {api} from '../lib/api';
 import {dateTime,tl} from '../components/team-model';
 import s from '../components/dealer-team.module.css';
@@ -7,9 +8,10 @@ type Product={id:string;name:string;amount:string|null};
 type Entry={decision?:string|null;id:string;name:string;quantity:number;amount:string;expires_at:string;kind:string};
 export function BulkEditor({dealers}:{dealers:{id:string;company_name:string;code:string;status:string}[]}){
  const [dealer,setDealer]=useState('');
- return <details className={s.team}><summary>Toplu alım fiyatları ve özel teklif</summary>
+ return <details className={s.team} data-offer-box="">
+  <summary><PanelSymbol name="tag"/><span>Toplu alım fiyatları ve özel teklif<small>Tek sipariş için teklif verin veya tekrarlı alımlar için fiyat belirleyin.</small></span><b aria-hidden="true"/></summary>
   <section className={s.card}>
-    <label>Bayi<select value={dealer} onChange={e=>setDealer(e.target.value)}>
+    <label>Teklif verilecek bayi<select value={dealer} onChange={e=>setDealer(e.target.value)}>
       <option value="">Aktif bayi seçin</option>
       {dealers.filter(d=>d.status==='ACTIVE').map(d=><option key={d.id} value={d.id}>{d.company_name} · {d.code}</option>)}
     </select></label>
@@ -65,7 +67,7 @@ function Prices({dealer}:{dealer:string}){
         <button disabled={!product||!(/^(0|[1-9]\d{0,7})([.,]\d{1,2})?$/.test(amount))||!(cents>0&&cents<Number(product.amount)*100)}>{kind==='QUOTE'?'Teklif ver':'Toplu fiyatı kaydet'}</button>
       </fieldset>
     </form>
-    <small>Tekli bayi fiyatından düşük bir tutar girin. {product&&cents>0&&Number(quantity)>=2&&`${quantity} adet toplamı ${tl(cents*Number(quantity))}.`} İndirim farkı bayi priminden düşülmez. Teklif bayi kabulünden sonra tek siparişte kullanılır. İptalde yeni teklif gerekir.</small>
+    <small className="dealer-tip"><strong>Fiyat ve prim</strong> Tekli bayi fiyatından düşük bir tutar girin. {product&&cents>0&&Number(quantity)>=2&&`${quantity} adet toplamı ${tl(cents*Number(quantity))}.`} İndirim farkı bayi priminden düşülmez. Teklif bayi kabulünden sonra tek siparişte kullanılır. İptalde yeni teklif gerekir.</small>
     <h3>Açık fiyatlar ({data.entries.length})</h3>
     {data.entries.map(e=><div className={s.row} key={e.id}>
       <div><b>{e.name} · {e.quantity} adet{e.kind==='QUOTE'?' · Tek sefer':' ve üzeri'}</b>

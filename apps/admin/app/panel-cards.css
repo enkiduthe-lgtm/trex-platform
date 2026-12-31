@@ -113,3 +113,58 @@
  @media(max-width:359px){main section nav[data-panel-box="stages"][aria-label]{grid-template-columns:1fr}}
 }
 @media print{svg.panel-symbol{display:none!important}}
+
+@media screen {
+ main .dealer-workspace .dealer-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:14px 0}
+ main .dealer-workspace .dealer-tip{display:block;margin:12px 0;padding:12px 15px;background:#eff9f3;border:1px solid #c5e6d4;border-left:4px solid #23845c;border-radius:10px;font-weight:500;font-size:14px;line-height:1.55;color:#315749;text-transform:none;letter-spacing:normal}
+ main .dealer-workspace .dealer-tip strong{display:block;font-size:14px;font-weight:750;color:#12533c}
+ main .dealer-workspace .dealer-tip.caution,main .dealer-workspace .caution strong{background:#fff8e8;color:#794313;border-color:#e4ae4b}
+ main .dealer-workspace details[data-offer-box]{display:block;width:100%;max-width:none;background:#f4fbf6;border:2px solid #187150;border-radius:16px;overflow:hidden;box-shadow:0 5px 15px #124a3214;margin:18px 0}
+ main .dealer-workspace details[data-offer-box]>summary{display:flex;align-items:center;gap:14px;background:linear-gradient(110deg,#104936,#187652);padding:18px;color:white;font-size:19px;font-weight:750;line-height:1.35;text-transform:none;cursor:pointer;list-style:none}
+ main .dealer-workspace [data-offer-box]>summary::-webkit-details-marker{display:none}
+ main .dealer-workspace [data-offer-box]>summary:focus-visible{outline:3px solid #bcf4d2;outline-offset:-5px}
+ main .dealer-workspace [data-offer-box]>summary svg.panel-symbol{width:42px!important;height:42px!important;min-width:42px;min-height:42px;padding:8px;margin:0;background:#ffffff21;color:white!important;border-radius:12px;flex:none}
+ main .dealer-workspace [data-offer-box]>summary small{display:block;color:#dcfae9;font-size:14px;font-weight:450;margin-top:5px;line-height:1.45}
+ main .dealer-workspace [data-offer-box]>summary b{margin-left:auto;background:white;color:#11573e;border-radius:9px;padding:10px 16px;white-space:nowrap;font-size:14px;flex:none}
+ main .dealer-workspace [data-offer-box]>summary b:after{content:"Fiyatları yönet  +"}
+ main .dealer-workspace [data-offer-box][open]>summary b:after{content:"Kapat  −"}
+ main .dealer-workspace [data-offer-box]>section{margin:12px;padding:16px;width:auto;max-width:none}
+ main .dealer-workspace [data-offer-box] select{width:100%;max-width:100%;text-overflow:ellipsis}
+ main .dealer-workspace .dealer-directory :is(table,tbody){display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;width:100%}
+ main .dealer-directory thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ main .dealer-directory tbody tr{display:grid;grid-template-columns:1.25fr 1.25fr 1fr;grid-template-areas:"identity contact state" "level account actions";gap:12px;background:white;border:1px solid #bddccc;border-radius:15px;padding:15px;box-shadow:0 3px 10px #1038270a}
+ main .dealer-directory tbody tr td{display:flex;flex-direction:column;gap:6px;min-width:0;width:auto;padding:8px 12px;overflow-wrap:anywhere;white-space:normal;text-align:left;border:0;font-size:14px;line-height:1.45;color:#27443a}
+ main .dealer-directory tbody tr td:nth-child(1){grid-area:identity;font-size:16px}
+ main .dealer-directory tbody tr td:nth-child(2){grid-area:contact}
+ main .dealer-directory tbody tr td:nth-child(3){grid-area:level}
+ main .dealer-directory tbody tr td:nth-child(4){grid-area:state}
+ main .dealer-directory tbody tr td:nth-child(5){grid-area:actions}
+ main .dealer-directory tbody tr td:nth-child(6){grid-area:account}
+ main .dealer-directory tbody tr td:is(:nth-child(3),:nth-child(5),:nth-child(6)){border-radius:10px;background:#f4f9f6;padding:12px;border:1px solid #e0ede6}
+ main .dealer-directory .dealer-caption{font-size:12px;font-weight:700;color:#406453;letter-spacing:.025em}
+ main .dealer-directory .dealer-state{align-self:flex-start;background:#fff0db;color:#78421a;padding:5px 12px;border-radius:20px;font-weight:700}
+ main .dealer-directory .dealer-state[data-active=true]{color:#105939;background:#d8f5e4}
+ main .dealer-directory tbody tr td .button-row{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:0}
+ main .dealer-directory tbody tr td :is(button,select,.button-row a,summary){box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;min-width:0;min-height:38px;height:auto;font-size:13px;font-weight:650;padding:8px;border-radius:9px;white-space:normal;text-align:center;margin:0}
+ main .dealer-directory summary,main .dealer-directory .button-row a{cursor:pointer;background:#def3e7;color:#10573d;border:1px solid #aed7c1}
+ main .dealer-directory tbody tr td details select{margin-block:8px}
+ main .dealer-directory tbody tr td button:disabled{opacity:.64;cursor:not-allowed}
+ main .dealer-workspace #seviyeler form.dealer-toolbar + .table-wrap table{min-width:0;width:100%}
+ main .dealer-workspace #seviyeler form.dealer-toolbar + .table-wrap tbody tr td{background:#f7fbf8;padding:10px;white-space:normal}
+ main .dealer-workspace #seviyeler form.dealer-toolbar + .table-wrap :is(input,button){min-width:0;width:100%;height:auto;min-height:42px;white-space:normal;border-radius:9px}
+ main .dealer-directory tbody tr td .button-row button.secondary:last-child{color:#974131;background:#fff7f4;border:1px solid #efd3c9}
+ main .dealer-workspace #seviyeler{border:1px solid #bddccb;border-radius:16px;padding:16px;margin-top:22px}
+ main .dealer-workspace #seviyeler > :is(form.dealer-toolbar,label){background:#f1f9f4;padding:14px;border:1px solid #d1e7da;border-radius:12px;margin:14px 0}
+ main .dealer-workspace #seviyeler>label{display:grid;gap:7px;min-width:0}
+ main .dealer-workspace #seviyeler>label select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+ @media(max-width:850px){
+  main .dealer-directory tbody tr{grid-template-columns:1fr 1fr;grid-template-areas:"identity state" "contact contact" "level actions" "account account"}
+ }
+ @media(max-width:600px){
+  main .dealer-directory tbody tr{grid-template-columns:minmax(0,1fr);grid-template-areas:"identity" "state" "contact" "level" "account" "actions";gap:6px;padding:9px}
+  main .dealer-workspace details[data-offer-box]>summary{display:grid;grid-template-columns:auto 1fr;padding:14px;font-size:17px;gap:10px}
+  main .dealer-workspace [data-offer-box]>summary b{grid-column:1/-1;text-align:center;width:100%}
+  main .dealer-workspace [data-offer-box]>section{padding:10px;margin:6px}
+  main .dealer-workspace .dealer-actions>*{width:100%;text-align:center}
+ }
+}

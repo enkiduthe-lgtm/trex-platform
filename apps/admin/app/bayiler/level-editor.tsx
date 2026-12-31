@@ -77,7 +77,7 @@ export function LevelEditor({levels,onSaved,access,workspace}:Props){
   const blocked=busy||workspace.busy||!workspace.ready||access.checking;
   const shownProducts=products.filter(product=>!productId||product.id===productId);
   return <section id="seviyeler" className={`table-card dealer-level-editor ${styles.root}`}>
-    <header className={styles.toolbar}><div><h2>Bayi Seviyeleri Ve Ürün Fiyatları</h2><p>Ürünlerde kaydettiğiniz güncel seviye fiyatları burada gösterilir.</p></div>{canReadPrices&&<button type="button" className="secondary" disabled={blocked||loading} onClick={()=>void refresh()}>Fiyatları Yenile</button>}</header>
+    <header className={styles.toolbar}><div><h2>Bayi Seviyeleri Ve Ürün Fiyatları</h2><p className="dealer-tip"><strong>Seviye fiyatları</strong> Güncel fiyatları karşılaştırmak için ürün filtresinden bir ürün seçin. Seviye adını değiştirirseniz ilgili satırdan kaydedin.</p></div>{canReadPrices&&<button type="button" className="secondary" disabled={blocked||loading} onClick={()=>void refresh()}>Fiyatları Yenile</button>}</header>
     {message&&<p role="status" className="notice">{message}</p>}
     {loadError&&canReadPrices&&<p role="alert" className={styles.errorNotice}>{loadError} Doğrulanana kadar fiyat kaydı kapalıdır. Fiyatları Yenile düğmesini kullanın.</p>}
     {canPrice&&<form className="dealer-toolbar" onSubmit={create}><label>Yeni Seviye Adı<input required maxLength={120} disabled={blocked} value={name} onChange={event=>setName(event.target.value)}/></label><button disabled={blocked||levels.length>=3}>Seviye Ekle</button></form>}
