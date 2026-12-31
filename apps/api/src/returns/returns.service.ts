@@ -1,3 +1,4 @@
+import { releaseReservedStock } from '../inventory/release-reserved-stock';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { RequestReturnDto } from './dto/request-return.dto';
@@ -237,7 +238,7 @@ export class ReturnsService {
       for(const reservation of reservations){
         const release=Math.min(reservation.quantity,releaseByProduct.get(reservation.product_id)??0);
         if(release<=0)continue;
-        const inventory=await client.query('UPDATE inventory SET reserved_quantity=reserved_quantity-$1,updated_at=now() WHERE product_id=$2 AND warehouse_id=$3 AND reserved_quantity >= $1 RETURNING product_id',[release,reservation.product_id,reservation.warehouse_id]);
+        const inventory=await releaseReservedStock(client,release,reservation.product_id,reservation.warehouse_id);
         if(!inventory.rowCount)throw new ConflictException('Ayrılmış stok doğrulanamadı; iptal uygulanmadı');
         if(release===reservation.quantity)await client.query("UPDATE stock_reservations SET status='RELEASED',released_at=now() WHERE id=$1",[reservation.id]);
         else await client.query('UPDATE stock_reservations SET quantity=quantity-$1 WHERE id=$2 AND status=\'ACTIVE\'',[release,reservation.id]);

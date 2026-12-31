@@ -130,6 +130,14 @@ describe('ReturnsService before shipment', () => {
     expect(query.mock.calls.every(([sql])=>sql.startsWith('SELECT'))).toBe(true);
   });
 
+  it('stops before changing a reservation or refund when shared stock is short', async () => {
+    const {query,service}=setup('ACTIVE');
+    query.mockResolvedValueOnce({rowCount:1,rows:[]}).mockResolvedValueOnce({rowCount:0,rows:[]});
+    await expect(service.cancelBeforeShipment('return','user')).rejects.toThrow('Ayrılmış stok');
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('SELECT SUM(quantity) FROM stock_reservations'),[2,'product','warehouse']);
+    expect(query.mock.calls.some(([sql])=>/UPDATE stock_reservations|INSERT INTO|UPDATE payments/.test(sql))).toBe(false);
+  });
+
   it('releases only the returned units of a five-unit pack while the remaining stock stays reserved', async () => {
     const {query,service}=setup('ACTIVE');
     await expect(service.cancelBeforeShipment('return','user')).resolves.toMatchObject({status:'INSPECTED',releasedQuantity:2,refundRequired:true});

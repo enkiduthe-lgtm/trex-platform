@@ -1,3 +1,4 @@
+import { releaseReservedStock } from '../inventory/release-reserved-stock';
 import { companyExpense, companyIncome, realizedCash } from '../finance/finance-cash-sql';
 import { canCancelOrder, confirmedPaytrFailure, unstartedPanelPaytr, hasOpenFulfillmentReturn, hasShipmentWithFixedDelivery, manualCancellationChannels, manualCancellationStatuses, manualPaymentProviders, netItemQuantity, netOrderAmount, orderDeliveryEditable, orderPriceEditable, orderQueueStages, orderQueueStatusSql, reportOrderStatus } from './report-order-status';
 import { reportPeriod } from './report-period';
@@ -489,7 +490,7 @@ export class OrdersService {
       }
       let releasedQuantity=0;
       for(const reservation of reservations) {
-        const stock=await client.query('UPDATE inventory SET reserved_quantity=reserved_quantity-$1,updated_at=now() WHERE product_id=$2 AND warehouse_id=$3 AND reserved_quantity>=$1 RETURNING product_id',[reservation.quantity,reservation.product_id,reservation.warehouse_id]);
+        const stock=await releaseReservedStock(client,reservation.quantity,reservation.product_id,reservation.warehouse_id);
         if(!stock.rowCount) throw new ConflictException('Ayrılan stok doğrulanamadı; iptal uygulanmadı');
         await client.query("UPDATE stock_reservations SET status='RELEASED',released_at=now() WHERE id=$1",[reservation.id]);
         await client.query("INSERT INTO inventory_movements(product_id,warehouse_id,movement_type,quantity_delta,reference_type,reference_id,created_by) VALUES ($1,$2,'RELEASE',0,'order_cancel',$3,$4)",[reservation.product_id,reservation.warehouse_id,id,actor.id]);
